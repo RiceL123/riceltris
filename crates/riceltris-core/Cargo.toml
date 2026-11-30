@@ -1,0 +1,10 @@
+[package]
+name = "riceltris-core"
+description = "Frontend-agnostic falling-block engine: rules, input, stats, events."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Intentionally dependency-free so it builds for every target (native, emscripten, wasm32).
+[dependencies]

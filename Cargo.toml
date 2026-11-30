@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/riceltris-core", "crates/riceltris-tui", "crates/riceltris-godot", "crates/riceltris-bot", "crates/riceltris-cc-worker"]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+# gdext 0.5 requires Rust 1.94+
+rust-version = "1.94"
+
+[workspace.dependencies]
+riceltris-core = { path = "crates/riceltris-core" }
+ratatui = "0.30"
+crossterm = "0.29"
+# Pinned: 0.5.6 breaks wasm32 builds (godot-rust/gdext#1731, fix in #1732). Unpin once released.
+godot = "=0.5.5"
+
+[profile.release]
+lto = "thin"
+opt-level = 3

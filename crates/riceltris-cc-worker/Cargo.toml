@@ -1,0 +1,15 @@
+[package]
+name = "riceltris-cc-worker"
+description = "Cold Clear 2 compiled for a browser Web Worker (Emscripten), speaking TBP JSON."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "cold_clear"
+path = "src/main.rs"
+
+[dependencies]
+cold-clear-2 = { path = "../../vendor/cold-clear-2" }
+serde_json = "1"

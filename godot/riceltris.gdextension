@@ -1,0 +1,16 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.4
+reloadable = true
+
+[libraries]
+linux.debug.x86_64 = "res://../target/debug/libriceltris_godot.so"
+linux.release.x86_64 = "res://../target/release/libriceltris_godot.so"
+windows.debug.x86_64 = "res://../target/debug/riceltris_godot.dll"
+windows.release.x86_64 = "res://../target/release/riceltris_godot.dll"
+macos.debug = "res://../target/debug/libriceltris_godot.dylib"
+macos.release = "res://../target/release/libriceltris_godot.dylib"
+macos.debug.arm64 = "res://../target/debug/libriceltris_godot.dylib"
+macos.release.arm64 = "res://../target/release/libriceltris_godot.dylib"
+web.debug.wasm32 = "res://../target/wasm32-unknown-emscripten/debug/riceltris_godot.wasm"
+web.release.wasm32 = "res://../target/wasm32-unknown-emscripten/release/riceltris_godot.wasm"

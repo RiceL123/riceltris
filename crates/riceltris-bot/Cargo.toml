@@ -1,0 +1,15 @@
+[package]
+name = "riceltris-bot"
+description = "Cold Clear 2 opponent for riceltris (native only: the bot searches on a background thread)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+riceltris-core.workspace = true
+cold-clear-2 = { path = "../../vendor/cold-clear-2" }
+futures = "0.3"
+enumset = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,0 +1,22 @@
+[package]
+name = "riceltris-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "riceltris"
+path = "src/main.rs"
+
+[dependencies]
+riceltris-core.workspace = true
+riceltris-bot = { path = "../riceltris-bot" }
+ratatui.workspace = true
+crossterm.workspace = true
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+# Gamepads are read straight from evdev on Linux (no libudev/system packages needed).
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13"
