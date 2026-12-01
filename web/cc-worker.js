@@ -1,7 +1,3 @@
-// Web Worker hosting Cold Clear 2 (cold_clear.js / cold_clear.wasm, built by
-// scripts/build-web.sh). The game posts TBP JSON strings; replies are posted
-// back as JSON strings. Between messages the worker keeps searching in short
-// slices so new messages are picked up within a few milliseconds.
 importScripts("cold_clear.js");
 
 let cc = null;
@@ -24,13 +20,12 @@ function flush() {
   }
 }
 
-// Zero-delay rescheduling (setTimeout(0) is clamped to ~4 ms when nested).
-const tick = new MessageChannel();
-tick.port1.onmessage = loop;
+const immediate = new MessageChannel();
+immediate.port1.onmessage = loop;
 function loop() {
   const busy = cc._cc_work(8);
   flush();
-  if (busy) tick.port2.postMessage(0);
+  if (busy) immediate.port2.postMessage(0);
   else setTimeout(loop, 10);
 }
 

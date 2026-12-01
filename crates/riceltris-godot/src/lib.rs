@@ -399,6 +399,29 @@ impl RiceltrisGame {
         out
     }
 
+    #[func]
+    fn about() -> VarDictionary {
+        use riceltris_core::about::{self, Credit};
+        let entry = |c: &Credit| {
+            vdict! { "name" => c.name, "role" => c.role, "author" => c.author, "license" => c.license, "url" => c.url }
+                .to_variant()
+        };
+        let mut libs = VarArray::new();
+        for c in about::LIBRARIES {
+            libs.push(&entry(c));
+        }
+        let langs: PackedStringArray = about::LANGUAGES.iter().map(|s| GString::from(*s)).collect();
+        vdict! {
+            "name" => about::NAME,
+            "version" => about::VERSION,
+            "license" => about::LICENSE,
+            "repository" => about::REPOSITORY,
+            "languages" => &langs,
+            "bot" => &entry(&about::BOT),
+            "libraries" => &libs,
+        }
+    }
+
     #[constant]
     const SFX_RATE: i32 = riceltris_core::sfx::SAMPLE_RATE as i32;
 
