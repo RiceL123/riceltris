@@ -85,6 +85,9 @@ var sfx_players: Array[AudioStreamPlayer] = []
 var sfx_next := 0
 var skin_tex: Texture2D
 var skin_src: Array = []
+var skin_style := "glossy"
+var skin_colors: Array = Style.PIECES.duplicate()
+var voice := "Classic"
 var web_import_kind := ""
 
 
@@ -374,7 +377,8 @@ func load_skin() -> void:
 	skin_tex = null
 	skin_src = []
 	queue_redraw()
-	if cfg.skin == "":
+	if cfg.skin == "" or cfg.skin.begins_with("builtin:"):
+		_load_builtin_skin(cfg.skin.trim_prefix("builtin:"))
 		return
 	var path: String = SKIN_DIR + "/" + cfg.skin
 	var img := Image.load_from_file(path)
@@ -394,10 +398,20 @@ func load_skin() -> void:
 	skin_src = rects
 
 
+func _load_builtin_skin(name: String) -> void:
+	for skin in RiceltrisGame.builtin_skins():
+		if skin.name == name or (name == "" and skin.name == "Classic"):
+			skin_style = skin.style
+			skin_colors = Array(skin.colors)
+			return
+
+
 func load_sound_pack() -> void:
 	sfx_pack = {}
 	sfx_cache = {}
-	if cfg.sound_pack == "":
+	voice = "Classic"
+	if cfg.sound_pack == "" or cfg.sound_pack.begins_with("voice:"):
+		voice = cfg.sound_pack.trim_prefix("voice:") if cfg.sound_pack != "" else "Classic"
 		return
 	var dir: String = SOUND_DIR + "/" + cfg.sound_pack
 	if not DirAccess.dir_exists_absolute(dir):
@@ -437,7 +451,7 @@ func play_cue(cue: String, variant: int) -> void:
 			wav.format = AudioStreamWAV.FORMAT_16_BITS
 			wav.mix_rate = RiceltrisGame.SFX_RATE
 			wav.stereo = false
-			wav.data = RiceltrisGame.sound_pcm(cue, variant)
+			wav.data = RiceltrisGame.sound_pcm(voice, cue, variant)
 			s = wav
 		sfx_cache[key] = s
 	var p := sfx_players[sfx_next]
@@ -793,16 +807,41 @@ func _block(r: Rect2, k: int, ghost := false, dim := false) -> void:
 		var tint := Color(1, 1, 1, 0.3) if ghost else (Color(0.45, 0.45, 0.45) if dim else Color.WHITE)
 		draw_texture_rect_region(skin_tex, r, skin_src[k], tint)
 		return
-	var col: Color = Style.PIECES[k]
-	if dim:
-		col = Style.PIECES[8]
+	var col: Color = skin_colors[8] if dim else skin_colors[k]
 	if ghost:
-		draw_rect(r.grow(-1.5), Color(col, 0.55), false, maxf(1.5, r.size.x * 0.08))
+		draw_rect(r.grow(-r.size.x * 0.12), Color(col, 0.32), false, maxf(1.0, r.size.x * 0.05))
 		return
 	var inner := r.grow(-maxf(0.5, r.size.x * 0.03))
-	draw_rect(inner, col)
-	draw_rect(Rect2(inner.position, Vector2(inner.size.x, inner.size.y * 0.2)), col.lightened(0.22))
-	draw_rect(Rect2(inner.position + Vector2(0, inner.size.y * 0.82), Vector2(inner.size.x, inner.size.y * 0.18)), col.darkened(0.18))
+	var edge := inner.size.x * 0.16
+	match skin_style:
+		"flat":
+			draw_rect(inner, col)
+		"bevel":
+			draw_rect(inner, col)
+			var p := inner.position
+			var e := inner.end
+			draw_colored_polygon(PackedVector2Array([p, Vector2(e.x, p.y), Vector2(e.x - edge, p.y + edge), p + Vector2(edge, edge), Vector2(p.x + edge, e.y - edge), Vector2(p.x, e.y)]), col.lightened(0.3))
+			draw_colored_polygon(PackedVector2Array([e, Vector2(p.x, e.y), Vector2(p.x + edge, e.y - edge), e - Vector2(edge, edge), Vector2(e.x - edge, p.y + edge), Vector2(e.x, p.y)]), col.darkened(0.3))
+		"outline":
+			draw_rect(inner, Color(col, 0.16))
+			draw_rect(inner.grow(-edge * 0.5), col, false, maxf(1.5, edge))
+		"neon":
+			draw_rect(inner.grow(1), Color(col, 0.25), false, maxf(2.0, edge * 1.4))
+			draw_rect(inner, Color(col, 0.12))
+			draw_rect(inner.grow(-edge * 0.4), col.lightened(0.25), false, maxf(1.2, edge * 0.6))
+		"gem":
+			var c := inner.get_center()
+			var p := inner.position
+			var e := inner.end
+			draw_rect(inner, col.darkened(0.25))
+			draw_colored_polygon(PackedVector2Array([p, Vector2(e.x, p.y), c]), col.lightened(0.25))
+			draw_colored_polygon(PackedVector2Array([p, c, Vector2(p.x, e.y)]), col.lightened(0.05))
+			draw_colored_polygon(PackedVector2Array([Vector2(e.x, p.y), e, c]), col.darkened(0.1))
+			draw_rect(inner.grow(-inner.size.x * 0.24), col)
+		_:
+			draw_rect(inner, col)
+			draw_rect(Rect2(inner.position, Vector2(inner.size.x, inner.size.y * 0.2)), col.lightened(0.22))
+			draw_rect(Rect2(inner.position + Vector2(0, inner.size.y * 0.82), Vector2(inner.size.x, inner.size.y * 0.18)), col.darkened(0.18))
 
 
 func _mini(kind: int, origin: Vector2, mini: float, dim := false) -> void:

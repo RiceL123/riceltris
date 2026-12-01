@@ -25,7 +25,9 @@ Update from the game (Esc → Update) or with `riceltris --update`.
 | Skins | `~/.config/riceltris/skins/` (`.png` or `.toml`) | `user://skins/` or Import skin |
 | Replays | `~/.local/share/riceltris/replays/` | Replays page |
 
-Sound packs use TETR.IO PLUS file names (`harddrop.ogg`, `clearquad.wav`,
+Built in: four sound voices (Classic, Clean, Arcade, Chiptune) and eight skins
+(Classic, Flat, Outline, Pastel, Neon, Gem, Mono, Sunset). Sound packs use
+TETR.IO PLUS file names (`harddrop.ogg`, `clearquad.wav`,
 `combo_5.mp3`). Skins are Jstris (9:1) or legacy TETR.IO (372x30) strips. The
 terminal uses each tile's average color.
 

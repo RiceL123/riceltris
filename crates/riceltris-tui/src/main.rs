@@ -43,6 +43,7 @@ pub enum Item {
     Bind(GameAction),
     ResetBindings,
     Replays,
+    About,
     Update,
     Quit,
 }
@@ -55,7 +56,7 @@ pub fn menu_items() -> Vec<Item> {
     v.extend(CC_FIELDS.map(Item::Cc));
     v.push(Item::ResetCc);
     v.extend(GameAction::ALL.map(Item::Bind));
-    v.extend([Item::ResetBindings, Item::Replays, Item::Update, Item::Quit]);
+    v.extend([Item::ResetBindings, Item::Replays, Item::About, Item::Update, Item::Quit]);
     v
 }
 
@@ -94,6 +95,7 @@ pub struct App {
     pub audio: audio::Audio,
     pub replay: Option<ReplayView>,
     pub replay_list: Option<ReplayList>,
+    pub about: Option<u16>,
     sources: HashMap<String, u8>,
     quit: bool,
     restart: bool,
@@ -159,6 +161,7 @@ impl App {
             audio,
             replay: None,
             replay_list: None,
+            about: None,
             settings,
             notice,
             game,
@@ -481,18 +484,19 @@ impl App {
             }
             Some(Item::SoundPack) => {
                 let mut names = vec![String::new()];
+                names.extend(
+                    riceltris_core::sfx::Voice::ALL.iter().skip(1).map(|v| format!("{}{}", audio::VOICE_PREFIX, v.name())),
+                );
                 names.extend(audio::list_packs());
                 st.sound_pack = cycle(&names, &st.sound_pack, dir);
                 self.notice = self.audio.load_pack(&st.sound_pack).err().map(|e| format!("sound pack: {e}"));
                 self.audio.new_frame();
-                self.audio.play(riceltris_core::sfx::Cue { name: "hard_drop", variant: 0 });
+                self.audio.play(riceltris_core::sfx::Cue { name: "line_clear", variant: 4 });
                 self.save();
                 return;
             }
             Some(Item::Skin) => {
-                let mut names = vec![String::new()];
-                names.extend(skins::list());
-                st.skin = cycle(&names, &st.skin, dir);
+                st.skin = cycle(&skins::choices(), &st.skin, dir);
                 match skins::load(&st.skin) {
                     Ok(p) => {
                         ui::set_palette(p);
@@ -543,6 +547,7 @@ impl App {
                 self.save();
             }
             Some(Item::Replays) => self.open_replays(),
+            Some(Item::About) => self.about = Some(0),
             Some(Item::Update) => match self.updater.status {
                 update::Status::Available(_) => self.updater.install(),
                 update::Status::Installed(_) => {
@@ -570,6 +575,17 @@ impl App {
             return;
         }
         let down = matches!(ev.kind, KeyEventKind::Press | KeyEventKind::Repeat);
+        if let Some(scroll) = &mut self.about {
+            if down {
+                match ev.code {
+                    KeyCode::Up => *scroll = scroll.saturating_sub(1),
+                    KeyCode::Down => *scroll += 1,
+                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.about = None,
+                    _ => {}
+                }
+            }
+            return;
+        }
         if self.replay_list.is_some() {
             if down {
                 self.replay_list_key(ev.code);

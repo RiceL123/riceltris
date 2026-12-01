@@ -17,7 +17,14 @@
 use std::path::{Path, PathBuf};
 
 use ratatui::style::Color;
-use riceltris_core::skin::{SkinFormat, parse_order, tile_rects};
+use riceltris_core::skin::{BUILTIN, BUILTIN_PREFIX, SkinFormat, builtin, parse_order, tile_rects};
+
+pub fn choices() -> Vec<String> {
+    let mut v = vec![String::new()];
+    v.extend(BUILTIN.iter().skip(1).map(|s| format!("{BUILTIN_PREFIX}{}", s.name)));
+    v.extend(list());
+    v
+}
 
 pub type Palette = [Color; 9];
 
@@ -67,6 +74,9 @@ fn hex(s: &str) -> Option<Color> {
 pub fn load(name: &str) -> Result<Palette, String> {
     if name.is_empty() || name == "default" {
         return Ok(DEFAULT);
+    }
+    if let Some(skin) = name.strip_prefix(BUILTIN_PREFIX).and_then(builtin) {
+        return Ok(skin.colors.map(|rgb| Color::Rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)));
     }
     let dir = dir().ok_or("no config directory")?;
     let toml_path = dir.join(format!("{name}.toml"));

@@ -503,10 +503,16 @@ func _build_sound_skin(body: Control) -> void:
 	_row(g, "Volume", _stepper(0, 100, app.cfg.volume, 5, func(v):
 		app.set_setting("volume", v)
 		app.play_cue("rotate", 0)), "0 mutes")
-	_row(g, "Sound pack", _choice(app.SOUND_DIR, true, "sound_pack", "Built-in", func():
+	var voices := []
+	for v in RiceltrisGame.sound_voices():
+		voices.append([v, "" if v == "Classic" else "voice:" + v])
+	_row(g, "Sounds", _choice(voices, app.SOUND_DIR, true, "sound_pack", func():
 		app.load_sound_pack()
-		app.play_cue("hard_drop", 0)), "files named like harddrop.ogg")
-	_row(g, "Skin", _choice(app.SKIN_DIR, false, "skin", "Flat colors", func(): app.load_skin()), "Jstris or TETR.IO strip")
+		app.play_cue("line_clear", 4)), "or your own pack: harddrop.ogg, ...")
+	var skins := []
+	for sk in RiceltrisGame.builtin_skins():
+		skins.append([sk.name, "" if sk.name == "Classic" else "builtin:" + sk.name])
+	_row(g, "Skin", _choice(skins, app.SKIN_DIR, false, "skin", func(): app.load_skin()), "or a Jstris / TETR.IO image")
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	body.add_child(row)
@@ -523,24 +529,31 @@ func _build_sound_skin(body: Control) -> void:
 		row.add_child(b)
 
 
-func _choice(dir: String, dirs: bool, key: String, none: String, on_change: Callable) -> OptionButton:
+func _choice(builtins: Array, dir: String, dirs: bool, key: String, on_change: Callable) -> OptionButton:
 	var o := OptionButton.new()
 	o.custom_minimum_size.x = 150
+	var values: Array = []
 	var refresh := func():
 		o.clear()
-		o.add_item(none)
+		values.clear()
+		for b in builtins:
+			o.add_item(b[0])
+			values.append(b[1])
+			if b[1] == app.cfg[key]:
+				o.select(o.item_count - 1)
 		var names := PackedStringArray()
 		if DirAccess.dir_exists_absolute(dir):
 			names = DirAccess.get_directories_at(dir) if dirs else DirAccess.get_files_at(dir)
 		for n in names:
 			if dirs or n.get_extension().to_lower() in ["png", "jpg", "jpeg", "webp"]:
 				o.add_item(n)
+				values.append(n)
 				if n == app.cfg[key]:
 					o.select(o.item_count - 1)
 	refresh.call()
 	o.pressed.connect(refresh)
 	o.item_selected.connect(func(i):
-		app.set_setting(key, "" if i == 0 else o.get_item_text(i))
+		app.set_setting(key, values[i])
 		on_change.call())
 	return o
 

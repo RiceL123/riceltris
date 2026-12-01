@@ -222,6 +222,9 @@ pub fn draw(f: &mut Frame, app: &App) {
     if app.menu.is_some() {
         draw_menu(f, app);
     }
+    if let Some(scroll) = app.about {
+        draw_about(f, scroll);
+    }
     if let Some(list) = &app.replay_list {
         draw_replay_list(f, list);
     }
@@ -246,6 +249,55 @@ fn draw_replay_bar(f: &mut Frame, r: &crate::ReplayView, area: Rect) {
     let r = Rect { x: area.x + (area.width - w) / 2, y: area.y.saturating_sub(1).max(f.area().y), width: w, height: 1 };
     f.render_widget(Clear, r);
     f.render_widget(Paragraph::new(line).centered(), r);
+}
+
+fn draw_about(f: &mut Frame, scroll: u16) {
+    use riceltris_core::about::{self, Credit};
+    let accent = Color::Rgb(255, 181, 71);
+    let credit = |c: &Credit| {
+        vec![
+            Line::from(vec![
+                Span::styled(format!("  {}", c.name), Style::new().fg(Color::White).bold()),
+                Span::styled(format!("  {}", c.license), Style::new().fg(accent)),
+            ]),
+            Line::from(format!("    by {}", c.author)).fg(DIM),
+            Line::from(format!("    {}", c.role)),
+            Line::from(format!("    {}", c.url)).fg(DIM),
+        ]
+    };
+    let mut lines = vec![
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled(format!("  {} {}", about::NAME, about::VERSION), Style::new().fg(accent).bold()),
+            Span::styled(format!("  {} licensed  ·  {}", about::LICENSE, about::REPOSITORY), Style::new().fg(DIM)),
+        ]),
+        Line::raw(""),
+        Line::from("  OPPONENT").fg(DIM).bold(),
+    ];
+    lines.extend(credit(&about::BOT));
+    lines.push(Line::raw(""));
+    lines.push(Line::from("  BUILT WITH").fg(DIM).bold());
+    for c in about::LIBRARIES {
+        lines.extend(credit(c));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from(format!("  Languages: {}", about::LANGUAGES.join(", "))).fg(DIM));
+    let area = f.area();
+    let w = 96.min(area.width);
+    let h = (lines.len() as u16 + 3).min(area.height);
+    let r = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
+    let max_scroll = (lines.len() as u16 + 3).saturating_sub(h);
+    f.render_widget(Clear, r);
+    f.render_widget(
+        Paragraph::new(lines).scroll((scroll.min(max_scroll), 0)).block(
+            Block::bordered()
+                .border_type(ratatui::widgets::BorderType::Rounded)
+                .border_style(Style::new().fg(Color::Rgb(90, 90, 120)))
+                .title(Span::styled(" ABOUT ", Style::new().fg(accent).bold()))
+                .title_bottom(Line::from(" ↑↓ scroll  ·  Esc back ").centered().fg(DIM)),
+        ),
+        r,
+    );
 }
 
 fn draw_replay_list(f: &mut Frame, list: &crate::ReplayList) {
@@ -732,12 +784,12 @@ fn draw_menu(f: &mut Frame, app: &App) {
             ),
             Item::SoundPack => (
                 "Sound pack".into(),
-                if st.sound_pack.is_empty() { "built-in".into() } else { st.sound_pack.clone() },
+                if st.sound_pack.is_empty() { "Classic".into() } else { st.sound_pack.trim_start_matches(crate::audio::VOICE_PREFIX).to_string() },
                 crate::audio::packs_dir().map(|d| format!("←→  folders in {}", d.display())).unwrap_or_default(),
             ),
             Item::Skin => (
                 "Skin".into(),
-                if st.skin.is_empty() { "default".into() } else { st.skin.clone() },
+                if st.skin.is_empty() { "Classic".into() } else { st.skin.trim_start_matches(riceltris_core::skin::BUILTIN_PREFIX).to_string() },
                 crate::skins::dir().map(|d| format!("←→  .png / .toml in {}", d.display())).unwrap_or_default(),
             ),
             Item::Randomizer => (
@@ -779,6 +831,7 @@ fn draw_menu(f: &mut Frame, app: &App) {
             }
             Item::ResetBindings => ("Reset controls to defaults".into(), String::new(), String::new()),
             Item::Replays => ("Replays".into(), String::new(), "watch saved rounds".into()),
+            Item::About => ("About".into(), String::new(), "credits and licenses".into()),
             Item::Update => {
                 use crate::update::{Status, VERSION};
                 match &app.updater.status {
@@ -799,9 +852,9 @@ fn draw_menu(f: &mut Frame, app: &App) {
         let marker = if selected { Span::styled(" ▶ ", Style::new().fg(accent).bold()) } else { Span::raw("   ") };
         let base = if selected { Style::new().fg(Color::White).bold() } else { Style::new().fg(Color::Rgb(200, 200, 210)) };
         let top_level =
-            matches!(item, Item::Resume | Item::Quit | Item::ResetBindings | Item::ResetCc | Item::Update | Item::Replays);
+            matches!(item, Item::Resume | Item::Quit | Item::ResetBindings | Item::ResetCc | Item::Update | Item::Replays | Item::About);
         let indent = if top_level { "" } else { "  " };
-        let label_w = if top_level && !matches!(item, Item::Update | Item::Replays) || matches!(item, Item::Mode(_)) {
+        let label_w = if top_level && !matches!(item, Item::Update | Item::Replays | Item::About) || matches!(item, Item::Mode(_)) {
             40
         } else {
             20

@@ -82,6 +82,84 @@ const FADE_OUT_SAMPLES: usize = SAMPLE_RATE as usize / 200;
 const ATTACK_SECS: f32 = 0.003;
 const MAX_COMBO_SEMITONES: f32 = 15.0;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Voice {
+    #[default]
+    Classic,
+    Clean,
+    Arcade,
+    Chiptune,
+}
+
+impl Voice {
+    pub const ALL: [Voice; 4] = [Voice::Classic, Voice::Clean, Voice::Arcade, Voice::Chiptune];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Voice::Classic => "Classic",
+            Voice::Clean => "Clean",
+            Voice::Arcade => "Arcade",
+            Voice::Chiptune => "Chiptune",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.name().eq_ignore_ascii_case(name))
+    }
+
+    fn shape(self, mut t: Tone) -> Tone {
+        match self {
+            Voice::Classic => {}
+            Voice::Clean => {
+                t.square = 0.0;
+                t.hz = (t.hz.0 * 1.5, t.hz.1 * 1.5);
+                t.decay *= 1.6;
+                t.amp *= 0.85;
+            }
+            Voice::Arcade => {
+                t.square = (t.square + 0.45).min(0.9);
+                t.decay *= 0.8;
+                t.amp *= 1.1;
+            }
+            Voice::Chiptune => {
+                t.square = 1.0;
+                t.decay *= 0.55;
+                t.amp *= 0.7;
+            }
+        }
+        t
+    }
+
+    fn noise_amp(self) -> f32 {
+        match self {
+            Voice::Classic => 1.0,
+            Voice::Clean => 0.35,
+            Voice::Arcade => 1.4,
+            Voice::Chiptune => 0.8,
+        }
+    }
+
+    fn pitch_steps(self) -> Option<f32> {
+        (self == Voice::Chiptune).then_some(12.0)
+    }
+
+    fn drive(self) -> f32 {
+        match self {
+            Voice::Arcade => 1.8,
+            _ => 1.0,
+        }
+    }
+
+    fn low_pass(self) -> Option<f32> {
+        match self {
+            Voice::Clean => Some(0.35),
+            Voice::Arcade => Some(0.55),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Tone {
     at: f32,
     secs: f32,
@@ -94,11 +172,12 @@ struct Tone {
 struct Synth {
     out: Vec<f32>,
     noise: u32,
+    voice: Voice,
 }
 
 impl Synth {
     fn new(secs: f32) -> Self {
-        Self { out: vec![0.0; (secs * SAMPLE_RATE as f32) as usize], noise: 0x1234_5678 }
+        Self { out: vec![0.0; (secs * SAMPLE_RATE as f32) as usize], noise: 0x1234_5678, voice: Voice::Classic }
     }
 
     fn rand(&mut self) -> f32 {
@@ -109,7 +188,8 @@ impl Synth {
     }
 
     fn tone(&mut self, tone: Tone) {
-        let Tone { at, secs, hz: (from_hz, to_hz), amp, decay, square } = tone;
+        let Tone { at, secs, hz: (from_hz, to_hz), amp, decay, square } = self.voice.shape(tone);
+        let steps = self.voice.pitch_steps();
         let sr = SAMPLE_RATE as f32;
         let s0 = (at * sr) as usize;
         let n = (secs * sr) as usize;
@@ -118,7 +198,8 @@ impl Synth {
             let Some(o) = self.out.get_mut(s0 + i) else { break };
             let t = i as f32 / sr;
             let k = i as f32 / n as f32;
-            let f = from_hz + (to_hz - from_hz) * k;
+            let k_pitch = steps.map_or(k, |n| (k * n).floor() / n);
+            let f = from_hz + (to_hz - from_hz) * k_pitch;
             phase = (phase + f / sr).fract();
             let sine = (phase * std::f32::consts::TAU).sin();
             let sq = if phase < 0.5 { 1.0 } else { -1.0 };
@@ -129,6 +210,7 @@ impl Synth {
     }
 
     fn noise_burst(&mut self, start: f32, dur: f32, amp: f32, decay: f32, smooth: f32) {
+        let amp = amp * self.voice.noise_amp();
         let sr = SAMPLE_RATE as f32;
         let s0 = (start * sr) as usize;
         let n = (dur * sr) as usize;
@@ -143,10 +225,18 @@ impl Synth {
     }
 
     fn finish(mut self) -> Vec<f32> {
+        if let Some(a) = self.voice.low_pass() {
+            let mut lp = 0f32;
+            for s in self.out.iter_mut() {
+                lp += (*s - lp) * a;
+                *s = lp;
+            }
+        }
+        let drive = self.voice.drive();
         let n = self.out.len();
         let fade = FADE_OUT_SAMPLES.min(n);
         for (i, s) in self.out.iter_mut().enumerate() {
-            *s = s.tanh();
+            *s = (*s * drive).tanh();
             if i >= n - fade {
                 *s *= (n - i) as f32 / fade as f32;
             }
@@ -156,48 +246,53 @@ impl Synth {
 }
 
 pub fn render(name: &str, variant: u32) -> Vec<f32> {
+    render_voice(Voice::Classic, name, variant)
+}
+
+pub fn render_voice(voice: Voice, name: &str, variant: u32) -> Vec<f32> {
     let v = variant as f32;
+    let new = |secs: f32| Synth { voice, ..Synth::new(secs) };
     let s = match name {
         "move" => {
-            let mut s = Synth::new(0.03);
+            let mut s = new(0.03);
             s.tone(Tone { at: 0.0, secs: 0.03, hz: (1400.0, 1200.0), amp: 0.18, decay: 120.0, square: 0.2 });
             s
         }
         "rotate" => {
-            let mut s = Synth::new(0.05);
+            let mut s = new(0.05);
             s.tone(Tone { at: 0.0, secs: 0.05, hz: (900.0, 1500.0), amp: 0.2, decay: 60.0, square: 0.3 });
             s
         }
         "rotate_spin" => {
-            let mut s = Synth::new(0.09);
+            let mut s = new(0.09);
             s.tone(Tone { at: 0.0, secs: 0.04, hz: (1300.0, 1900.0), amp: 0.22, decay: 40.0, square: 0.4 });
             s.tone(Tone { at: 0.035, secs: 0.05, hz: (1900.0, 2600.0), amp: 0.2, decay: 40.0, square: 0.4 });
             s
         }
         "soft_drop" => {
-            let mut s = Synth::new(0.025);
+            let mut s = new(0.025);
             s.tone(Tone { at: 0.0, secs: 0.025, hz: (500.0, 420.0), amp: 0.12, decay: 120.0, square: 0.0 });
             s
         }
         "hard_drop" => {
-            let mut s = Synth::new(0.14);
+            let mut s = new(0.14);
             s.tone(Tone { at: 0.0, secs: 0.14, hz: (190.0, 55.0), amp: 0.75, decay: 25.0, square: 0.1 });
             s.noise_burst(0.0, 0.05, 0.5, 60.0, 0.35);
             s
         }
         "hold" => {
-            let mut s = Synth::new(0.09);
+            let mut s = new(0.09);
             s.tone(Tone { at: 0.0, secs: 0.09, hz: (520.0, 880.0), amp: 0.25, decay: 25.0, square: 0.2 });
             s
         }
         "lock" => {
-            let mut s = Synth::new(0.05);
+            let mut s = new(0.05);
             s.tone(Tone { at: 0.0, secs: 0.05, hz: (260.0, 200.0), amp: 0.3, decay: 70.0, square: 0.0 });
             s.noise_burst(0.0, 0.015, 0.15, 200.0, 0.5);
             s
         }
         "line_clear" => {
-            let mut s = Synth::new(0.45);
+            let mut s = new(0.45);
             let n = variant.clamp(1, 4);
             let steps = [0.0, 4.0, 7.0, 12.0];
             for (i, step) in steps.iter().take(n as usize).enumerate() {
@@ -211,7 +306,7 @@ pub fn render(name: &str, variant: u32) -> Vec<f32> {
             s
         }
         "spin" => {
-            let mut s = Synth::new(0.3);
+            let mut s = new(0.3);
             for (i, st) in [0.0, 7.0, 12.0, 19.0].iter().enumerate() {
                 let f = semitones(1046.5, *st);
                 s.tone(Tone { at: i as f32 * 0.03, secs: 0.2, hz: (f, f), amp: 0.14, decay: 14.0, square: 0.15 });
@@ -219,20 +314,20 @@ pub fn render(name: &str, variant: u32) -> Vec<f32> {
             s
         }
         "combo" => {
-            let mut s = Synth::new(0.16);
+            let mut s = new(0.16);
             let f = semitones(659.25, v.min(MAX_COMBO_SEMITONES));
             s.tone(Tone { at: 0.0, secs: 0.16, hz: (f, f), amp: 0.25, decay: 16.0, square: 0.5 });
             s.tone(Tone { at: 0.0, secs: 0.16, hz: (f * 1.5, f * 1.5), amp: 0.08, decay: 18.0, square: 0.0 });
             s
         }
         "back_to_back" => {
-            let mut s = Synth::new(0.25);
+            let mut s = new(0.25);
             s.tone(Tone { at: 0.0, secs: 0.1, hz: (784.0, 784.0), amp: 0.2, decay: 12.0, square: 0.5 });
             s.tone(Tone { at: 0.08, secs: 0.17, hz: (1175.0, 1175.0), amp: 0.2, decay: 10.0, square: 0.5 });
             s
         }
         "all_clear" => {
-            let mut s = Synth::new(0.9);
+            let mut s = new(0.9);
             for (i, st) in [0.0, 4.0, 7.0, 11.0, 14.0, 19.0, 24.0].iter().enumerate() {
                 let f = semitones(523.25, *st);
                 s.tone(Tone { at: i as f32 * 0.06, secs: 0.5, hz: (f, f), amp: 0.14, decay: 4.0, square: 0.3 });
@@ -240,7 +335,7 @@ pub fn render(name: &str, variant: u32) -> Vec<f32> {
             s
         }
         "top_out" => {
-            let mut s = Synth::new(0.8);
+            let mut s = new(0.8);
             for (i, st) in [0.0, -3.0, -6.0, -10.0].iter().enumerate() {
                 let f = semitones(392.0, *st);
                 s.tone(Tone { at: i as f32 * 0.15, secs: 0.3, hz: (f, f * 0.97), amp: 0.25, decay: 6.0, square: 0.6 });
@@ -248,7 +343,7 @@ pub fn render(name: &str, variant: u32) -> Vec<f32> {
             s
         }
         "win" => {
-            let mut s = Synth::new(0.9);
+            let mut s = new(0.9);
             for (i, st) in [0.0, 4.0, 7.0, 12.0].iter().enumerate() {
                 let f = semitones(523.25, *st);
                 s.tone(Tone { at: i as f32 * 0.1, secs: 0.5, hz: (f, f), amp: 0.2, decay: 4.0, square: 0.4 });
@@ -258,17 +353,17 @@ pub fn render(name: &str, variant: u32) -> Vec<f32> {
             s
         }
         "countdown" => {
-            let mut s = Synth::new(0.15);
+            let mut s = new(0.15);
             s.tone(Tone { at: 0.0, secs: 0.15, hz: (660.0, 660.0), amp: 0.25, decay: 14.0, square: 0.0 });
             s
         }
         "go" => {
-            let mut s = Synth::new(0.3);
+            let mut s = new(0.3);
             s.tone(Tone { at: 0.0, secs: 0.3, hz: (1320.0, 1320.0), amp: 0.28, decay: 7.0, square: 0.1 });
             s
         }
         "garbage" => {
-            let mut s = Synth::new(0.2);
+            let mut s = new(0.2);
             s.tone(Tone { at: 0.0, secs: 0.2, hz: (140.0, 90.0), amp: 0.4, decay: 12.0, square: 0.6 });
             s.noise_burst(0.0, 0.15, 0.25, 15.0, 0.2);
             s
@@ -298,6 +393,22 @@ mod tests {
             }
         }
         assert!(render("nope", 0).is_empty());
+    }
+
+    #[test]
+    fn voices_render_distinct_bounded_audio() {
+        for name in NAMES {
+            let classic = render_voice(Voice::Classic, name, 2);
+            for voice in Voice::ALL {
+                let s = render_voice(voice, name, 2);
+                assert!(s.iter().all(|x| x.is_finite() && x.abs() <= 1.0), "{name} {voice:?}");
+                assert!(s.iter().any(|x| x.abs() > 0.01), "{name} {voice:?} is silent");
+                if voice != Voice::Classic {
+                    assert_ne!(s, classic, "{name} {voice:?} sounds like Classic");
+                }
+            }
+        }
+        assert_eq!(Voice::from_name("arcade"), Some(Voice::Arcade));
     }
 
     #[test]

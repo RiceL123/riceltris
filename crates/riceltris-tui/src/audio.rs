@@ -16,7 +16,10 @@ const SINC_ZERO_CROSSINGS: usize = 16;
 
 type Samples = Arc<Vec<f32>>;
 
+pub const VOICE_PREFIX: &str = "voice:";
+
 pub struct Audio {
+    voice: sfx::Voice,
     mixer: Option<Sender<Samples>>,
     pack: HashMap<(&'static str, Option<u32>), Samples>,
     volume_scaled: HashMap<Cue, Samples>,
@@ -66,6 +69,7 @@ impl Audio {
     pub fn new(volume: f32) -> Self {
         let mut a = Self {
             mixer: None,
+            voice: sfx::Voice::default(),
             pack: HashMap::new(),
             volume_scaled: HashMap::new(),
             volume,
@@ -105,7 +109,12 @@ impl Audio {
     pub fn load_pack(&mut self, name: &str) -> Result<usize, String> {
         self.pack.clear();
         self.volume_scaled.clear();
+        self.voice = sfx::Voice::default();
         if name.is_empty() {
+            return Ok(0);
+        }
+        if let Some(v) = name.strip_prefix(VOICE_PREFIX) {
+            self.voice = sfx::Voice::from_name(v).ok_or_else(|| format!("unknown voice {v}"))?;
             return Ok(0);
         }
         let dir = packs_dir().ok_or("no config directory")?.join(name);
@@ -145,7 +154,7 @@ impl Audio {
         let samples = match self.volume_scaled.get(&cue) {
             Some(s) => s.clone(),
             None => {
-                let src = self.pack_sound(cue).unwrap_or_else(|| Arc::new(sfx::render(cue.name, cue.variant)));
+                let src = self.pack_sound(cue).unwrap_or_else(|| Arc::new(sfx::render_voice(self.voice, cue.name, cue.variant)));
                 let s: Samples = Arc::new(src.iter().map(|s| s * vol).collect());
                 self.volume_scaled.insert(cue, s.clone());
                 s
