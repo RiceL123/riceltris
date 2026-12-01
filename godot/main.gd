@@ -9,6 +9,9 @@ const SDF_INSTANT := 10000  # shown as ∞ (older settings stored 41)
 # Fine control at the slow end, then a steep ramp: 500× is nearly instant.
 const SDF_STEPS := [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 60, 80, 100, 150, 200, 300, 500, SDF_INSTANT]
 const SETTINGS_PATH := "user://settings.cfg"
+## Finished rounds are saved here (IndexedDB-backed on the web).
+const REPLAY_DIR := "user://replays"
+const REPLAY_KEEP := 100
 
 const PIECE_COLORS := [
 	Color(0, 0, 0, 0),
@@ -41,7 +44,7 @@ const MODES := [
 ]
 # Cold Clear engine settings shown in the menu: [key, label, min, max, step, hint]
 const BOT_PARAMS := [
-	["node_limit", "Search limit", 0, 1000000, 1000, "nodes per move, 0 = unlimited"],
+	["node_limit", "Search limit", 0, 1000000, 1000, "nodes per move, 0 = max (3M)"],
 	["exploration", "Exploration", 0, 5, 0.05, "search breadth"],
 	["holes", "Holes", -20, 20, 0.1, "penalty"],
 	["height", "Height", -20, 20, 0.1, "penalty"],
@@ -127,7 +130,7 @@ var game := RiceltrisGame.new()
 var board := PackedByteArray()
 var stats := {}
 var cfg := {
-	"mode": 0, "das": 100.0, "arr": 0.0, "sdf": 10000.0,
+	"mode": 0, "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": 10000.0, "volume": 60.0, "skin": "", "sound_pack": "",
 	"bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
 }
 var bot_params := {}  # Cold Clear engine settings changed from their defaults
@@ -138,15 +141,40 @@ var bot_callout_at := -100.0
 var bot_flashes: Array = []
 var bot_param_spins := {}
 var menu_columns: Array = []
+var menu_cols: BoxContainer  # side by side, or stacked on narrow screens
+var menu_scroll: ScrollContainer
+var menu_body: VBoxContainer
 var menu_hint: Label
 # Live graph data: flat [t_ms, pps, apm, ...] (see RiceltrisGame.get_history).
 var history := PackedFloat32Array()
 var bot_history := PackedFloat32Array()
 const YOU_LINE := Color8(130, 150, 255)
-# Web: Cold Clear's Web Worker and the JS callback receiving its messages.
+# Web: Cold Clear's Web Worker and the JS callbacks receiving its messages/errors.
 var worker: JavaScriptObject
 var worker_callback: JavaScriptObject
+var worker_error_callback: JavaScriptObject
 var source_ids := {}
+# Sound: synthesized cues (RiceltrisGame.sound_pcm) cached as AudioStreamWAVs,
+# played round-robin on a small pool of players.
+var sfx_cache := {}
+var sfx_players: Array[AudioStreamPlayer] = []
+var sfx_next := 0
+# Customization: image skins in user://skins (Jstris 9:1 or TETR.IO legacy
+# 12.4:1 PNG/JPG, optional NAME.txt with "format = ..." / "order = ..."), and
+# sound packs in user://sounds/PACK/ (files named like TETR.IO PLUS packs:
+# harddrop.ogg, clearquad.wav, combo_5.mp3, ...).
+const SKIN_DIR := "user://skins"
+const SOUND_DIR := "user://sounds"
+var skin_tex: Texture2D
+var skin_src: Array = []  # Rect2i per board byte (0 ghost, 1..7, 8 garbage)
+var sfx_pack := {}  # "cue:variant" or "cue:*" -> AudioStream
+# Touch controls: on-screen buttons, shown on touchscreens (or after the first
+# touch). Each entry: [action, Rect2, label]; touch_held maps finger -> action.
+var replay_box: VBoxContainer  # menu: list of saved replays
+var touch_on := false
+var touch_buttons: Array = []
+var touch_held := {}
+const TOUCH_SOURCE := 200  # source ids 200+ = fingers (keys/pads use 0..199)
 # Stick directions currently held, by "device:axis:action" (see _stick_input).
 var stick_held := {}
 const STICK_DEADZONE := 0.5
@@ -173,17 +201,216 @@ func _ready() -> void:
 	_default_bindings()
 	_controller_ui()
 	_load_settings()
+	_url_options()
+	_load_skin()
+	_load_sound_pack()
 	_build_menu()
 	_apply_handling()
+	touch_on = DisplayServer.is_touchscreen_available()
+	for i in 12:
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		sfx_players.append(p)
 	if RiceltrisGame.bot_external() and OS.has_feature("web"):
-		worker = JavaScriptBridge.create_object("Worker", "cc-worker.js")
 		worker_callback = JavaScriptBridge.create_callback(_on_worker_message)
-		worker.onmessage = worker_callback
+		worker_error_callback = JavaScriptBridge.create_callback(_on_worker_error)
+		_start_worker()
 	_new_game()
+
+
+func _start_worker() -> void:
+	worker = JavaScriptBridge.create_object("Worker", "cc-worker.js")
+	worker.onmessage = worker_callback
+	worker.onerror = worker_error_callback
+
+
+## Web: `?mode=versus` (or sprint, cheese10, cheese18, cheese100, zen) in the
+## page URL picks the starting mode, so a mode can be linked directly.
+func _url_options() -> void:
+	if not OS.has_feature("web"):
+		return
+	var q = JavaScriptBridge.eval("new URLSearchParams(location.search).get('mode') || ''")
+	var names := ["sprint", "cheese10", "cheese18", "cheese100", "zen", "versus"]
+	var i := names.find(str(q).to_lower())
+	if i >= 0:
+		cfg.mode = i
+
+
+## Dropdown of skins / sound packs found in `dir` (folders if `dirs`).
+func _choice(dir: String, dirs: bool, key: String, none: String, on_change: Callable) -> OptionButton:
+	var o := OptionButton.new()
+	var refresh := func():
+		o.clear()
+		o.add_item(none)
+		var names: PackedStringArray = []
+		if DirAccess.dir_exists_absolute(dir):
+			names = DirAccess.get_directories_at(dir) if dirs else DirAccess.get_files_at(dir)
+		for n in names:
+			if dirs or n.get_extension().to_lower() in ["png", "jpg", "jpeg", "webp"]:
+				o.add_item(n)
+				if n == cfg[key]:
+					o.select(o.item_count - 1)
+	refresh.call()
+	o.pressed.connect(refresh)  # pick up newly added files
+	o.item_selected.connect(func(i):
+		cfg[key] = "" if i == 0 else o.get_item_text(i)
+		_save_settings()
+		on_change.call())
+	return o
+
+
+func _load_skin() -> void:
+	skin_tex = null
+	skin_src = []
+	if cfg.skin == "":
+		queue_redraw()
+		return
+	var path: String = SKIN_DIR + "/" + cfg.skin
+	var img := Image.load_from_file(path)
+	if img == null:
+		push_warning("skin: can't load %s" % path)
+		return
+	# Optional NAME.txt: "format = jstris|tetrio", "order = ghost z l o s i j t garbage".
+	var opts := {"format": "", "order": ""}
+	var side := FileAccess.get_file_as_string(path.get_basename() + ".txt")
+	for line in side.split("\n"):
+		var kv := line.split("=", true, 1)
+		if kv.size() == 2 and opts.has(kv[0].strip_edges()):
+			opts[kv[0].strip_edges()] = kv[1].strip_edges().trim_prefix("\"").trim_suffix("\"")
+	var rects: Array = RiceltrisGame.skin_rects(img.get_width(), img.get_height(), opts.format, opts.order)
+	if rects.is_empty():
+		push_warning("skin %s: %dx%d isn't a Jstris (9:1) or TETR.IO (12.4:1) strip; add a .txt with format = ..." % [cfg.skin, img.get_width(), img.get_height()])
+		return
+	skin_tex = ImageTexture.create_from_image(img)
+	skin_src = rects
+	queue_redraw()
+
+
+func _load_sound_pack() -> void:
+	sfx_pack = {}
+	sfx_cache = {}
+	if cfg.sound_pack == "":
+		return
+	var dir: String = SOUND_DIR + "/" + cfg.sound_pack
+	if not DirAccess.dir_exists_absolute(dir):
+		return
+	for f in DirAccess.get_files_at(dir):
+		var cue: PackedStringArray = RiceltrisGame.sound_file_cue(f.get_basename())
+		if cue.is_empty():
+			continue
+		var path := dir + "/" + f
+		var stream: AudioStream = null
+		match f.get_extension().to_lower():
+			"ogg":
+				stream = AudioStreamOggVorbis.load_from_file(path)
+			"wav":
+				stream = AudioStreamWAV.load_from_file(path)
+			"mp3":
+				stream = AudioStreamMP3.load_from_file(path)
+		if stream:
+			sfx_pack["%s:%s" % [cue[0], cue[1] if cue[1] != "" else "*"]] = stream
+
+
+## Pack sound for a cue: exact variant, any-variant file, else the closest
+## lower variant (combo_16 for combo 20).
+func _pack_sound(cue: String, variant: int) -> AudioStream:
+	if sfx_pack.is_empty():
+		return null
+	if sfx_pack.has("%s:%d" % [cue, variant]):
+		return sfx_pack["%s:%d" % [cue, variant]]
+	if sfx_pack.has(cue + ":*"):
+		return sfx_pack[cue + ":*"]
+	for v in range(variant - 1, -1, -1):
+		if sfx_pack.has("%s:%d" % [cue, v]):
+			return sfx_pack["%s:%d" % [cue, v]]
+	return null
+
+
+## Web: pick files with the browser and copy them into user:// (the page
+## can't see the local disk). Skins: one image; sounds: a pack's files.
+var web_import_kind := ""
+func _web_import(kind: String) -> void:
+	web_import_kind = kind
+	JavaScriptBridge.eval("""
+		window.__rlt_files = null;
+		const inp = document.createElement('input');
+		inp.type = 'file';
+		inp.multiple = %s;
+		inp.accept = '%s';
+		inp.onchange = async () => {
+			const out = [];
+			for (const f of inp.files) {
+				const b = new Uint8Array(await f.arrayBuffer());
+				let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+				out.push([f.name, btoa(s)]);
+			}
+			window.__rlt_files = JSON.stringify(out);
+		};
+		inp.click();
+	""" % ["true" if kind == "sounds" else "false", "image/*" if kind == "skin" else "audio/*,.ogg,.wav,.mp3"])
+
+
+func _poll_web_import() -> void:
+	if web_import_kind == "":
+		return
+	var json = JavaScriptBridge.eval("window.__rlt_files")
+	if json == null or str(json) == "" or str(json) == "null":
+		return
+	JavaScriptBridge.eval("window.__rlt_files = null")
+	var files = JSON.parse_string(str(json))
+	var kind := web_import_kind
+	web_import_kind = ""
+	if not (files is Array) or files.is_empty():
+		return
+	var dir := SKIN_DIR if kind == "skin" else SOUND_DIR + "/imported"
+	DirAccess.make_dir_recursive_absolute(dir)
+	for f in files:
+		var fa := FileAccess.open(dir + "/" + str(f[0]).get_file(), FileAccess.WRITE)
+		if fa:
+			fa.store_buffer(Marshalls.base64_to_raw(f[1]))
+			fa.close()
+	if kind == "skin":
+		cfg.skin = str(files[0][0]).get_file()
+		_load_skin()
+	else:
+		cfg.sound_pack = "imported"
+		_load_sound_pack()
+	_save_settings()
+	_play_cue("hard_drop", 0)  # dropdowns refresh themselves when next opened
+
+
+func _play_cue(cue: String, variant: int) -> void:
+	if cfg.volume <= 0:
+		return
+	var key := "%s:%d" % [cue, variant]
+	if not sfx_cache.has(key):
+		var custom = _pack_sound(cue, variant)
+		if custom:
+			sfx_cache[key] = custom
+	if not sfx_cache.has(key):
+		var s := AudioStreamWAV.new()
+		s.format = AudioStreamWAV.FORMAT_16_BITS
+		s.mix_rate = RiceltrisGame.SFX_RATE
+		s.stereo = false
+		s.data = RiceltrisGame.sound_pcm(cue, variant)
+		sfx_cache[key] = s
+	var p := sfx_players[sfx_next]
+	sfx_next = (sfx_next + 1) % sfx_players.size()
+	p.stream = sfx_cache[key]
+	p.volume_db = linear_to_db(cfg.volume / 100.0)
+	p.play()
 
 
 func _on_worker_message(args: Array) -> void:
 	game.bot_deliver(str(args[0].data))
+
+
+## The worker died (e.g. wasm abort): replace it and re-sync the bot.
+func _on_worker_error(_args: Array) -> void:
+	push_warning("Cold Clear worker crashed; restarting it")
+	worker.terminate()
+	_start_worker()
+	game.bot_engine_restarted()
 
 
 func _key(code: Key) -> InputEventKey:
@@ -285,6 +512,7 @@ func _apply_handling() -> void:
 
 func _new_game() -> void:
 	var m: Array = MODES[clampi(int(cfg.mode), 0, MODES.size() - 1)]
+	game.set_randomizer(int(cfg.randomizer))
 	game.reset(Time.get_ticks_usec(), m[1], m[2])
 	callout = []
 	bot_callout = []
@@ -354,9 +582,14 @@ func _build_menu() -> void:
 	bg.set_content_margin_all(20)
 	menu.add_theme_stylebox_override("panel", bg)
 	layer.add_child(menu)
+	menu_scroll = ScrollContainer.new()
+	menu_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	menu_scroll.follow_focus = true
+	menu.add_child(menu_scroll)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 4)
-	menu.add_child(vb)
+	menu_scroll.add_child(vb)
+	menu_body = vb
 
 	var head := HBoxContainer.new()
 	vb.add_child(head)
@@ -387,10 +620,31 @@ func _build_menu() -> void:
 			_new_game()
 			_close_menu())
 		modes.add_child(mb)
+	var rands := HFlowContainer.new()
+	rands.add_theme_constant_override("h_separation", 6)
+	vb.add_child(rands)
+	var rl := Label.new()
+	rl.text = "Pieces"
+	rl.add_theme_color_override("font_color", DIM)
+	rands.add_child(rl)
+	var rgroup := ButtonGroup.new()
+	var rnames := ["7-bag", "14-bag", "Random"]
+	for i in rnames.size():
+		var rb := Button.new()
+		rb.text = rnames[i]
+		rb.toggle_mode = true
+		rb.button_group = rgroup
+		rb.button_pressed = i == int(cfg.randomizer)
+		rb.pressed.connect(func():
+			cfg.randomizer = i
+			_save_settings()
+			_new_game())
+		rands.add_child(rb)
 
-	var cols := HBoxContainer.new()
+	var cols := BoxContainer.new()
 	cols.add_theme_constant_override("separation", 32)
 	vb.add_child(cols)
+	menu_cols = cols
 	var left := VBoxContainer.new()
 	left.add_theme_constant_override("separation", 4)
 	cols.add_child(left)
@@ -398,6 +652,10 @@ func _build_menu() -> void:
 	right.add_theme_constant_override("separation", 4)
 	cols.add_child(right)
 	_build_bot_settings(right)
+	_section(right, "REPLAYS  -  every finished round is saved")
+	replay_box = VBoxContainer.new()
+	replay_box.add_theme_constant_override("separation", 2)
+	right.add_child(replay_box)
 	menu_columns = [left, right]
 	var hint := Label.new()
 	hint.text = "Controller:  D-pad move   A select   < > change value   LB / RB switch column   B back"
@@ -422,6 +680,27 @@ func _build_menu() -> void:
 	sdf.set_value_no_signal(cfg.sdf)
 	_row(grid, "SDF", sdf, "", sdf_label)
 	_update_sdf_label()
+	_row(grid, "Sound", _spin(0, 100, cfg.volume, func(v):
+		cfg.volume = v
+		_play_cue("rotate", 0), 5.0), "%  (0 = off)")
+	_row(grid, "Sounds", _choice(SOUND_DIR, true, "sound_pack", "built-in", func():
+		_load_sound_pack()
+		_play_cue("hard_drop", 0)), "TETR.IO-style packs")
+	_row(grid, "Skin", _choice(SKIN_DIR, false, "skin", "default", func(): _load_skin()), "Jstris / TETR.IO images")
+	var custom := HBoxContainer.new()
+	vb.add_child(custom)
+	for pair in [["skin", SKIN_DIR], ["sounds", SOUND_DIR]]:
+		var b := Button.new()
+		if OS.has_feature("web"):
+			b.text = "Import %s…" % pair[0]
+			b.tooltip_text = "Skin: one .png. Sounds: select all files of a pack (named like harddrop.ogg)."
+			b.pressed.connect(func(): _web_import(pair[0]))
+		else:
+			b.text = "Open %s folder" % pair[0]
+			b.pressed.connect(func():
+				DirAccess.make_dir_recursive_absolute(pair[1])
+				OS.shell_open(ProjectSettings.globalize_path(pair[1])))
+		custom.add_child(b)
 
 	_section(vb, "CONTROLS  -  click a cell, then press a key / button")
 	var binds := GridContainer.new()
@@ -471,7 +750,7 @@ func _build_menu() -> void:
 	foot.add_child(reset)
 	_refresh_binds()
 	# The hint goes at the very bottom of the whole menu (the panel's top VBox).
-	menu.get_child(0).add_child(menu_hint)
+	menu_body.add_child(menu_hint)
 
 
 func _build_bot_settings(vb: VBoxContainer) -> void:
@@ -505,7 +784,7 @@ func _build_bot_settings(vb: VBoxContainer) -> void:
 		var s := _spin(p[2], p[3], current[key], func(_v): pass, p[4])
 		if key == "node_limit":
 			s.ladder = [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000]
-			s.fmt = func(v: float) -> String: return "unlimited" if v <= 0 else ("%dk" % int(v / 1000))
+			s.fmt = func(v: float) -> String: return "max (3M)" if v <= 0 else ("%dk" % int(v / 1000))
 			s.set_value_no_signal(current[key])
 		s.value_changed.connect(func(v):
 			game.set_bot_param(key, v)
@@ -563,13 +842,35 @@ func _update_sdf_label() -> void:
 func _open_menu() -> void:
 	game.release_all()
 	stick_held = {}
+	touch_held = {}
+	_refresh_replays()
 	menu.visible = true
-	var vp := get_viewport_rect().size
-	menu.reset_size()
-	var k := minf(1.0, (vp.y - 16.0) / menu.size.y)
-	menu.scale = Vector2(k, k)
-	menu.position = (vp - menu.size * k) / 2
+	_fit_menu()
+	_fit_menu.call_deferred()  # sizes settle after one layout pass
 	(menu.find_children("*", "Button", true, false)[0] as Button).grab_focus()
+
+
+func _fit_menu() -> void:
+	var vp := get_viewport_rect().size
+	menu_cols.vertical = false
+	var wide := menu_body.get_combined_minimum_size()
+	# Narrow portrait screens (phones): one column, scaled to the width, scrolling.
+	# Otherwise the whole menu is scaled down to fit, no scrolling.
+	menu_cols.vertical = wide.x + 60 > vp.x and vp.y > vp.x
+	if menu_cols.vertical:
+		var body := menu_body.get_combined_minimum_size()
+		var k := minf(1.0, (vp.x - 16.0) / (body.x + 60.0))
+		menu_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		menu_scroll.custom_minimum_size = Vector2(body.x, minf(body.y, (vp.y - 16.0) / k - 60.0))
+		menu.reset_size()
+		menu.scale = Vector2(k, k)
+	else:
+		menu_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		menu_scroll.custom_minimum_size = Vector2.ZERO
+		menu.reset_size()
+		var k := minf(1.0, minf((vp.y - 16.0) / menu.size.y, (vp.x - 16.0) / menu.size.x))
+		menu.scale = Vector2(k, k)
+	menu.position = (vp - menu.size * menu.scale.x) / 2
 
 
 func _close_menu() -> void:
@@ -637,6 +938,9 @@ func _bindable(e: InputEvent) -> InputEvent:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch or event is InputEventScreenDrag:
+		_touch_input(event)
+		return
 	if capture_action == "":
 		return
 	if event.is_action_pressed("menu"):
@@ -676,6 +980,9 @@ func _source_id(event: InputEvent, action: String) -> int:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if game.in_replay() and not menu.visible:
+		_replay_input(event)
+		return
 	if event.is_action_pressed("menu"):
 		if menu.visible:
 			_close_menu()
@@ -738,8 +1045,13 @@ func _source_id_for(key: String) -> int:
 func _process(delta: float) -> void:
 	if not menu.visible:
 		game.tick(delta)
+	_poll_web_import()
 	var now := Time.get_ticks_msec() / 1000.0
+	var played := {}
 	for ev in game.pop_events():
+		if ev.has("cue") and not played.has(ev.cue + str(ev.variant)):
+			played[ev.cue + str(ev.variant)] = true  # instant ARR can emit many moves at once
+			_play_cue(ev.cue, ev.variant)
 		match ev.type:
 			"clear":
 				callout = _callout_for(ev)
@@ -751,8 +1063,9 @@ func _process(delta: float) -> void:
 			"started":
 				callout = []
 				go_at = now
-			"sound":
-				pass  # Phase 4: route to AudioStreamPlayers.
+			"finished", "top_out":
+				if not game.in_replay():
+					_save_replay()
 	if worker:
 		for msg in game.bot_take_messages():
 			worker.postMessage(msg)
@@ -810,7 +1123,27 @@ func _draw_mini(kind: int, origin: Vector2, mini: float, color: Color) -> void:
 		w = maxi(w, cells[i] + 1)
 	var offset := Vector2((4 - w) * mini / 2.0, 0)
 	for i in range(0, cells.size(), 2):
-		draw_rect(Rect2(origin + offset + Vector2(cells[i], cells[i + 1]) * mini, Vector2(mini, mini)), color)
+		var r := Rect2(origin + offset + Vector2(cells[i], cells[i + 1]) * mini, Vector2(mini, mini))
+		if _skin_has(kind):
+			draw_texture_rect_region(skin_tex, r, skin_src[kind], Color(0.45, 0.45, 0.45) if color == DIM else Color.WHITE)
+		else:
+			draw_rect(r, color)
+
+
+func _skin_has(k: int) -> bool:
+	return skin_tex != null and k < skin_src.size() and (skin_src[k] as Rect2i).size.x > 0
+
+
+## One block: skin tile if there is one, else flat color. Ghosts use the
+## skin's ghost tile, or the piece's tile faded.
+func _draw_cell(r: Rect2, k: int, ghost: bool) -> void:
+	if ghost and _skin_has(0):
+		draw_texture_rect_region(skin_tex, r, skin_src[0])
+	elif _skin_has(k):
+		draw_texture_rect_region(skin_tex, r, skin_src[k], Color(1, 1, 1, 0.3) if ghost else Color.WHITE)
+	else:
+		var col: Color = PIECE_COLORS[k]
+		draw_rect(r, Color(col, 0.25) if ghost else col)
 
 
 ## Field background, corner marks, cells, line-clear flash and frame.
@@ -835,8 +1168,7 @@ func _draw_board(bytes: PackedByteArray, pos: Vector2, cell: float, fl: Array) -
 		var c := bytes[i]
 		if c == 0:
 			continue
-		var col: Color = PIECE_COLORS[c & 0x0f]
-		draw_rect(Rect2(pos + Vector2(i % w, i / w) * cell, Vector2(cell, cell)), Color(col, 0.25) if c & GHOST else col)
+		_draw_cell(Rect2(pos + Vector2(i % w, i / w) * cell, Vector2(cell, cell)), c & 0x0f, c & GHOST != 0)
 	# Line-clear flash: white, fading out fast (visual only).
 	var now := Time.get_ticks_msec() / 1000.0
 	for f in fl:
@@ -847,6 +1179,241 @@ func _draw_board(bytes: PackedByteArray, pos: Vector2, cell: float, fl: Array) -
 		for r in f[0]:
 			draw_rect(Rect2(pos + Vector2(0, r * cell), Vector2(w * cell, cell)), Color(1, 1, 1, k * k))
 	return field
+
+
+# ------------------------------------------------------------------ touch
+
+## Lays out the on-screen buttons for viewport `vp`; returns the rect left
+## for the boards. Portrait: two clusters along the bottom. Landscape: one
+## cluster in each bottom corner, boards between them.
+func _touch_layout(vp: Vector2) -> Rect2:
+	touch_buttons = []
+	if not touch_on:
+		return Rect2(Vector2.ZERO, vp)
+	var b := clampf(minf(vp.x, vp.y) * 0.14, 44.0, 96.0)
+	var g := b * 0.12
+	var landscape := vp.x > vp.y * 1.2
+	var bottom := vp.y - g * 2
+	# Left: d-pad (hard drop up top, left / soft drop / right below).
+	var lx := g * 2
+	touch_buttons.append(["hard_drop", Rect2(lx + b + g, bottom - 2 * b - g, b, b), "hard"])
+	touch_buttons.append(["move_left", Rect2(lx, bottom - b, b, b), "left"])
+	touch_buttons.append(["soft_drop", Rect2(lx + b + g, bottom - b, b, b), "down"])
+	touch_buttons.append(["move_right", Rect2(lx + 2 * (b + g), bottom - b, b, b), "right"])
+	# Right: hold and 180 above, rotate ccw / cw below.
+	var rx := vp.x - g * 2 - 2 * b - g
+	touch_buttons.append(["hold", Rect2(rx, bottom - 2 * b - g, b, b), "HOLD"])
+	touch_buttons.append(["rotate_180", Rect2(rx + b + g, bottom - 2 * b - g, b, b), "180"])
+	touch_buttons.append(["rotate_ccw", Rect2(rx, bottom - b, b, b), "CCW"])
+	touch_buttons.append(["rotate_cw", Rect2(rx + b + g, bottom - b, b, b), "CW"])
+	if landscape:
+		var left_w := 3 * b + 2 * g + g * 3
+		var right_w := 2 * b + g + g * 3
+		return Rect2(left_w, 0, vp.x - left_w - right_w, vp.y)
+	return Rect2(0, 0, vp.x, bottom - 2 * b - g * 3)
+
+
+func _touch_button_at(p: Vector2) -> String:
+	for tb in touch_buttons:
+		if (tb[1] as Rect2).grow((tb[1] as Rect2).size.x * 0.06).has_point(p):
+			return tb[0]
+	return ""
+
+
+func _touch_input(event: InputEvent) -> void:
+	if not touch_on:
+		touch_on = true  # first touch: show the buttons from now on
+		queue_redraw()
+	if menu.visible:
+		return  # the menu's own controls get the emulated mouse events
+	var idx: int = event.index
+	var action := _touch_button_at(event.position)
+	if game.in_replay():
+		var cmds := {"move_left": "back", "move_right": "forward", "hard_drop": "pause", "rotate_cw": "faster",
+			"rotate_ccw": "slower", "soft_drop": "pause"}
+		if event is InputEventScreenTouch and event.pressed and cmds.has(action):
+			game.replay_control(cmds[action])
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventScreenTouch and event.pressed:
+		if action != "":
+			touch_held[idx] = action
+			game.push_input(ACTION_IDS[action], true, TOUCH_SOURCE + idx)
+		elif stats.get("state", "") in ["finished", "top_out"]:
+			game.push_input(ACTION_IDS["restart"], true, TOUCH_SOURCE + idx)
+			game.push_input(ACTION_IDS["restart"], false, TOUCH_SOURCE + idx)
+	elif event is InputEventScreenTouch:
+		if touch_held.has(idx):
+			game.push_input(ACTION_IDS[touch_held[idx]], false, TOUCH_SOURCE + idx)
+			touch_held.erase(idx)
+	elif touch_held.has(idx) and action != touch_held[idx]:
+		# Finger slid onto another button (or off): switch, like a d-pad.
+		game.push_input(ACTION_IDS[touch_held[idx]], false, TOUCH_SOURCE + idx)
+		touch_held.erase(idx)
+		if action != "":
+			touch_held[idx] = action
+			game.push_input(ACTION_IDS[action], true, TOUCH_SOURCE + idx)
+	get_viewport().set_input_as_handled()
+
+
+func _draw_touch() -> void:
+	var held := touch_held.values()
+	for tb in touch_buttons:
+		var r: Rect2 = tb[1]
+		var on: bool = tb[0] in held
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1, 1, 1, 0.22 if on else 0.08)
+		sb.border_color = Color(1, 1, 1, 0.5 if on else 0.25)
+		sb.set_border_width_all(2)
+		sb.set_corner_radius_all(int(r.size.x * 0.22))
+		draw_style_box(sb, r)
+		var c := r.get_center()
+		var a := r.size.x * 0.2
+		var col := Color(1, 1, 1, 0.85)
+		match tb[2]:
+			"left":
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-a, 0), c + Vector2(a * 0.7, -a), c + Vector2(a * 0.7, a)]), col)
+			"right":
+				draw_colored_polygon(PackedVector2Array([c + Vector2(a, 0), c + Vector2(-a * 0.7, -a), c + Vector2(-a * 0.7, a)]), col)
+			"down":
+				draw_colored_polygon(PackedVector2Array([c + Vector2(0, a), c + Vector2(-a, -a * 0.7), c + Vector2(a, -a * 0.7)]), col)
+			"hard":
+				draw_colored_polygon(PackedVector2Array([c + Vector2(0, a * 0.6), c + Vector2(-a, -a), c + Vector2(a, -a)]), col)
+				draw_rect(Rect2(c + Vector2(-a, a * 0.8), Vector2(2 * a, a * 0.3)), col)
+			_:
+				var fs := int(r.size.x * 0.24)
+				draw_string(font, Vector2(r.position.x, c.y + fs * 0.35), tb[2], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, fs, col)
+
+
+# ------------------------------------------------------------------ replays
+
+func _replay_files() -> PackedStringArray:
+	var out := PackedStringArray()
+	if not DirAccess.dir_exists_absolute(REPLAY_DIR):
+		return out
+	var files := DirAccess.get_files_at(REPLAY_DIR)
+	for f in files:
+		if f.ends_with(".rrp"):
+			out.append(f)
+	out.sort()
+	out.reverse()  # names start with the unix time: newest first
+	return out
+
+
+func _save_replay() -> void:
+	DirAccess.make_dir_recursive_absolute(REPLAY_DIR)
+	var now := int(Time.get_unix_time_from_system())
+	var name := "%d-%s.rrp" % [now, MODES[clampi(int(cfg.mode), 0, MODES.size() - 1)][0].to_lower().replace(" ", "-")]
+	var f := FileAccess.open(REPLAY_DIR + "/" + name, FileAccess.WRITE)
+	if f == null:
+		push_warning("could not save replay: %s" % error_string(FileAccess.get_open_error()))
+		return
+	f.store_string(game.replay_text(now))
+	f.close()
+	var files := _replay_files()
+	for i in range(REPLAY_KEEP, files.size()):
+		DirAccess.remove_absolute(REPLAY_DIR + "/" + files[i])
+
+
+func _ago(t: int) -> String:
+	var d := int(Time.get_unix_time_from_system()) - t
+	if d < 60:
+		return "just now"
+	if d < 3600:
+		return "%d min ago" % (d / 60)
+	if d < 86400:
+		return "%d h ago" % (d / 3600)
+	if d < 604800:
+		return "%d days ago" % (d / 86400)
+	return Time.get_date_string_from_unix_time(t)
+
+
+func _refresh_replays() -> void:
+	for c in replay_box.get_children():
+		replay_box.remove_child(c)  # now, so it doesn't count toward the menu's size
+		c.queue_free()
+	var files := _replay_files()
+	if files.is_empty():
+		var l := Label.new()
+		l.text = "None yet"
+		l.add_theme_color_override("font_color", DIM)
+		replay_box.add_child(l)
+	for i in mini(files.size(), 8):
+		var path := REPLAY_DIR + "/" + files[i]
+		var text := FileAccess.get_file_as_string(path)
+		var info: Dictionary = RiceltrisGame.replay_summary(text)
+		if info.has("error"):
+			continue
+		var row := HBoxContainer.new()
+		replay_box.add_child(row)
+		var b := Button.new()
+		b.text = "%s  ·  %s  ·  %s" % [info.mode, info.result, _ago(info.date)]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.clip_text = true
+		b.custom_minimum_size.x = 380
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func():
+			var err: String = game.start_replay(text)
+			if err == "":
+				callout = []
+				bot_callout = []
+				flashes = []
+				bot_flashes = []
+				_close_menu()
+			else:
+				push_warning(err))
+		row.add_child(b)
+		if OS.has_feature("web"):
+			var dl := Button.new()
+			dl.text = "Save"
+			dl.tooltip_text = "Download the replay file"
+			dl.pressed.connect(func(): JavaScriptBridge.download_buffer(text.to_utf8_buffer(), files[i], "text/plain"))
+			row.add_child(dl)
+		var del := Button.new()
+		del.text = "×"
+		del.tooltip_text = "Delete"
+		del.pressed.connect(func():
+			DirAccess.remove_absolute(path)
+			_refresh_replays())
+		row.add_child(del)
+
+
+## Keys / buttons while watching a replay: they control playback.
+func _replay_input(event: InputEvent) -> void:
+	var cmd := ""
+	if event.is_action_pressed("menu") or event.is_action_pressed("ui_cancel"):
+		game.stop_replay()  # back to the game that was paused
+		_open_menu()
+		get_viewport().set_input_as_handled()
+		return
+	for pair in [["move_left", "back"], ["ui_left", "back"], ["move_right", "forward"], ["ui_right", "forward"],
+			["hard_drop", "pause"], ["ui_accept", "pause"], ["rotate_cw", "faster"], ["ui_up", "faster"],
+			["rotate_ccw", "slower"], ["ui_down", "slower"], ["restart", "restart"]]:
+		if event.is_action_pressed(pair[0]):
+			cmd = pair[1]
+			break
+	if cmd != "":
+		game.replay_control(cmd)
+		callout = []
+		flashes = []
+		bot_flashes = []
+		get_viewport().set_input_as_handled()
+
+
+func _draw_replay_bar(vp: Vector2, fs: int) -> void:
+	var info: Dictionary = game.replay_info()
+	if info.is_empty():
+		return
+	var state := "paused" if info.paused else ("end" if info.finished else "playing")
+	var t := "REPLAY   %s   %s / %s   %s×" % [state, _fmt_time(info.position_ms), _fmt_time(info.duration_ms), str(info.speed)]
+	var w := minf(vp.x - 20, fs * 34.0)
+	var r := Rect2((vp.x - w) / 2, 6, w, fs * 2.6)
+	draw_rect(r, Color(0, 0, 0, 0.75))
+	var k: float = info.position_ms / maxf(1.0, info.duration_ms)
+	draw_rect(Rect2(r.position.x, r.end.y - 3, r.size.x * k, 3), GOLD)
+	_draw_text(Vector2(r.position.x, r.position.y + fs * 1.1), t, fs, GOLD, w, HORIZONTAL_ALIGNMENT_CENTER)
+	var hint := "tap: < > seek  drop pause  CW/CCW speed  Menu exit" if touch_on else "Space pause   ←→ seek 5 s   ↑↓ speed   R restart   Esc exit"
+	_draw_text(Vector2(r.position.x, r.position.y + fs * 2.2), hint, int(fs * 0.75), DIM, w, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 ## Incoming garbage: a red bar beside the field, one cell tall per line.
@@ -921,15 +1488,18 @@ func _draw() -> void:
 	var versus: bool = stats.versus and not bot_stats.is_empty() and bot_board.size() == board.size()
 	# Layout in cells: [side 7][board 10][next 5]([bot board 10][bot panel 7]),
 	# scaled so the boards take ~96% of the window height.
-	var vp := get_viewport_rect().size
+	var play := _touch_layout(get_viewport_rect().size)
+	if touch_on:
+		_draw_touch()
+	var vp := play.size
 	var total := 39.0 if versus else 24.0
 	var cell := floorf(minf(vp.y * 0.96 / h, vp.x / (total + 1.0)))
 	if cell < 6:
 		return
 	var mini := floorf(cell * 0.62)
 	var side := cell * 7.0
-	var x0 := floorf((vp.x - (total - (0.0 if versus else 2.0)) * cell) / 2.0)
-	var board_pos := Vector2(x0 + side, floorf((vp.y - h * cell) / 2.0))
+	var x0 := play.position.x + floorf((vp.x - (total - (0.0 if versus else 2.0)) * cell) / 2.0)
+	var board_pos := Vector2(x0 + side, play.position.y + floorf((vp.y - h * cell) / 2.0))
 	var left_x := x0
 	var right_x := board_pos.x + w * cell + cell * 0.8
 	var fs := int(cell * 0.6)
@@ -991,8 +1561,19 @@ func _draw() -> void:
 		_draw_meter(bot_field, bot_stats.pending, cell)
 		var px := bot_pos.x + w * cell + cell * 0.6
 		var pw := side - cell
-		_draw_text(Vector2(px, top + fs), "COLD CLEAR", fs, DIM)
-		y = top + fs * 2.8
+		_draw_text(Vector2(px, top + fs), "COLD CLEAR", fs, GOLD)
+		# Its hold (left) and next queue (right), side by side.
+		var qy := top + fs * 2.4
+		var qx := px + pw - 4 * mini
+		_draw_text(Vector2(px, qy), "HOLD", int(fs * 0.8), DIM, 4 * mini, HORIZONTAL_ALIGNMENT_CENTER)
+		_draw_text(Vector2(qx, qy), "NEXT", int(fs * 0.8), DIM, 4 * mini, HORIZONTAL_ALIGNMENT_CENTER)
+		if bot_stats.hold > 0:
+			_draw_mini(bot_stats.hold, Vector2(px, qy + fs * 0.6), mini,
+				DIM if bot_stats.hold_used else PIECE_COLORS[bot_stats.hold])
+		var bot_next: PackedByteArray = bot_stats.next
+		for i in bot_next.size():
+			_draw_mini(bot_next[i], Vector2(qx, qy + fs * 0.6 + i * 3 * mini), mini, PIECE_COLORS[bot_next[i]])
+		y = qy + fs * 0.6 + 15 * mini + fs * 0.6
 		_draw_text(Vector2(px, y), "APM", int(fs * 1.1), GOLD)
 		_draw_text(Vector2(px + pw * 0.5, y), "%.1f" % bot_stats.apm, int(fs * 1.1), GOLD)
 		var n: int = bot_stats.nodes
@@ -1011,6 +1592,8 @@ func _draw() -> void:
 			_draw_text(Vector2(px, y), l[0], int(fs * 0.85), DIM)
 			_draw_text(Vector2(px + pw * 0.5, y), l[1], int(fs * 0.85), Color.WHITE)
 		_draw_callout(bot_callout, bot_callout_at, px, y + fs * 2.0, pw, fs)
+
+	_draw_replay_bar(get_viewport_rect().size, fs)
 
 	# State overlays
 	match stats.state:

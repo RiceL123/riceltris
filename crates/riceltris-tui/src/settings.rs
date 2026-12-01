@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use riceltris_bot::BotConfig;
-use riceltris_core::{Config, GameAction, GameMode};
+use riceltris_core::{Config, GameAction, GameMode, Randomizer};
 use serde::{Deserialize, Serialize};
 
 /// SDF at or above this value means instant soft drop (shown as ∞).
@@ -39,11 +39,19 @@ pub const MODES: &[(&str, GameMode)] = &[
 #[serde(default)]
 pub struct Settings {
     pub mode: String,
+    /// Piece randomizer: "7bag", "14bag" or "random".
+    pub randomizer: String,
     /// Handling in milliseconds (1 frame = 16.67 ms).
     pub das_ms: f64,
     pub arr_ms: f64,
     /// Soft drop factor; 10000 (or legacy 41) = instant.
     pub sdf: f64,
+    /// Sound effects volume, 0 (off) to 100.
+    pub volume: f64,
+    /// Sound pack folder under `sounds/` ("" = built-in sounds).
+    pub sound_pack: String,
+    /// Skin under `skins/` ("" = default colors).
+    pub skin: String,
     /// Versus: Cold Clear places one piece per piece you place.
     pub bot_turn_based: bool,
     /// Cold Clear speed in real-time versus (when not turn-based), pieces per second.
@@ -94,9 +102,13 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             mode: "sprint40".into(),
+            randomizer: Randomizer::SevenBag.id().into(),
             das_ms: 100.0,
             arr_ms: 0.0,
             sdf: SDF_INSTANT,
+            volume: 60.0,
+            sound_pack: String::new(),
+            skin: String::new(),
             bot_turn_based: true,
             bot_pps: 1.5,
             cold_clear: ColdClearSettings::default(),
@@ -186,7 +198,7 @@ impl CcField {
         match self {
             CcField::ThinkMs => format!("{:.0} ms", cc.think_ms),
             CcField::NodeLimit => match cc.config.node_limit {
-                0 => "unlimited".into(),
+                0 => "max (3M)".into(),
                 n if n >= 1_000_000 => format!("{}M nodes", n / 1_000_000),
                 n => format!("{}k nodes", n as f64 / 1000.0),
             },
@@ -239,7 +251,8 @@ impl CcField {
 pub fn path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))?; // Windows
     Some(base.join("riceltris").join("settings.toml"))
 }
 
@@ -299,8 +312,19 @@ impl Settings {
         c.sdf = self.sdf_value();
     }
 
+    pub fn randomizer(&self) -> Randomizer {
+        Randomizer::from_id(&self.randomizer).unwrap_or_default()
+    }
+
+    /// Next / previous randomizer (wraps).
+    pub fn cycle_randomizer(&mut self, dir: i32) {
+        let all = Randomizer::ALL;
+        let i = all.iter().position(|&r| r == self.randomizer()).unwrap_or(0) as i32;
+        self.randomizer = all[(i + dir).rem_euclid(all.len() as i32) as usize].id().into();
+    }
+
     pub fn config(&self) -> Config {
-        let mut c = Config { mode: self.mode(), ..Config::default() };
+        let mut c = Config { mode: self.mode(), randomizer: self.randomizer(), ..Config::default() };
         self.apply_handling(&mut c);
         c
     }

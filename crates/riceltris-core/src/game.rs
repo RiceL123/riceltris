@@ -3,7 +3,8 @@ use crate::events::{ClearInfo, GameEvent, SoundEvent, Spin};
 use crate::finesse;
 use crate::input::{ActionEvent, Edge, GameAction, InputState};
 use crate::piece::{ActivePiece, PieceKind, kicks};
-use crate::rng::{Bag, Rng};
+use crate::replay::{Entry, Op};
+use crate::rng::{Bag, Randomizer, Rng};
 use crate::stats::{History, Sample, Stats};
 
 pub const FRAME_MS: f64 = 1000.0 / 60.0;
@@ -57,6 +58,7 @@ pub struct Config {
     pub countdown_step_ms: f64,
     /// Fixed simulation step.
     pub step_ms: f64,
+    pub randomizer: Randomizer,
 }
 
 impl Default for Config {
@@ -73,6 +75,7 @@ impl Default for Config {
             countdown_steps: 3,
             countdown_step_ms: 700.0,
             step_ms: 1.0,
+            randomizer: Randomizer::SevenBag,
         }
     }
 }
@@ -128,11 +131,15 @@ pub struct Game {
     pending_garbage: Vec<u32>,
     /// Attack left over after cancelling, waiting for the frontend to send it.
     outgoing: u32,
+    /// Fixed simulation steps run so far.
+    steps: u64,
+    /// Every outside call that changed the game, for replays.
+    log: Vec<Entry>,
 }
 
 impl Game {
     pub fn new(config: Config, seed: u64) -> Self {
-        let mut bag = Bag::new(seed);
+        let mut bag = Bag::with_randomizer(seed, config.randomizer);
         let first = bag.next();
         let mut game = Self {
             config,
@@ -164,6 +171,8 @@ impl Game {
             last_hole: None,
             pending_garbage: Vec::new(),
             outgoing: 0,
+            steps: 0,
+            log: Vec::new(),
         };
         game.refill_cheese();
         game.spawn(first);
@@ -187,7 +196,28 @@ impl Game {
 
     // ---------------------------------------------------------------- input
 
+    fn record(&mut self, op: Op) {
+        self.log.push(Entry { step: self.steps, op });
+    }
+
+    /// Outside calls so far this round (see `replay`).
+    pub fn log(&self) -> &[Entry] {
+        &self.log
+    }
+
+    /// Fixed simulation steps run so far this round.
+    pub fn steps(&self) -> u64 {
+        self.steps
+    }
+
+    /// Runs exactly one fixed step (replay playback).
+    pub fn step_once(&mut self) {
+        self.steps += 1;
+        self.step(self.config.step_ms);
+    }
+
     pub fn push_input(&mut self, ev: ActionEvent) {
+        self.record(Op::Input(ev));
         let Some(edge) = self.input.apply(ev) else { return };
         if ev.action == GameAction::Restart {
             if edge == Edge::Pressed {
@@ -239,6 +269,7 @@ impl Game {
     /// `action` as held by `source_id` since `held_ms` ago without repeating its
     /// press effect (the tap already happened). Moves get that much DAS charge.
     pub fn resume_hold(&mut self, action: GameAction, source_id: u8, held_ms: f64) {
+        self.record(Op::ResumeHold { action, source_id, held_ms });
         let ev = ActionEvent { action, pressed: true, source_id };
         if self.input.apply(ev) != Some(Edge::Pressed) {
             return;
@@ -289,6 +320,7 @@ impl Game {
         self.accumulator_ms = (self.accumulator_ms + dt_secs * 1000.0).min(MAX_BACKLOG_MS);
         while self.accumulator_ms >= self.config.step_ms {
             self.accumulator_ms -= self.config.step_ms;
+            self.steps += 1;
             self.step(self.config.step_ms);
         }
     }
@@ -777,6 +809,7 @@ impl Game {
     /// Queue `lines` of incoming garbage (one attack). It rises when this player
     /// next locks a piece without clearing.
     pub fn receive_garbage(&mut self, lines: u32) {
+        self.record(Op::Garbage(lines));
         if lines > 0 && matches!(self.state, GameState::Playing | GameState::Countdown) {
             self.pending_garbage.push(lines);
         }
@@ -793,6 +826,7 @@ impl Game {
 
     /// Ends the round as a win (the opponent topped out).
     pub fn declare_win(&mut self) {
+        self.record(Op::DeclareWin);
         if self.state == GameState::Playing {
             self.state = GameState::Finished;
             self.events.push(GameEvent::Finished);
@@ -815,6 +849,7 @@ impl Game {
     /// its final, resting position and lock it. `spun` marks the last move as
     /// a rotation for spin detection. Returns false if the placement is invalid.
     pub fn place_piece(&mut self, target: ActivePiece, spun: bool) -> bool {
+        self.record(Op::Place { piece: target, spun });
         if self.state != GameState::Playing {
             return false;
         }
@@ -840,6 +875,7 @@ impl Game {
 
     /// Release every held input (e.g. when a pause menu opens).
     pub fn release_all(&mut self) {
+        self.record(Op::ReleaseAll);
         self.input.clear();
         self.shift_dir = 0;
         self.das_held_ms = 0.0;

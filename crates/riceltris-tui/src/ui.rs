@@ -20,20 +20,28 @@ const ORANGE: Color = Color::Rgb(255, 145, 60);
 const PINK: Color = Color::Rgb(255, 120, 220);
 const RED: Color = Color::Rgb(240, 80, 80);
 
-pub fn piece_color(kind: PieceKind) -> Color {
-    match kind {
-        PieceKind::I => Color::Rgb(80, 220, 230),
-        PieceKind::J => Color::Rgb(90, 110, 240),
-        PieceKind::L => Color::Rgb(245, 160, 60),
-        PieceKind::O => Color::Rgb(240, 215, 70),
-        PieceKind::S => Color::Rgb(110, 215, 90),
-        PieceKind::T => Color::Rgb(185, 90, 220),
-        PieceKind::Z => Color::Rgb(235, 80, 95),
+static PALETTE: std::sync::RwLock<crate::skins::Palette> = std::sync::RwLock::new(crate::skins::DEFAULT);
+
+/// Use a skin's colors from now on.
+pub fn set_palette(p: crate::skins::Palette) {
+    if let Ok(mut w) = PALETTE.write() {
+        *w = p;
     }
 }
 
+fn palette(i: usize) -> Color {
+    PALETTE.read().map(|p| p[i]).unwrap_or(crate::skins::DEFAULT[i])
+}
+
+pub fn piece_color(kind: PieceKind) -> Color {
+    palette(kind as usize)
+}
+
 fn cell_color(v: u8) -> Color {
-    PieceKind::from_u8(v & 0x0f).map(piece_color).unwrap_or(Color::Rgb(120, 120, 130))
+    match v & 0x0f {
+        k @ 1..=8 => palette(k as usize),
+        _ => palette(8),
+    }
 }
 
 pub fn format_time(ms: f64) -> String {
@@ -166,7 +174,8 @@ impl Sizes {
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
-    let boards = if app.bot.is_some() { 2 } else { 1 };
+    let opp = app.opponent();
+    let boards = if opp.is_some() { 2 } else { 1 };
     let sz = Sizes::fit(f.area(), boards, if boards == 2 { 3 } else { 2 });
     let side = Sizes::side_width(sz.mini);
     let board_w = (WIDTH * sz.cell) as u16 + 2;
@@ -197,32 +206,114 @@ pub fn draw(f: &mut Frame, app: &App) {
         flashes: &app.flashes,
         go_at: app.go_at,
         title: format!(" {} ", app.game.config().mode.name()),
-        versus: app.bot.is_some(),
+        versus: opp.is_some(),
     };
     draw_board(f, &you, board, sz.cell);
     draw_meter(f, app.game.pending_garbage(), meter, sz.cell);
-    if let Some(bot) = &app.bot {
-        let s = bot.game.stats();
+    if let Some(bot_game) = opp {
+        let s = bot_game.stats();
         let view = BoardView {
-            game: &bot.game,
+            game: bot_game,
             flashes: &app.bot_flashes,
             go_at: app.go_at,
             title: " Cold Clear ".into(),
             versus: true,
         };
         draw_board(f, &view, bot_board, sz.cell);
-        draw_bot_panel(f, app, bot, s, bot_panel);
-        draw_meter(f, bot.game.pending_garbage(), bot_meter, sz.cell);
+        // Cold Clear's hold and queue above its stats; the queue shrinks to
+        // leave the stats room on short terminals.
+        let hold_h = mini_rows + 3;
+        let fit = bot_panel.height.saturating_sub(hold_h + 2 + 14) / (mini_rows + 1);
+        let n = fit.clamp(1, 5);
+        let [bot_hold, bot_next, bot_stats] = Layout::vertical([
+            Constraint::Length(hold_h),
+            Constraint::Length(n * (mini_rows + 1) + 2),
+            Constraint::Min(0),
+        ])
+        .areas(bot_panel);
+        draw_hold(f, bot_game, bot_hold, sz.mini);
+        draw_next(f, bot_game, n as usize, bot_next, sz.mini);
+        draw_bot_panel(f, app, bot_game, app.bot.as_ref(), s, bot_stats);
+        draw_meter(f, bot_game.pending_garbage(), bot_meter, sz.cell);
     }
-    draw_hold(f, app, hold, sz.mini);
+    draw_hold(f, &app.game, hold, sz.mini);
     draw_callout(f, app, callout);
     draw_stats(f, app, stats);
-    draw_next(f, app, next, sz.mini);
+    draw_next(f, &app.game, 5, next, sz.mini);
     draw_graphs(f, app, graphs);
     draw_info(f, app, info);
+    if let Some(r) = &app.replay {
+        draw_replay_bar(f, r, area);
+    }
     if app.menu.is_some() {
         draw_menu(f, app);
     }
+    if let Some(list) = &app.replay_list {
+        draw_replay_list(f, list);
+    }
+}
+
+/// Replay position / speed and controls, over the top edge of the boards.
+fn draw_replay_bar(f: &mut Frame, r: &crate::ReplayView, area: Rect) {
+    let pb = &r.pb;
+    let total = pb.replay.duration_ms();
+    let pos = pb.position_ms().min(total);
+    let state = if pb.paused { "⏸ paused" } else if pb.finished() { "■ end" } else { "▶" };
+    let w = area.width.min(100);
+    let bar_w = 24usize;
+    let filled = if total > 0.0 { (pos / total * bar_w as f64).round() as usize } else { 0 };
+    let line = Line::from(vec![
+        Span::styled(" REPLAY ", Style::new().fg(Color::Black).bg(GOLD).bold()),
+        Span::raw(format!(" {state}  {} / {}  ", crate::replays::fmt_time(pos), crate::replays::fmt_time(total))),
+        Span::styled("━".repeat(filled), Style::new().fg(GOLD)),
+        Span::styled("─".repeat(bar_w - filled.min(bar_w)), Style::new().fg(DIM)),
+        Span::raw(format!("  {}×  ", pb.speed)),
+        Span::styled("Space pause · ←→ ±5s · ↑↓ speed · Esc exit", Style::new().fg(DIM)),
+    ]);
+    let r = Rect { x: area.x + (area.width - w) / 2, y: area.y.saturating_sub(1).max(f.area().y), width: w, height: 1 };
+    f.render_widget(Clear, r);
+    f.render_widget(Paragraph::new(line).centered(), r);
+}
+
+fn draw_replay_list(f: &mut Frame, list: &crate::ReplayList) {
+    let accent = Color::Rgb(150, 160, 255);
+    let mut lines = vec![Line::raw("")];
+    if list.entries.is_empty() {
+        lines.push(Line::from("  No replays yet: finish a round and it is saved here.").fg(DIM));
+    }
+    let area = f.area();
+    let max_rows = area.height.saturating_sub(8) as usize;
+    let top = list.sel.saturating_sub(max_rows / 2).min(list.entries.len().saturating_sub(max_rows));
+    for (i, e) in list.entries.iter().enumerate().skip(top).take(max_rows) {
+        let selected = i == list.sel;
+        let marker = if selected { Span::styled(" ▶ ", Style::new().fg(accent).bold()) } else { Span::raw("   ") };
+        let base = if selected { Style::new().fg(Color::White).bold() } else { Style::new().fg(Color::Rgb(200, 200, 210)) };
+        let line = Line::from(vec![
+            marker,
+            Span::styled(format!("{:<17}", e.date), Style::new().fg(DIM)),
+            Span::styled(format!("{:<20}", e.mode), base),
+            Span::styled(e.result.clone(), if selected { Style::new().fg(accent) } else { Style::new().fg(Color::Rgb(170, 170, 185)) }),
+        ]);
+        lines.push(if selected { line.style(Style::new().bg(Color::Rgb(34, 34, 52))) } else { line });
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from("  ↑↓ choose  ·  Enter watch  ·  Backspace delete  ·  Esc back").fg(DIM));
+    if let Some(dir) = crate::replays::dir() {
+        lines.push(Line::from(format!("  {}", dir.display())).fg(DIM));
+    }
+    let w = 96.min(area.width);
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let r = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
+    f.render_widget(Clear, r);
+    f.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(ratatui::widgets::BorderType::Rounded)
+                .border_style(Style::new().fg(Color::Rgb(90, 90, 120)))
+                .title(Span::styled(" REPLAYS ", Style::new().fg(accent).bold())),
+        ),
+        r,
+    );
 }
 
 /// 3×5 block font for the countdown.
@@ -265,7 +356,7 @@ fn draw_graphs(f: &mut Frame, app: &App, area: Rect) {
         return; // not enough room for two readable charts
     }
     let [pps, apm] = Layout::vertical([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)]).areas(area);
-    let bot = app.bot.as_ref().map(|b| b.game.history());
+    let bot = app.opponent().map(|g| g.history());
     draw_chart(f, pps, "PPS", app.game.history(), bot, |s| s.pps, 2, 1.0);
     draw_chart(f, apm, "APM", app.game.history(), bot, |s| s.apm, 0, 10.0);
 }
@@ -313,7 +404,14 @@ fn draw_chart(
 }
 
 /// Cold Clear's stats and clear callouts, beside its board.
-fn draw_bot_panel(f: &mut Frame, app: &App, bot: &riceltris_bot::BotPlayer, s: &riceltris_core::Stats, area: Rect) {
+fn draw_bot_panel(
+    f: &mut Frame,
+    app: &App,
+    game: &riceltris_core::Game,
+    bot: Option<&riceltris_bot::BotPlayer>,
+    s: &riceltris_core::Stats,
+    area: Rect,
+) {
     let mut lines = vec![
         Line::from(vec![
             Span::styled(format!("{:<8}", "APM"), Style::new().fg(GOLD).bold()),
@@ -323,7 +421,7 @@ fn draw_bot_panel(f: &mut Frame, app: &App, bot: &riceltris_bot::BotPlayer, s: &
         stat("Attack", s.attack.to_string()),
         stat("Lines", s.lines.to_string()),
         stat("Pieces", s.pieces.to_string()),
-        stat("Incoming", bot.game.pending_garbage().to_string()),
+        stat("Incoming", game.pending_garbage().to_string()),
     ];
     if s.b2b >= 1 {
         lines.push(stat("B2B", format!("×{}", s.b2b)).fg(GOLD));
@@ -331,10 +429,12 @@ fn draw_bot_panel(f: &mut Frame, app: &App, bot: &riceltris_bot::BotPlayer, s: &
     if s.combo >= 1 {
         lines.push(stat("Combo", s.combo.to_string()).fg(ORANGE));
     }
-    lines.push(Line::raw(""));
-    let n = bot.last_nodes;
-    lines.push(stat("Search", if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else { format!("{}k", n / 1000) }));
-    lines.push(stat("Speed", if bot.turn_based { "turn-based".into() } else { format!("{:.1} PPS", bot.pps) }));
+    if let Some(bot) = bot {
+        lines.push(Line::raw(""));
+        let n = bot.last_nodes;
+        lines.push(stat("Search", if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else { format!("{}k", n / 1000) }));
+        lines.push(stat("Speed", if bot.turn_based { "turn-based".into() } else { format!("{:.1} PPS", bot.pps) }));
+    }
     lines.push(Line::raw(""));
     if let Some((info, at)) = &app.bot_callout {
         if at.elapsed() < CALLOUT_TIME {
@@ -475,10 +575,10 @@ fn piece_lines(kind: PieceKind, color: Color, size: usize) -> Vec<Line<'static>>
     render_cells(&grid, size, false)
 }
 
-fn draw_hold(f: &mut Frame, app: &App, area: Rect, size: usize) {
-    let lines: Vec<Line> = match app.game.held_piece() {
+fn draw_hold(f: &mut Frame, game: &riceltris_core::Game, area: Rect, size: usize) {
+    let lines: Vec<Line> = match game.held_piece() {
         Some(k) => {
-            let color = if app.game.hold_used() { DIM } else { piece_color(k) };
+            let color = if game.hold_used() { DIM } else { piece_color(k) };
             piece_lines(k, color, size)
         }
         None => vec![],
@@ -489,9 +589,9 @@ fn draw_hold(f: &mut Frame, app: &App, area: Rect, size: usize) {
     );
 }
 
-fn draw_next(f: &mut Frame, app: &App, area: Rect, size: usize) {
+fn draw_next(f: &mut Frame, game: &riceltris_core::Game, count: usize, area: Rect, size: usize) {
     let mut lines = Vec::new();
-    for &k in app.game.preview(5) {
+    for &k in game.preview(count) {
         lines.extend(piece_lines(k, piece_color(k), size));
         lines.push(Line::raw(""));
     }
@@ -643,8 +743,7 @@ fn draw_menu(f: &mut Frame, app: &App) {
                     Span::styled("controller", Style::new().fg(DIM)),
                 ]));
             }
-            (Item::ResetBindings, _) => lines.push(Line::raw("")),
-            (Item::Quit, _) => lines.push(Line::raw("")),
+            (Item::ResetBindings, _) | (Item::Replays, _) => lines.push(Line::raw("")),
             _ => {}
         }
         let selected = i == menu.sel;
@@ -655,6 +754,37 @@ fn draw_menu(f: &mut Frame, app: &App) {
                 let dot = if st.mode == mode.0 { "●" } else { "○" };
                 (format!("{dot} {}", mode.1.name()), String::new(), String::new())
             }
+            Item::Volume => (
+                "Sound".into(),
+                if st.volume <= 0.0 { "off".into() } else { format!("{:.0}%", st.volume) },
+                if app.audio.available() || st.volume <= 0.0 {
+                    String::new()
+                } else if cfg!(windows) {
+                    "not supported on Windows yet".into()
+                } else {
+                    "no audio player found (pw-cat / aplay / paplay)".into()
+                },
+            ),
+            Item::SoundPack => (
+                "Sound pack".into(),
+                if st.sound_pack.is_empty() { "built-in".into() } else { st.sound_pack.clone() },
+                crate::audio::packs_dir().map(|d| format!("←→  folders in {}", d.display())).unwrap_or_default(),
+            ),
+            Item::Skin => (
+                "Skin".into(),
+                if st.skin.is_empty() { "default".into() } else { st.skin.clone() },
+                crate::skins::dir().map(|d| format!("←→  .png / .toml in {}", d.display())).unwrap_or_default(),
+            ),
+            Item::Randomizer => (
+                "Randomizer".into(),
+                st.randomizer().name().into(),
+                match st.randomizer() {
+                    riceltris_core::Randomizer::SevenBag => "each piece once per 7  ·  ←→ change",
+                    riceltris_core::Randomizer::FourteenBag => "each piece twice per 14  ·  ←→ change",
+                    riceltris_core::Randomizer::Random => "fully random  ·  ←→ change",
+                }
+                .into(),
+            ),
             Item::Das => ("DAS".into(), fmt_ms(st.das_ms), format!("{:.1}F", st.das_ms / riceltris_core::FRAME_MS)),
             Item::Arr => (
                 "ARR".into(),
@@ -683,13 +813,34 @@ fn draw_menu(f: &mut Frame, app: &App) {
                 }
             }
             Item::ResetBindings => ("Reset controls to defaults".into(), String::new(), String::new()),
+            Item::Replays => ("Replays".into(), String::new(), "watch saved rounds".into()),
+            Item::Update => {
+                use crate::update::{Status, VERSION};
+                match &app.updater.status {
+                    Status::Checking => ("Update".into(), format!("v{VERSION}"), "checking for updates…".into()),
+                    Status::UpToDate => ("Update".into(), format!("v{VERSION}"), "up to date  ·  Enter checks again".into()),
+                    Status::Available(r) => {
+                        (format!("Update to v{}", r.version), format!("v{VERSION}"), "new version  ·  Enter installs".into())
+                    }
+                    Status::Installing(v) => (format!("Updating to v{v}…"), String::new(), "downloading".into()),
+                    Status::Installed(v) => {
+                        (format!("Restart into v{v}"), String::new(), "installed  ·  Enter restarts".into())
+                    }
+                    Status::Failed(e) => ("Update".into(), format!("v{VERSION}"), format!("{e}  ·  Enter retries")),
+                }
+            }
             Item::Quit => ("Quit".into(), String::new(), String::new()),
         };
         let marker = if selected { Span::styled(" ▶ ", Style::new().fg(accent).bold()) } else { Span::raw("   ") };
         let base = if selected { Style::new().fg(Color::White).bold() } else { Style::new().fg(Color::Rgb(200, 200, 210)) };
-        let indent = if matches!(item, Item::Resume | Item::Quit | Item::ResetBindings | Item::ResetCc) { "" } else { "  " };
-        let label_w =
-            if matches!(item, Item::Mode(_) | Item::Resume | Item::Quit | Item::ResetBindings | Item::ResetCc) { 40 } else { 18 };
+        let top_level =
+            matches!(item, Item::Resume | Item::Quit | Item::ResetBindings | Item::ResetCc | Item::Update | Item::Replays);
+        let indent = if top_level { "" } else { "  " };
+        let label_w = if top_level && !matches!(item, Item::Update | Item::Replays) || matches!(item, Item::Mode(_)) {
+            40
+        } else {
+            20
+        };
         let mut spans = vec![marker, Span::styled(format!("{indent}{a:<label_w$}"), base)];
         if !b.is_empty() || !c.is_empty() {
             let val = if selected { Style::new().fg(accent) } else { Style::new().fg(Color::Rgb(170, 170, 185)) };

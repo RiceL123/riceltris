@@ -1,10 +1,14 @@
 //! Terminal frontend. All rules live in riceltris-core; this file maps keyboard
 //! and gamepad input to `GameAction`s, runs the pause/settings menu, and draws.
 
+mod audio;
 mod gamepad;
 mod repeat;
+mod replays;
 mod settings;
+mod skins;
 mod ui;
+mod update;
 
 use std::collections::HashMap;
 use std::io;
@@ -30,26 +34,47 @@ pub enum Item {
     Resume,
     /// Index into `settings::MODES`.
     Mode(usize),
+    Randomizer,
     Das,
     Arr,
     Sdf,
+    Volume,
+    SoundPack,
+    Skin,
     BotPps,
     Cc(CcField),
     ResetCc,
     Bind(GameAction),
     ResetBindings,
+    Replays,
+    Update,
     Quit,
 }
 
 pub fn menu_items() -> Vec<Item> {
     let mut v = vec![Item::Resume];
     v.extend((0..settings::MODES.len()).map(Item::Mode));
-    v.extend([Item::Das, Item::Arr, Item::Sdf, Item::BotPps]);
+    v.push(Item::Randomizer);
+    v.extend([Item::Das, Item::Arr, Item::Sdf, Item::Volume, Item::SoundPack, Item::Skin, Item::BotPps]);
     v.extend(CC_FIELDS.map(Item::Cc));
     v.push(Item::ResetCc);
     v.extend(GameAction::ALL.map(Item::Bind));
-    v.extend([Item::ResetBindings, Item::Quit]);
+    v.extend([Item::ResetBindings, Item::Replays, Item::Update, Item::Quit]);
     v
+}
+
+/// Watching a replay: the live game and bot are parked until it ends.
+pub struct ReplayView {
+    pub pb: riceltris_core::replay::Playback,
+    saved: Option<(Game, Option<BotPlayer>)>,
+    /// Time not yet simulated: playback runs (and copies its game out) per frame.
+    pending: f64,
+}
+
+/// The replay browser (Menu → Replays).
+pub struct ReplayList {
+    pub entries: Vec<replays::Entry>,
+    pub sel: usize,
 }
 
 pub struct Menu {
@@ -78,8 +103,20 @@ pub struct App {
     pub pads: Gamepads,
     /// Hold emulation when the terminal reports no key releases.
     pub emu: RepeatEmu,
+    pub updater: update::Updater,
+    pub audio: audio::Audio,
+    pub replay: Option<ReplayView>,
+    pub replay_list: Option<ReplayList>,
     sources: HashMap<String, u8>,
     quit: bool,
+    /// Quit, then re-run the freshly installed executable.
+    restart: bool,
+}
+
+/// The entry after (or before) `cur` in `names`, wrapping.
+fn cycle(names: &[String], cur: &str, dir: i32) -> String {
+    let i = names.iter().position(|n| n == cur).unwrap_or(0) as i32;
+    names[(i + dir).rem_euclid(names.len() as i32) as usize].clone()
 }
 
 fn seed() -> u64 {
@@ -125,7 +162,19 @@ impl App {
     fn new(releases: bool) -> Self {
         let (settings, notice) = Settings::load();
         let game = Game::new(settings.config(), seed());
+        let mut audio = audio::Audio::new(settings.volume as f32 / 100.0);
+        let mut notice = notice;
+        if let Err(e) = audio.load_pack(&settings.sound_pack) {
+            notice = Some(format!("sound pack: {e}"));
+        }
+        match skins::load(&settings.skin) {
+            Ok(p) => ui::set_palette(p),
+            Err(e) => notice = Some(format!("skin: {e}")),
+        }
         let mut app = Self {
+            audio,
+            replay: None,
+            replay_list: None,
             settings,
             notice,
             game,
@@ -140,11 +189,140 @@ impl App {
             bot_callout: None,
             pads: Gamepads::new(),
             emu: RepeatEmu::new(),
+            updater: update::Updater::new(),
             sources: HashMap::new(),
             quit: false,
+            restart: false,
         };
         app.sync_bot();
         app
+    }
+
+    /// The second board: the replay's opponent, or the live Cold Clear.
+    pub fn opponent(&self) -> Option<&Game> {
+        match &self.replay {
+            Some(r) => r.pb.opponent.as_ref(),
+            None => self.bot.as_ref().map(|b| &b.game),
+        }
+    }
+
+    fn start_replay(&mut self, rep: riceltris_core::replay::Replay) {
+        self.stop_replay();
+        let pb = riceltris_core::replay::Playback::new(rep);
+        let game = std::mem::replace(&mut self.game, pb.game.clone());
+        let bot = self.bot.take();
+        self.replay = Some(ReplayView { pb, saved: Some((game, bot)), pending: 0.0 });
+        self.callout = None;
+        self.bot_callout = None;
+        self.flashes.clear();
+        self.bot_flashes.clear();
+        self.menu = None;
+        self.replay_list = None;
+    }
+
+    fn stop_replay(&mut self) {
+        if let Some(mut r) = self.replay.take() {
+            if let Some((game, bot)) = r.saved.take() {
+                self.game = game;
+                self.bot = bot;
+            }
+            self.callout = None;
+            self.bot_callout = None;
+        }
+    }
+
+    /// Advances the replay; its games' events feed the usual effects.
+    fn step_replay(&mut self, dt: f64) {
+        let Some(r) = &mut self.replay else { return };
+        r.pending += dt;
+        if r.pending < DRAW_EVERY.as_secs_f64() {
+            return;
+        }
+        r.pb.advance(std::mem::take(&mut r.pending));
+        self.game = r.pb.game.clone();
+        let now = Instant::now();
+        if let Some(opp) = &mut r.pb.opponent {
+            for ev in opp.drain_events() {
+                match ev {
+                    GameEvent::LinesCleared { rows } => self.bot_flashes.push((rows, now)),
+                    GameEvent::Clear(info) => self.bot_callout = Some((info, now)),
+                    _ => {}
+                }
+            }
+        }
+        r.pb.game.drain_events().for_each(drop); // the clone above carries them
+        self.bot_flashes.retain(|(_, t)| now - *t < ui::FLASH_TIME);
+    }
+
+    fn replay_key(&mut self, code: KeyCode) {
+        let Some(r) = &mut self.replay else { return };
+        let pb = &mut r.pb;
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.stop_replay();
+                self.open_replays();
+                return;
+            }
+            KeyCode::Char(' ') | KeyCode::Enter => {
+                if pb.finished() {
+                    pb.seek(0.0);
+                    pb.paused = false;
+                } else {
+                    pb.paused = !pb.paused;
+                }
+            }
+            KeyCode::Left => pb.seek(pb.position_ms() - 5000.0),
+            KeyCode::Right => pb.seek(pb.position_ms() + 5000.0),
+            KeyCode::Home => pb.seek(0.0),
+            KeyCode::Up => pb.speed = (pb.speed * 2.0).min(16.0),
+            KeyCode::Down => pb.speed = (pb.speed / 2.0).max(0.25),
+            _ => return,
+        }
+        self.game = r.pb.game.clone();
+        self.flashes.clear();
+        self.bot_flashes.clear();
+    }
+
+    fn open_replays(&mut self) {
+        self.replay_list = Some(ReplayList { entries: replays::list(), sel: 0 });
+    }
+
+    fn replay_list_key(&mut self, code: KeyCode) {
+        let Some(list) = &mut self.replay_list else { return };
+        let n = list.entries.len();
+        match code {
+            KeyCode::Up if n > 0 => list.sel = (list.sel + n - 1) % n,
+            KeyCode::Down if n > 0 => list.sel = (list.sel + 1) % n,
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                if let Some(e) = list.entries.get(list.sel) {
+                    match replays::load(&e.path) {
+                        Ok(rep) => self.start_replay(rep),
+                        Err(err) => self.notice = Some(err),
+                    }
+                }
+            }
+            KeyCode::Backspace | KeyCode::Delete => {
+                if list.sel < n {
+                    let _ = std::fs::remove_file(&list.entries[list.sel].path);
+                    list.entries.remove(list.sel);
+                    list.sel = list.sel.min(list.entries.len().saturating_sub(1));
+                }
+            }
+            KeyCode::Esc => {
+                self.replay_list = None;
+                if self.menu.is_none() {
+                    self.open_menu();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn save_replay(&mut self) {
+        let opp = self.bot.as_ref().map(|b| &b.game);
+        if let Err(e) = replays::save(&self.game, opp) {
+            self.notice = Some(e);
+        }
     }
 
     fn source(&mut self, name: String) -> u8 {
@@ -310,6 +488,44 @@ impl App {
                 return;
             }
             Some(Item::Sdf) => st.sdf = settings::step_sdf(st.sdf, dir),
+            Some(Item::Volume) => {
+                st.volume = (st.volume + d * if fine { 1.0 } else { 10.0 }).clamp(0.0, 100.0);
+                self.audio.set_volume(st.volume as f32 / 100.0);
+                self.audio.new_frame();
+                self.audio.play(riceltris_core::sfx::Cue { name: "rotate", variant: 0 }); // preview
+                self.save();
+                return;
+            }
+            Some(Item::SoundPack) => {
+                let mut names = vec![String::new()];
+                names.extend(audio::list_packs());
+                st.sound_pack = cycle(&names, &st.sound_pack, dir);
+                self.notice = self.audio.load_pack(&st.sound_pack).err().map(|e| format!("sound pack: {e}"));
+                self.audio.new_frame();
+                self.audio.play(riceltris_core::sfx::Cue { name: "hard_drop", variant: 0 });
+                self.save();
+                return;
+            }
+            Some(Item::Skin) => {
+                let mut names = vec![String::new()];
+                names.extend(skins::list());
+                st.skin = cycle(&names, &st.skin, dir);
+                match skins::load(&st.skin) {
+                    Ok(p) => {
+                        ui::set_palette(p);
+                        self.notice = None;
+                    }
+                    Err(e) => self.notice = Some(format!("skin: {e}")),
+                }
+                self.save();
+                return;
+            }
+            Some(Item::Randomizer) => {
+                st.cycle_randomizer(dir);
+                self.save();
+                self.new_game(); // the piece sequence is fixed at game start
+                return;
+            }
             _ => return,
         }
         self.settings.apply_handling(self.game.config_mut());
@@ -319,6 +535,7 @@ impl App {
     fn activate(&mut self) {
         match self.selected() {
             Some(Item::Resume) => self.close_menu(),
+            Some(Item::Randomizer) => self.adjust(1, false),
             Some(Item::Mode(i)) => {
                 self.settings.mode = settings::MODES[i].0.into();
                 self.save();
@@ -342,6 +559,15 @@ impl App {
                 self.settings.reset_bindings();
                 self.save();
             }
+            Some(Item::Replays) => self.open_replays(),
+            Some(Item::Update) => match self.updater.status {
+                update::Status::Available(_) => self.updater.install(),
+                update::Status::Installed(_) => {
+                    self.restart = true;
+                    self.quit = true;
+                }
+                _ => self.updater.check(),
+            },
             Some(Item::Quit) => self.quit = true,
             _ => {}
         }
@@ -361,6 +587,18 @@ impl App {
             return;
         }
         let down = matches!(ev.kind, KeyEventKind::Press | KeyEventKind::Repeat);
+        if self.replay_list.is_some() {
+            if down {
+                self.replay_list_key(ev.code);
+            }
+            return;
+        }
+        if self.replay.is_some() && self.menu.is_none() {
+            if down {
+                self.replay_key(ev.code);
+            }
+            return;
+        }
         if let Some(menu) = &mut self.menu {
             if let Some(action) = menu.capture {
                 if ev.kind != KeyEventKind::Press {
@@ -457,6 +695,12 @@ impl App {
         self.flashes.retain(|(_, t)| now - *t < ui::FLASH_TIME);
         let mut restarted = false;
         let events: Vec<GameEvent> = self.game.drain_events().collect();
+        self.audio.new_frame();
+        for ev in &events {
+            if let Some(cue) = riceltris_core::sfx::cue(ev) {
+                self.audio.play(cue);
+            }
+        }
         for ev in events {
             match ev {
                 GameEvent::Clear(info) => self.callout = Some((info, now)),
@@ -468,6 +712,7 @@ impl App {
                     }
                 }
                 GameEvent::Restarted => restarted = true,
+                GameEvent::Finished | GameEvent::TopOut if self.replay.is_none() => self.save_replay(),
                 GameEvent::Started => {
                     self.go_at = Some(now);
                     self.callout = None;
@@ -483,7 +728,50 @@ impl App {
     }
 }
 
+thread_local! {
+    static START_REPLAY: std::cell::RefCell<Option<riceltris_core::replay::Replay>> = const { std::cell::RefCell::new(None) };
+}
+
 fn main() -> io::Result<()> {
+    update::exe_path(); // remember it before an update replaces the file
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("--version" | "-V") => {
+            println!("riceltris {}", update::VERSION);
+            return Ok(());
+        }
+        Some("--replay") => {
+            let Some(path) = std::env::args().nth(2) else {
+                eprintln!("usage: riceltris --replay FILE.rrp");
+                std::process::exit(2);
+            };
+            match replays::load(std::path::Path::new(&path)) {
+                Ok(rep) => START_REPLAY.with(|r| *r.borrow_mut() = Some(rep)),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("--update") => {
+            if let Err(e) = update::cli_update() {
+                eprintln!("update failed: {e}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Some(arg) => {
+            if !matches!(arg, "--help" | "-h") {
+                eprintln!("unknown argument: {arg}\n");
+            }
+            println!("riceltris {}\n\nUsage: riceltris [--replay FILE | --update | --version]\n", update::VERSION);
+            println!("  (no args)   play; Esc opens the menu (it also has Update)");
+            println!("  --replay F  watch a saved replay (.rrp)");
+            println!("  --update    download and install the latest release");
+            println!("  --version   print the version");
+            return Ok(());
+        }
+    }
     let mut terminal = ratatui::init();
     // Unix terminals report key-ups only with the kitty keyboard protocol; the
     // Windows console API always reports them (crossterm says "unsupported" there).
@@ -500,11 +788,18 @@ fn main() -> io::Result<()> {
         )?;
     }
     let mut app = App::new(releases);
+    if let Some(rep) = START_REPLAY.with(|r| r.borrow_mut().take()) {
+        app.start_replay(rep);
+    }
     let result = run(&mut terminal, &mut app);
     if enhanced {
         let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
     }
     ratatui::restore();
+    if result.is_ok() && app.restart {
+        // Only returns if the new executable could not be started.
+        return Err(update::restart());
+    }
     result
 }
 
@@ -525,13 +820,18 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()>
             }
         }
         app.expire_emulated();
+        app.updater.poll();
         app.pads.poll(&mut pad_events);
         for ev in pad_events.drain(..) {
             app.on_pad(ev);
         }
         let now = Instant::now();
-        if app.menu.is_none() {
-            let dt = (now - last_tick).as_secs_f64();
+        let dt = (now - last_tick).as_secs_f64();
+        if app.replay.is_some() {
+            if app.menu.is_none() && app.replay_list.is_none() {
+                app.step_replay(dt);
+            }
+        } else if app.menu.is_none() && app.replay_list.is_none() {
             app.game.tick(dt);
             app.step_versus(dt);
         }

@@ -198,6 +198,16 @@ impl Engine {
     fn invalidate(&mut self) {
         self.discard = self.outstanding;
     }
+
+    /// Forget requests that will never be answered (the engine was replaced
+    /// or stopped responding), so later replies aren't miscounted.
+    fn forget_outstanding(&mut self) {
+        self.outstanding = 0;
+        self.discard = 0;
+        if let Backend::External { inbox, .. } = &mut self.backend {
+            inbox.clear();
+        }
+    }
 }
 
 pub struct BotPlayer {
@@ -215,6 +225,8 @@ pub struct BotPlayer {
     seq: Vec<PieceKind>,
     synced: bool,
     waiting: bool,
+    /// When the outstanding suggestion was requested.
+    waiting_since: std::time::Instant,
     timer: f64,
     /// Search nodes behind the most recent move (for display / diagnostics).
     pub last_nodes: u64,
@@ -228,6 +240,10 @@ pub struct BotPlayer {
 /// searched at least this long, or this many nodes.
 const MIN_FRESH_SEARCH: std::time::Duration = std::time::Duration::from_millis(60);
 const MIN_FRESH_NODES: u64 = 20_000;
+
+/// A suggestion is answered immediately; if none arrives in this long the
+/// engine was lost (e.g. a crashed Web Worker): forget it and re-sync.
+const REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl BotPlayer {
     /// Cold Clear in-process on a background thread (native builds).
@@ -252,6 +268,7 @@ impl BotPlayer {
             seq: Vec::new(),
             synced: false,
             waiting: false,
+            waiting_since: std::time::Instant::now(),
             timer: 0.0,
             last_nodes: 0,
             resyncs: 0,
@@ -315,7 +332,12 @@ impl BotPlayer {
             hold: self.game.held_piece().map(to_cc),
             combo: (s.combo + 1).max(0) as u32,
             back_to_back: s.b2b >= 0,
-            randomizer: Randomizer::SevenBag { bag_state },
+            // Cold Clear only models the 7-bag; anything else is "unknown".
+            randomizer: if self.game.config().randomizer == riceltris_core::Randomizer::SevenBag {
+                Randomizer::SevenBag { bag_state }
+            } else {
+                Randomizer::Unknown
+            },
         };
         self.engine.invalidate();
         self.engine.send(FrontendMessage::Stop);
@@ -355,8 +377,16 @@ impl BotPlayer {
         if !self.waiting {
             self.engine.send(FrontendMessage::Suggest);
             self.waiting = true;
+            self.waiting_since = std::time::Instant::now();
         }
-        if let Some(Reply { moves, nodes }) = self.engine.recv() {
+        let reply = self.engine.recv();
+        if reply.is_none() && self.waiting_since.elapsed() > REPLY_TIMEOUT {
+            self.engine.forget_outstanding();
+            self.synced = false;
+            self.waiting = false;
+            return events;
+        }
+        if let Some(Reply { moves, nodes }) = reply {
             self.waiting = false;
             // A fresh search may have nothing yet (or very little): keep
             // thinking and ask again next frame instead of restarting it.
@@ -396,6 +426,19 @@ impl BotPlayer {
             Backend::Thread(_) => self.engine = Engine::thread(config),
             Backend::External { .. } => self.engine.send_config(&config),
         }
+        self.synced = false;
+        self.waiting = false;
+    }
+
+    /// External engine: the frontend replaced it with a fresh instance (e.g.
+    /// the Web Worker crashed). Resends the config and re-syncs the game.
+    pub fn engine_restarted(&mut self, config: &BotConfig) {
+        if let Backend::External { outbox, .. } = &mut self.engine.backend {
+            outbox.clear();
+        }
+        self.engine.forget_outstanding();
+        self.engine.send_config(config);
+        self.engine.send(FrontendMessage::Rules);
         self.synced = false;
         self.waiting = false;
     }
@@ -534,6 +577,92 @@ mod tests {
         }
         assert!(bot.game.stats().pieces >= 25, "only {} pieces", bot.game.stats().pieces);
         assert_eq!(bot.game.state(), GameState::Playing);
+    }
+
+    /// A worker that dies mid-game (messages vanish) is replaced; the bot
+    /// must notice the missing reply and carry on with the new one.
+    #[test]
+    fn external_engine_recovers_from_lost_worker() {
+        use cold_clear_2::InlineBot;
+        let cfg = Config { mode: GameMode::Versus, countdown_steps: 0, ..Config::default() };
+        let mut bot = BotPlayer::new_external(Game::new(cfg, 3), 20.0, BotConfig::default());
+        let mut worker = InlineBot::new(BotConfig::default());
+        let t0 = std::time::Instant::now();
+        let mut killed = false;
+        while bot.game.stats().pieces < 15 && t0.elapsed().as_secs() < 20 {
+            let msgs = bot.take_messages();
+            if bot.game.stats().pieces == 5 && !killed {
+                // Worker crashes: everything sent to it is lost, then the
+                // frontend notices and starts a fresh one.
+                killed = true;
+                worker = InlineBot::new(BotConfig::default());
+                bot.engine_restarted(&BotConfig::default());
+                continue;
+            }
+            for msg in msgs {
+                let v: serde_json::Value = serde_json::from_str(&msg).unwrap();
+                if v["type"] == CONFIG_MESSAGE {
+                    continue;
+                }
+                for reply in worker.handle(serde_json::from_str(&msg).unwrap()) {
+                    bot.deliver(&serde_json::to_string(&reply).unwrap());
+                }
+            }
+            worker.work(std::time::Duration::from_millis(5));
+            bot.update(0.01);
+        }
+        assert!(killed);
+        assert!(bot.game.stats().pieces >= 15, "only {} pieces", bot.game.stats().pieces);
+    }
+
+    /// A request lost without anyone noticing: the bot times out and re-syncs.
+    #[test]
+    fn lost_reply_times_out() {
+        use cold_clear_2::InlineBot;
+        let cfg = Config { mode: GameMode::Versus, countdown_steps: 0, ..Config::default() };
+        let mut bot = BotPlayer::new_external(Game::new(cfg, 4), 20.0, BotConfig::default());
+        let mut worker = InlineBot::new(BotConfig::default());
+        let t0 = std::time::Instant::now();
+        let mut dropped = false;
+        while bot.game.stats().pieces < 8 && t0.elapsed().as_secs() < 20 {
+            let msgs = bot.take_messages();
+            let lose = !dropped && bot.game.stats().pieces == 3 && msgs.iter().any(|m| m.contains("suggest"));
+            for msg in msgs {
+                if msg.contains(CONFIG_MESSAGE) || (lose && msg.contains("suggest")) {
+                    continue;
+                }
+                for reply in worker.handle(serde_json::from_str(&msg).unwrap()) {
+                    bot.deliver(&serde_json::to_string(&reply).unwrap());
+                }
+            }
+            dropped |= lose;
+            worker.work(std::time::Duration::from_millis(5));
+            bot.update(0.01);
+        }
+        assert!(dropped);
+        assert!(bot.game.stats().pieces >= 8, "only {} pieces", bot.game.stats().pieces);
+    }
+
+    #[test]
+    fn suggest_before_start_is_answered() {
+        let mut worker = cold_clear_2::InlineBot::new(BotConfig::default());
+        let replies = worker.handle(FrontendMessage::Suggest);
+        assert!(matches!(replies.as_slice(), [BotMessage::Suggestion { moves, .. }] if moves.is_empty()));
+    }
+
+    #[test]
+    fn plays_with_other_randomizers() {
+        for r in [riceltris_core::Randomizer::FourteenBag, riceltris_core::Randomizer::Random] {
+            let cfg = Config { mode: GameMode::Versus, countdown_steps: 0, randomizer: r, ..Config::default() };
+            let mut bot = BotPlayer::new(Game::new(cfg, 11), 20.0, BotConfig::default());
+            let t0 = std::time::Instant::now();
+            while bot.game.stats().pieces < 20 && t0.elapsed().as_secs() < 15 {
+                bot.update(0.01);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(bot.game.stats().pieces >= 20, "{r:?}: only {} pieces", bot.game.stats().pieces);
+            assert_eq!(bot.resyncs, 1, "{r:?}: diverged from the real queue");
+        }
     }
 
     #[test]

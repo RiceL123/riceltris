@@ -17,6 +17,38 @@ vendor/cold-clear-2  vendored bot engine (upstream licenses kept)
 godot/              Godot 4.4+ project (main.gd draws the board)
 ```
 
+## Install (terminal version)
+
+Download the file for your system from the
+[latest release](https://github.com/RiceL123/riceltris/releases/latest), make it
+executable and run it. Each file is a single self-contained executable with no
+installer and no dependencies (the Linux builds are static):
+
+| System | File |
+|---|---|
+| Linux x86-64 | `riceltris-linux-x86_64` |
+| Linux ARM64 | `riceltris-linux-aarch64` |
+| macOS Apple Silicon / Intel | `riceltris-macos-aarch64` / `riceltris-macos-x86_64` |
+| Windows | `riceltris-windows-x86_64.exe` |
+
+```sh
+chmod +x riceltris-linux-x86_64 && mv riceltris-linux-x86_64 ~/.local/bin/riceltris
+```
+
+**Updating:** Esc → **Update**. riceltris checks for a new release at startup;
+when there is one, the menu row reads *Update to vX.Y.Z*. Enter downloads it,
+checks it against the release's `SHA256SUMS` and replaces the executable in
+place. Enter again restarts into the new version. `riceltris --update` does
+the same from a shell. The executable must be in a directory you can write to
+(e.g. `~/.local/bin`, not `/usr/local/bin`).
+
+### Making a release
+
+Bump `version` in the root `Cargo.toml`, commit, then
+`git tag vX.Y.Z && git push origin vX.Y.Z`. `.github/workflows/release.yml`
+builds every platform and publishes the release; existing installs pick it up
+through Update.
+
 ## Toolchain
 
 ```sh
@@ -51,6 +83,42 @@ cargo build -p riceltris-godot && godot --path godot   # desktop Godot build
 - Holding keys (DAS, soft drop) needs a terminal that reports key releases
   (kitty keyboard protocol: kitty, foot, WezTerm, Ghostty, recent Alacritty).
   Elsewhere the HUD shows "tap mode" and every key press is a tap.
+
+### Pieces, sound, skins, replays
+
+- **Randomizer** (Menu → Randomizer / Pieces): 7-bag, 14-bag or fully random.
+  Cold Clear is told the randomizer (it only models 7-bag; others are "unknown").
+- **Sound effects** are synthesized (`riceltris-core/src/sfx.rs`), same in
+  every frontend. The terminal streams them through `pw-cat`, `aplay` or
+  `paplay` (macOS: `afplay`; Windows: none yet). Menu → Sound sets the volume.
+- **Sound packs**: a folder of audio files (wav, ogg, mp3; flac in the
+  terminal) named after the sound they replace, like TETR.IO PLUS packs:
+  `harddrop.ogg`, `clearquad.wav`, `combo_5.mp3`, `allclear.ogg`, `topout.wav`
+  ... (full list of accepted names: `cue_for_file` in `sfx.rs`). Missing
+  sounds stay built in. Put packs in `~/.config/riceltris/sounds/PACK/`
+  (terminal) or `user://sounds/PACK/` (Godot: Menu → Open sounds folder; web:
+  Import sounds…).
+- **Skins**: image skins in the Jstris layout (a 9:1 strip: ghost Z L O S I J
+  T garbage) or the legacy TETR.IO layout (372x30: Z L O S I J T ghost - garbage
+  ...). The layout is detected from the image size; a `NAME.txt` (Godot) or
+  `NAME.toml` (terminal) can set `format = "jstris"` and `order = "..."`
+  when a skin uses another order. TETR.IO's newer 256x256 format isn't
+  supported. The terminal draws colors, not textures: a skin there is a
+  palette, either taken from an image skin (each tile's average color) or
+  written as a `.toml` (see `crates/riceltris-tui/src/skins.rs`). Locations:
+  `~/.config/riceltris/skins/` and `user://skins/`.
+- **Replays**: every finished round (sprint/cheese finish, top out, versus
+  win or loss) is saved: `~/.local/share/riceltris/replays/*.rrp` (terminal),
+  `user://replays/` (Godot; in the browser that is the site's local storage,
+  and each replay has a Save button to download it). Menu → Replays to watch:
+  Space pause, ←/→ seek 5 s, ↑/↓ speed, Esc exit. `riceltris --replay FILE`
+  plays a file directly. Versus replays include Cold Clear's board. The format
+  is plain text (seed, settings, and every input with its simulation step).
+- **Touch** (Godot / web on phones and tablets): on-screen buttons appear on
+  touchscreens. The left cluster is the d-pad (hard drop on top); the right
+  cluster has hold, 180, CCW and CW. Slide a finger between buttons to switch.
+  When the round is over, tap the board to retry. The web build takes
+  `?mode=versus` (or sprint, cheese10, cheese18, cheese100, zen) in the URL.
 
 ### Versus Cold Clear
 
