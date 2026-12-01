@@ -64,6 +64,41 @@ impl Default for Config {
     }
 }
 
+pub const COMBO_BONUS: [u32; 12] = [0, 0, 1, 1, 1, 2, 2, 3, 3, 4, 4, 4];
+pub const B2B_BONUS: u32 = 1;
+pub const ALL_CLEAR_BONUS: u32 = 10;
+
+pub fn base_attack(spin: Spin, lines: u32) -> u32 {
+    match (spin, lines) {
+        (_, 0) => 0,
+        (Spin::Full, n) => 2 * n,
+        (Spin::Mini, n) => n - 1,
+        (Spin::None, 4..) => 4,
+        (Spin::None, n) => n - 1,
+    }
+}
+
+pub fn combo_bonus(combo: u32) -> u32 {
+    COMBO_BONUS[(combo as usize).min(COMBO_BONUS.len() - 1)]
+}
+
+pub fn attack_table() -> Vec<(String, u32)> {
+    let mut rows = Vec::new();
+    for (name, n) in [("Single", 1), ("Double", 2), ("Triple", 3), ("Quad", 4)] {
+        rows.push((name.to_string(), base_attack(Spin::None, n)));
+    }
+    for (name, n) in [("Single", 1), ("Double", 2), ("Triple", 3)] {
+        rows.push((format!("T-Spin {name}"), base_attack(Spin::Full, n)));
+    }
+    for (name, n) in [("Single", 1), ("Double", 2)] {
+        rows.push((format!("T-Spin Mini {name}"), base_attack(Spin::Mini, n)));
+    }
+    for (name, n) in [("Single", 1), ("Double", 2), ("Triple", 3)] {
+        rows.push((format!("Other spin {name}"), base_attack(Spin::Mini, n)));
+    }
+    rows
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameState {
     Countdown,
@@ -585,15 +620,10 @@ impl Game {
             false
         };
         let all_clear = self.board.is_empty();
-        let base = match (spin, n) {
-            (Spin::Full, n) => 2 * n,
-            (Spin::Mini, n) => n - 1,
-            (Spin::None, 4..) => 4,
-            (Spin::None, n) => n - 1,
-        };
-        const COMBO_BONUS: [u32; 12] = [0, 0, 1, 1, 1, 2, 2, 3, 3, 4, 4, 4];
-        let combo_bonus = COMBO_BONUS[(s.combo as usize).min(COMBO_BONUS.len() - 1)];
-        let attack = base + b2b_bonus as u32 + combo_bonus + if all_clear { 10 } else { 0 };
+        let attack = base_attack(spin, n)
+            + if b2b_bonus { B2B_BONUS } else { 0 }
+            + combo_bonus(s.combo as u32)
+            + if all_clear { ALL_CLEAR_BONUS } else { 0 };
         s.attack += attack;
         if n >= 4 {
             s.quads += 1;
@@ -1060,5 +1090,17 @@ mod tests {
             press(&mut g, GameAction::HardDrop);
         }
         assert_eq!(g.state(), GameState::TopOut);
+    }
+
+    #[test]
+    fn attack_table_matches_scoring() {
+        let t: std::collections::HashMap<String, u32> = attack_table().into_iter().collect();
+        assert_eq!(t["Single"], 0);
+        assert_eq!(t["Quad"], 4);
+        assert_eq!(t["T-Spin Double"], 4);
+        assert_eq!(t["T-Spin Triple"], 6);
+        assert_eq!(t["T-Spin Mini Double"], 1);
+        assert_eq!(combo_bonus(5), 2);
+        assert_eq!(combo_bonus(40), 4);
     }
 }

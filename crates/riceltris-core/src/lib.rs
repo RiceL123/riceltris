@@ -13,7 +13,7 @@ pub mod stats;
 
 pub use board::{Board, EXPORT_HEIGHT, LEEWAY_ROWS, SHOWN_ABOVE, VISIBLE_HEIGHT, WIDTH};
 pub use events::{ClearInfo, GameEvent, SoundEvent, Spin};
-pub use game::{Config, FRAME_MS, Game, GameMode, GameState};
+pub use game::{ALL_CLEAR_BONUS, B2B_BONUS, COMBO_BONUS, Config, FRAME_MS, Game, GameMode, GameState, attack_table};
 pub use input::{ActionEvent, GameAction};
 pub use piece::PieceKind;
 pub use rng::Randomizer;

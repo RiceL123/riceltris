@@ -388,6 +388,22 @@ impl RiceltrisGame {
     }
 
     #[func]
+    fn scoring() -> VarDictionary {
+        let mut rows = VarArray::new();
+        for (name, lines) in riceltris_core::attack_table() {
+            let row: VarArray = varray![name.as_str(), lines as i64];
+            rows.push(&row.to_variant());
+        }
+        let combo: PackedInt32Array = riceltris_core::COMBO_BONUS.iter().map(|&v| v as i32).collect();
+        vdict! {
+            "rows" => &rows,
+            "combo" => &combo,
+            "b2b" => riceltris_core::B2B_BONUS as i64,
+            "all_clear" => riceltris_core::ALL_CLEAR_BONUS as i64,
+        }
+    }
+
+    #[func]
     fn about() -> VarDictionary {
         use riceltris_core::about::{self, Credit};
         let entry = |c: &Credit| {

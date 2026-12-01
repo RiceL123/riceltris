@@ -10,8 +10,8 @@ const MODE_CARDS := [
 	["Versus", "Battle Cold Clear, garbage and all", 7],
 ]
 const RANDOMIZERS := ["7-bag", "14-bag", "Random"]
-const TABS := ["play", "replays", "settings", "about"]
-const TAB_LABELS := {"play": "Play", "replays": "Replays", "settings": "Settings", "about": "About"}
+const TABS := ["play", "replays", "scoring", "settings", "about"]
+const TAB_LABELS := {"play": "Play", "replays": "Replays", "scoring": "Scoring", "settings": "Settings", "about": "About"}
 const SETTING_TABS := ["Handling", "Controls", "Cold Clear", "Sound & Skin"]
 const NODE_LADDER := [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000]
 const MAX_WIDTH := 980.0
@@ -193,6 +193,7 @@ func _build() -> void:
 		"play": _build_play()
 		"replays": _build_replays()
 		"settings": _build_settings()
+		"scoring": _build_scoring()
 		"about": _build_about()
 	_scroll.scroll_vertical = 0
 
@@ -632,6 +633,87 @@ func _choice(builtins: Array, dir: String, dirs: bool, key: String, on_change: C
 		app.set_setting(key, values[i])
 		on_change.call())
 	return o
+
+
+func _build_scoring() -> void:
+	var sc: Dictionary = RiceltrisGame.scoring()
+	_heading("Scoring", "Lines sent to your opponent. Attacks first cancel garbage waiting on your own board; the rest is sent.")
+	var cols := BoxContainer.new()
+	cols.vertical = narrow()
+	cols.add_theme_constant_override("separation", 16)
+	_page.add_child(cols)
+	var clears := PanelContainer.new()
+	clears.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cols.add_child(clears)
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 6)
+	clears.add_child(cv)
+	cv.add_child(Style.label("CLEARS", 13, Style.MUTED, 700))
+	for row in sc.rows:
+		var name: String = row[0]
+		var tint := Style.PIECES[6] if name.begins_with("T-Spin") else (Style.PIECES[1] if name == "Quad" else (Style.PIECES[5] if name.begins_with("Other") else Style.TEXT))
+		cv.add_child(_score_row(name, int(row[1]), tint))
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 16)
+	cols.add_child(right)
+	var bonus := PanelContainer.new()
+	right.add_child(bonus)
+	var bv := VBoxContainer.new()
+	bv.add_theme_constant_override("separation", 6)
+	bonus.add_child(bv)
+	bv.add_child(Style.label("BONUSES", 13, Style.MUTED, 700))
+	bv.add_child(_score_row("Back-to-back (quad or spin in a row)", int(sc.b2b), Style.ACCENT, "+"))
+	bv.add_child(_score_row("All clear", int(sc.all_clear), Style.PIECES[6], "+"))
+	var combo := PanelContainer.new()
+	right.add_child(combo)
+	var kv := VBoxContainer.new()
+	kv.add_theme_constant_override("separation", 6)
+	combo.add_child(kv)
+	kv.add_child(Style.label("COMBO BONUS", 13, Style.MUTED, 700))
+	var table: PackedInt32Array = sc.combo
+	var bars := HBoxContainer.new()
+	bars.add_theme_constant_override("separation", 4)
+	kv.add_child(bars)
+	var top := 1
+	for v in table:
+		top = maxi(top, v)
+	for i in table.size():
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 4)
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var bar := Control.new()
+		bar.custom_minimum_size = Vector2(18, 70)
+		var v: int = table[i]
+		bar.draw.connect(func():
+			var h := bar.size.y * float(v) / top
+			bar.draw_rect(Rect2(0, bar.size.y - h, bar.size.x, h), Style.PIECES[3])
+			bar.draw_string(Style.font(700), Vector2(0, bar.size.y - h - 4), "+%d" % v, HORIZONTAL_ALIGNMENT_CENTER, bar.size.x, 12, Style.TEXT))
+		col.add_child(bar)
+		var l := Style.label(str(i) + ("+" if i == table.size() - 1 else ""), 12, Style.MUTED, 600)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col.add_child(l)
+		bars.add_child(col)
+	kv.add_child(Style.label("combo count: clears in a row, counted from 0", 13, Style.MUTED, 400))
+
+
+func _score_row(name: String, lines: int, tint: Color, prefix := "") -> Control:
+	var row := HBoxContainer.new()
+	var swatch := ColorRect.new()
+	swatch.color = tint
+	swatch.custom_minimum_size = Vector2(4, 22)
+	row.add_child(swatch)
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 8
+	row.add_child(gap)
+	var l := Style.label(name, 16, Style.TEXT, 500)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var v := Style.label("%s%d" % [prefix, lines], 18, Style.ACCENT if lines > 0 else Style.MUTED, 700)
+	v.custom_minimum_size.x = 40
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(v)
+	return row
 
 
 func _build_about() -> void:
