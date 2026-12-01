@@ -20,5 +20,6 @@ cargo +nightly build -Zbuild-std=std,panic_abort -p riceltris-cc-worker \
   --target wasm32-unknown-emscripten --release --target-dir target/cc-worker
 
 out=target/cc-worker/wasm32-unknown-emscripten/release
-cp "$out/cold_clear.js" "$out/cold_clear.wasm" web/cc-worker.js godot/export/
+cp "$out/cold_clear.js" "$out/cold_clear.wasm" web/cc-worker.js web/rtc.js godot/export/
+grep -q 'src="rtc.js"' godot/export/index.html || sed -i 's|</head>|<script src="rtc.js"></script></head>|' godot/export/index.html
 echo "Built godot/export (serve it: python3 -m http.server 8000 -d godot/export)"

@@ -4,6 +4,11 @@ A competitive falling-block puzzle game: 40L sprint, cheese race, zen and
 versus [Cold Clear 2](https://github.com/MinusKelvin/cold-clear-2). Runs in the
 browser, on the desktop (Godot) and in the terminal.
 
+Two players on the same network can play each other from any of them (Esc →
+Multiplayer in the terminal): the host's game shows a code, the other player
+pastes it and sends back the code their game shows. No server or account is
+involved.
+
 ## Install the terminal version
 
 Download the file for your system from the

@@ -1,5 +1,6 @@
 mod audio;
 mod gamepad;
+mod online;
 mod repeat;
 mod replays;
 mod settings;
@@ -12,8 +13,8 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags, ModifierKeyCode,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+    KeyboardEnhancementFlags, ModifierKeyCode, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
 use crossterm::terminal::supports_keyboard_enhancement;
@@ -30,6 +31,7 @@ const DRAW_EVERY: Duration = Duration::from_micros(8_333);
 pub enum Item {
     Resume,
     Mode(usize),
+    Multiplayer,
     Randomizer,
     Das,
     Arr,
@@ -51,6 +53,7 @@ pub enum Item {
 pub fn menu_items() -> Vec<Item> {
     let mut v = vec![Item::Resume];
     v.extend((0..settings::MODES.len()).map(Item::Mode));
+    v.push(Item::Multiplayer);
     v.push(Item::Randomizer);
     v.extend([Item::Das, Item::Arr, Item::Sdf, Item::Volume, Item::SoundPack, Item::Skin, Item::BotPps]);
     v.extend(CC_FIELDS.map(Item::Cc));
@@ -96,6 +99,8 @@ pub struct App {
     pub replay: Option<ReplayView>,
     pub replay_list: Option<ReplayList>,
     pub about: Option<u16>,
+    pub lobby: Option<online::Lobby>,
+    pub online: Option<online::Online>,
     sources: HashMap<String, u8>,
     quit: bool,
     restart: bool,
@@ -162,6 +167,8 @@ impl App {
             replay: None,
             replay_list: None,
             about: None,
+            lobby: None,
+            online: None,
             settings,
             notice,
             game,
@@ -186,10 +193,146 @@ impl App {
     }
 
     pub fn opponent(&self) -> Option<&Game> {
+        if let Some(o) = self.online.as_ref().filter(|o| o.started()) {
+            return o.m.opponent();
+        }
         match &self.replay {
             Some(r) => r.pb.opponent.as_ref(),
             None => self.bot.as_ref().map(|b| &b.game),
         }
+    }
+
+    pub fn game(&self) -> &Game {
+        self.online.as_ref().and_then(|o| o.game()).unwrap_or(&self.game)
+    }
+
+    pub fn playing_online(&self) -> bool {
+        self.online.as_ref().is_some_and(|o| o.started())
+    }
+
+    fn push(&mut self, ev: ActionEvent) {
+        match &mut self.online {
+            Some(o) if o.started() => {
+                if ev.action == GameAction::Restart {
+                    if ev.pressed {
+                        o.m.request_rematch();
+                    }
+                } else {
+                    o.m.push_input(ev);
+                }
+            }
+            _ => self.game.push_input(ev),
+        }
+    }
+
+    fn resume_hold(&mut self, action: GameAction, source_id: u8, held_ms: f64) {
+        match &mut self.online {
+            Some(o) if o.started() => o.m.resume_hold(action, source_id, held_ms),
+            _ => self.game.resume_hold(action, source_id, held_ms),
+        }
+    }
+
+    fn release_all(&mut self) {
+        match &mut self.online {
+            Some(o) if o.started() => o.m.release_all(),
+            _ => self.game.release_all(),
+        }
+    }
+
+    fn open_lobby(&mut self) {
+        self.menu = None;
+        self.lobby = Some(online::Lobby::new());
+    }
+
+    fn leave_online(&mut self) {
+        if let Some(mut o) = self.online.take() {
+            o.leave();
+        }
+        self.lobby = None;
+        self.bot_flashes.clear();
+        self.bot_callout = None;
+        self.callout = None;
+    }
+
+    fn step_online(&mut self, dt: f64) {
+        let Some(o) = &mut self.online else { return };
+        o.step(dt);
+        self.bot_flashes = o.flashes.clone();
+        if let Some(c) = o.callout.take() {
+            self.bot_callout = Some(c);
+        }
+        let started = o.started();
+        let closed = o.closed();
+        if let Some(lobby) = &mut self.lobby {
+            if started {
+                self.lobby = None;
+                self.menu = None;
+                self.flashes.clear();
+                self.callout = None;
+            } else if let Some(reason) = closed {
+                *lobby = online::Lobby::new();
+                lobby.error = Some(reason);
+                self.online = None;
+            }
+        }
+    }
+
+    fn lobby_key(&mut self, ev: KeyEvent) {
+        let Some(lobby) = &mut self.lobby else { return };
+        if !matches!(ev.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            return;
+        }
+        let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+        match ev.code {
+            KeyCode::Esc => {
+                if !lobby.back() {
+                    self.lobby = None;
+                    self.open_menu();
+                }
+                if self.online.as_ref().is_some_and(|o| !o.started()) {
+                    self.online = None;
+                }
+            }
+            KeyCode::Up | KeyCode::Down => {
+                if let online::Stage::Choose(sel) = &mut lobby.stage {
+                    *sel = 1 - *sel;
+                }
+            }
+            KeyCode::Left | KeyCode::Right if matches!(lobby.stage, online::Stage::Choose(_)) => {
+                use riceltris_net::protocol::Passthrough;
+                self.settings.passthrough = match self.settings.passthrough {
+                    Passthrough::Full => Passthrough::Zero,
+                    Passthrough::Zero => Passthrough::Full,
+                };
+                self.save();
+            }
+            KeyCode::Enter => {
+                if let online::Stage::Choose(_) = lobby.stage {
+                    lobby.choose();
+                } else {
+                    let config = self.settings.config();
+                    let name = self.player_name();
+                    let passthrough = self.settings.passthrough;
+                    if let Some(lobby) = &mut self.lobby
+                        && let Some(o) = lobby.submit(&name, &config, seed(), passthrough)
+                    {
+                        self.online = Some(o);
+                    }
+                }
+            }
+            KeyCode::Tab => lobby.copy(),
+            KeyCode::Backspace if ctrl => lobby.input.clear(),
+            KeyCode::Backspace => {
+                lobby.input.pop();
+            }
+            KeyCode::Char('u') if ctrl => lobby.input.clear(),
+            KeyCode::Char(c) if !ctrl => lobby.type_text(&c.to_string()),
+            _ => {}
+        }
+    }
+
+    fn player_name(&self) -> String {
+        if self.settings.name.trim().is_empty() { online::player_name() } else { self.settings.name.clone() }
     }
 
     fn start_replay(&mut self, rep: riceltris_core::replay::Replay) {
@@ -309,8 +452,11 @@ impl App {
     }
 
     fn save_replay(&mut self) {
-        let opp = self.bot.as_ref().map(|b| &b.game);
-        if let Err(e) = replays::save(&self.game, opp) {
+        let result = match self.online.as_ref().filter(|o| o.started()) {
+            Some(o) => replays::save(self.game(), o.m.opponent()),
+            None => replays::save(&self.game, self.bot.as_ref().map(|b| &b.game)),
+        };
+        if let Err(e) = result {
             self.notice = Some(e);
         }
     }
@@ -322,7 +468,7 @@ impl App {
 
     fn send(&mut self, source: String, action: GameAction, pressed: bool) {
         let source_id = self.source(source);
-        self.game.push_input(ActionEvent { action, pressed, source_id });
+        self.push(ActionEvent { action, pressed, source_id });
     }
 
     fn emulated_press(&mut self, name: &str, action: GameAction) {
@@ -336,11 +482,11 @@ impl App {
         let source_id = self.source(source);
         match out {
             Out::Tap => {
-                self.game.push_input(ActionEvent { action, pressed: true, source_id });
-                self.game.push_input(ActionEvent { action, pressed: false, source_id });
+                self.push(ActionEvent { action, pressed: true, source_id });
+                self.push(ActionEvent { action, pressed: false, source_id });
             }
-            Out::Hold(held) => self.game.resume_hold(action, source_id, held.as_secs_f64() * 1000.0),
-            Out::Release => self.game.push_input(ActionEvent { action, pressed: false, source_id }),
+            Out::Hold(held) => self.resume_hold(action, source_id, held.as_secs_f64() * 1000.0),
+            Out::Release => self.push(ActionEvent { action, pressed: false, source_id }),
         }
     }
 
@@ -364,6 +510,7 @@ impl App {
     }
 
     fn new_game(&mut self) {
+        self.leave_online();
         self.game = Game::new(self.settings.config(), seed());
         self.callout = None;
         self.sync_bot();
@@ -417,7 +564,7 @@ impl App {
     }
 
     fn open_menu(&mut self) {
-        self.game.release_all();
+        self.release_all();
         self.emu.clear();
         self.menu = Some(Menu { sel: 0, capture: None });
     }
@@ -516,12 +663,24 @@ impl App {
             _ => return,
         }
         self.settings.apply_handling(self.game.config_mut());
+        let config = self.settings.config();
+        if let Some(o) = &mut self.online {
+            o.m.set_handling(&config);
+        }
         self.save();
     }
 
     fn activate(&mut self) {
         match self.selected() {
             Some(Item::Resume) => self.close_menu(),
+            Some(Item::Multiplayer) => {
+                if self.online.is_some() {
+                    self.leave_online();
+                    self.close_menu();
+                } else {
+                    self.open_lobby();
+                }
+            }
             Some(Item::Randomizer) => self.adjust(1, false),
             Some(Item::Mode(i)) => {
                 self.settings.mode = settings::MODES[i].0.into();
@@ -575,6 +734,10 @@ impl App {
             return;
         }
         let down = matches!(ev.kind, KeyEventKind::Press | KeyEventKind::Repeat);
+        if self.lobby.is_some() {
+            self.lobby_key(ev);
+            return;
+        }
         if let Some(scroll) = &mut self.about {
             if down {
                 match ev.code {
@@ -634,6 +797,13 @@ impl App {
             }
             return;
         }
+        if ev.code == KeyCode::Enter
+            && ev.kind == KeyEventKind::Press
+            && self.online.as_ref().is_some_and(|o| o.closed().is_some())
+        {
+            self.leave_online();
+            return;
+        }
         let Some(name) = key_name(ev.code) else { return };
         let Some(action) = self.settings.key_action(&name) else { return };
         if !self.releases {
@@ -685,14 +855,23 @@ impl App {
         let Some(action) = self.settings.pad_action(ev.button) else { return };
         let source = format!("p{}:{}", ev.pad, ev.button);
         let source_id = self.source(source);
-        self.game.push_input(ActionEvent { action, pressed: ev.pressed, source_id });
+        self.push(ActionEvent { action, pressed: ev.pressed, source_id });
+    }
+
+    fn on_paste(&mut self, text: &str) {
+        if let Some(lobby) = &mut self.lobby {
+            lobby.type_text(text);
+        }
     }
 
     fn drain_events(&mut self) {
         let now = Instant::now();
         self.flashes.retain(|(_, t)| now - *t < ui::FLASH_TIME);
         let mut restarted = false;
-        let events: Vec<GameEvent> = self.game.drain_events().collect();
+        let events: Vec<GameEvent> = match self.online.as_mut().filter(|o| o.started()) {
+            Some(o) => o.m.drain_events(),
+            None => self.game.drain_events().collect(),
+        };
         self.audio.new_frame();
         for ev in &events {
             if let Some(cue) = riceltris_core::sfx::cue(ev) {
@@ -783,11 +962,14 @@ fn main() -> io::Result<()> {
             )
         )?;
     }
+    execute!(io::stdout(), EnableBracketedPaste)?;
     let mut app = App::new(releases);
     if let Some(rep) = START_REPLAY.with(|r| r.borrow_mut().take()) {
         app.start_replay(rep);
     }
     let result = run(&mut terminal, &mut app);
+    app.leave_online();
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
     let popped = if enhanced { execute!(io::stdout(), PopKeyboardEnhancementFlags) } else { Ok(()) };
     ratatui::restore();
     result?;
@@ -806,8 +988,10 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()>
     while !app.quit {
         if event::poll(Duration::from_millis(1))? {
             loop {
-                if let Event::Key(k) = event::read()? {
-                    app.on_key(k);
+                match event::read()? {
+                    Event::Key(k) => app.on_key(k),
+                    Event::Paste(text) => app.on_paste(&text),
+                    _ => {}
                 }
                 if app.quit || !event::poll(Duration::ZERO)? {
                     break;
@@ -822,7 +1006,9 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()>
         }
         let now = Instant::now();
         let dt = (now - last_tick).as_secs_f64();
-        if app.replay.is_some() {
+        if app.online.is_some() {
+            app.step_online(dt);
+        } else if app.replay.is_some() {
             if app.menu.is_none() && app.replay_list.is_none() {
                 app.step_replay(dt);
             }

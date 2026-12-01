@@ -178,21 +178,24 @@ pub fn draw(f: &mut Frame, app: &App) {
     .areas(right);
 
     let you = BoardView {
-        game: &app.game,
+        game: app.game(),
         flashes: &app.flashes,
         go_at: app.go_at,
-        title: format!(" {} ", app.game.config().mode.name()),
+        title: match &app.online {
+            Some(o) if app.playing_online() => format!(" {} ", o.m.name()),
+            _ => format!(" {} ", app.game().config().mode.name()),
+        },
         versus: opp.is_some(),
     };
     draw_board(f, &you, board, sz.cell);
-    draw_meter(f, app.game.pending_garbage(), meter, sz.cell);
+    draw_meter(f, app.game().pending_garbage(), meter, sz.cell);
     if let Some(bot_game) = opp {
         let s = bot_game.stats();
         let view = BoardView {
             game: bot_game,
             flashes: &app.bot_flashes,
             go_at: app.go_at,
-            title: " Cold Clear ".into(),
+            title: format!(" {} ", opponent_name(app)),
             versus: true,
         };
         draw_board(f, &view, bot_board, sz.cell);
@@ -210,10 +213,10 @@ pub fn draw(f: &mut Frame, app: &App) {
         draw_bot_panel(f, app, bot_game, app.bot.as_ref(), s, bot_stats);
         draw_meter(f, bot_game.pending_garbage(), bot_meter, sz.cell);
     }
-    draw_hold(f, &app.game, hold, sz.mini);
+    draw_hold(f, app.game(), hold, sz.mini);
     draw_callout(f, app, callout);
     draw_stats(f, app, stats);
-    draw_next(f, &app.game, 5, next, sz.mini);
+    draw_next(f, app.game(), 5, next, sz.mini);
     draw_graphs(f, app, graphs);
     draw_info(f, app, info);
     if let Some(r) = &app.replay {
@@ -228,6 +231,163 @@ pub fn draw(f: &mut Frame, app: &App) {
     if let Some(list) = &app.replay_list {
         draw_replay_list(f, list);
     }
+    if let Some(lobby) = &app.lobby {
+        draw_lobby(f, app, lobby);
+    }
+}
+
+fn opponent_name(app: &App) -> String {
+    match &app.online {
+        Some(o) if app.playing_online() => o.m.peer_name().unwrap_or("Opponent").to_string(),
+        _ => "Cold Clear".into(),
+    }
+}
+
+fn online_lines(o: &crate::online::Online) -> Vec<Line<'static>> {
+    use riceltris_net::protocol::{Outcome, Phase};
+    let (you, them) = o.m.score();
+    let mut lines = vec![
+        stat("Round", o.m.round().to_string()),
+        stat("Score", format!("{you} – {them}")).bold(),
+        stat("Garbage", o.m.passthrough().name().to_string()),
+    ];
+    let (asked, peer_asked) = o.m.rematch_requested();
+    let status: Vec<Line> = match o.m.phase() {
+        Phase::Closed(reason) => vec![
+            Line::from("Disconnected").fg(RED).bold(),
+            Line::from(reason).fg(RED),
+            Line::from("Enter: back to solo").fg(DIM),
+        ],
+        Phase::RoundOver(outcome) => {
+            let head = match outcome {
+                Outcome::Won => Line::from("You won the round").fg(GOLD).bold(),
+                Outcome::Lost => Line::from("You lost the round").fg(RED).bold(),
+                Outcome::Draw => Line::from("Draw").bold(),
+            };
+            let tail = match (asked, peer_asked, o.m.is_host()) {
+                (true, _, false) => "rematch asked, waiting for the host",
+                (_, true, _) => "opponent wants a rematch: R",
+                _ => "R: rematch",
+            };
+            vec![head, Line::from(tail).fg(DIM)]
+        }
+        Phase::Waiting => vec![Line::from("waiting for the host…").fg(DIM)],
+        Phase::Playing => Vec::new(),
+    };
+    if !status.is_empty() {
+        lines.push(Line::raw(""));
+        lines.extend(status);
+    }
+    lines
+}
+
+fn draw_lobby(f: &mut Frame, app: &App, lobby: &crate::online::Lobby) {
+    use crate::online::Stage;
+    use riceltris_net::native::State;
+    let accent = Color::Rgb(120, 220, 170);
+    let area = f.area();
+    let w = 112.min(area.width);
+    let text_w = w.saturating_sub(6).max(10) as usize;
+    let key = Style::new().fg(Color::Black).bg(Color::Rgb(200, 200, 215)).bold();
+    let code_lines = |code: &str| -> Vec<Line<'static>> {
+        code.as_bytes()
+            .chunks(text_w)
+            .map(|c| Line::from(Span::styled(String::from_utf8_lossy(c).to_string(), Style::new().fg(accent).bold())))
+            .collect()
+    };
+    let input_lines = |label: &str| -> Vec<Line<'static>> {
+        let mut v = vec![Line::from(label.to_string()).fg(Color::White)];
+        let shown = format!("{}▏", lobby.input);
+        let chars: Vec<char> = shown.chars().collect();
+        for c in chars.chunks(text_w) {
+            v.push(Line::from(c.iter().collect::<String>()).style(Style::new().bg(Color::Rgb(34, 34, 52))));
+        }
+        v
+    };
+    let mut lines: Vec<Line> = vec![Line::raw("")];
+    let hint: &str;
+    match &lobby.stage {
+        Stage::Choose(sel) => {
+            lines.push(Line::from("Play someone on the same network. No server is involved:").fg(DIM));
+            lines.push(Line::from("the host shows a code, the other player pastes it and sends a code back.").fg(DIM));
+            lines.push(Line::raw(""));
+            for (i, (label, about)) in [("Host a match", "you get a code to send"), ("Join a match", "paste the host's code")]
+                .iter()
+                .enumerate()
+            {
+                let selected = i == *sel;
+                let marker = if selected { Span::styled(" ▶ ", Style::new().fg(accent).bold()) } else { Span::raw("   ") };
+                let style = if selected { Style::new().fg(Color::White).bold() } else { Style::new().fg(Color::Rgb(200, 200, 210)) };
+                lines.push(Line::from(vec![marker, Span::styled(format!("{label:<16}"), style), Span::styled(*about, Style::new().fg(DIM))]));
+            }
+            lines.push(Line::raw(""));
+            let p = app.settings.passthrough;
+            lines.push(Line::from(vec![
+                Span::styled("Garbage passthrough (host)  ", Style::new().fg(DIM)),
+                Span::styled(format!("◀ {} ▶", p.name()), Style::new().fg(accent).bold()),
+                Span::styled(format!("  {}", p.about()), Style::new().fg(DIM)),
+            ]));
+            lines.push(Line::from(format!("Your name: {}", app_name(app))).fg(DIM));
+            hint = "↑↓ choose  ·  ←→ passthrough  ·  Enter  ·  Esc back";
+        }
+        Stage::Host(h) => {
+            let p = app.settings.passthrough;
+            lines.push(Line::from(format!("Garbage passthrough: {} ({})", p.name(), p.about())).fg(DIM));
+            lines.push(Line::from("1. Send this code to the other player:").fg(Color::White));
+            lines.extend(code_lines(h.offer_code()));
+            lines.push(Line::raw(""));
+            lines.extend(input_lines("2. Paste the code they send back, then Enter:"));
+            hint = "Tab copy code  ·  Enter connect  ·  Ctrl+U clear  ·  Esc back";
+        }
+        Stage::Join => {
+            lines.extend(input_lines("Paste the host's code, then Enter:"));
+            hint = "Enter  ·  Ctrl+U clear  ·  Esc back";
+        }
+        Stage::Waiting { code } => {
+            if let Some(code) = code {
+                lines.push(Line::from("Send this code back to the host:").fg(Color::White));
+                lines.extend(code_lines(code));
+                lines.push(Line::raw(""));
+                hint = "Tab copy code  ·  Esc cancel";
+            } else {
+                hint = "Esc cancel";
+            }
+            let state = app.online.as_ref().map(|o| o.status());
+            let msg = match state {
+                Some(State::Connected) => "connected, starting…".to_string(),
+                Some(State::Closed(r)) => r,
+                _ if code.is_some() => "waiting for the host to enter your code…".into(),
+                _ => "connecting…".into(),
+            };
+            lines.push(Line::from(msg).fg(DIM).italic());
+        }
+    }
+    if lobby.copied && lobby.shown_code().is_some() {
+        lines.push(Line::from("(also sent to your clipboard if this terminal allows it; otherwise select it)").fg(DIM));
+    }
+    if let Some(e) = &lobby.error {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(e.clone()).fg(RED));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from(vec![Span::styled(" LAN ", key), Span::raw("  "), Span::styled(hint, Style::new().fg(DIM))]));
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let r = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
+    f.render_widget(Clear, r);
+    f.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(ratatui::widgets::BorderType::Rounded)
+                .border_style(Style::new().fg(Color::Rgb(90, 90, 120)))
+                .padding(ratatui::widgets::Padding::horizontal(1))
+                .title(Span::styled(" MULTIPLAYER ", Style::new().fg(accent).bold())),
+        ),
+        r,
+    );
+}
+
+fn app_name(app: &App) -> String {
+    if app.settings.name.trim().is_empty() { crate::online::player_name() } else { app.settings.name.clone() }
 }
 
 fn draw_replay_bar(f: &mut Frame, r: &crate::ReplayView, area: Rect) {
@@ -382,8 +542,8 @@ fn draw_graphs(f: &mut Frame, app: &App, area: Rect) {
     }
     let [pps, apm] = Layout::vertical([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)]).areas(area);
     let bot = app.opponent().map(|g| g.history());
-    draw_chart(f, pps, "PPS", app.game.history(), bot, |s| s.pps, 2, 1.0);
-    draw_chart(f, apm, "APM", app.game.history(), bot, |s| s.apm, 0, 10.0);
+    draw_chart(f, pps, "PPS", app.game().history(), bot, |s| s.pps, 2, 1.0);
+    draw_chart(f, apm, "APM", app.game().history(), bot, |s| s.apm, 0, 10.0);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -453,7 +613,10 @@ fn draw_bot_panel(
     if s.combo >= 1 {
         lines.push(stat("Combo", s.combo.to_string()).fg(ORANGE));
     }
-    if let Some(bot) = bot {
+    if let Some(o) = app.online.as_ref().filter(|_| app.playing_online()) {
+        lines.push(Line::raw(""));
+        lines.extend(online_lines(o));
+    } else if let Some(bot) = bot {
         lines.push(Line::raw(""));
         let n = bot.last_nodes;
         lines.push(stat("Search", if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else { format!("{}k", n / 1000) }));
@@ -468,7 +631,9 @@ fn draw_bot_panel(
         }
     }
     f.render_widget(
-        Paragraph::new(lines).block(Block::bordered().title(" COLD CLEAR ").border_style(Style::new().fg(DIM))),
+        Paragraph::new(lines)
+            .wrap(ratatui::widgets::Wrap { trim: true })
+            .block(Block::bordered().title(format!(" {} ", opponent_name(app).to_uppercase())).border_style(Style::new().fg(DIM))),
         area,
     );
 }
@@ -667,7 +832,7 @@ fn stat(label: &str, value: String) -> Line<'static> {
 }
 
 fn draw_stats(f: &mut Frame, app: &App, area: Rect) {
-    let g = &app.game;
+    let g = app.game();
     let s = g.stats();
     let mut lines = Vec::new();
     match (g.config().mode, g.progress()) {
@@ -762,12 +927,14 @@ fn draw_menu(f: &mut Frame, app: &App) {
                     Span::styled("controller", Style::new().fg(DIM)),
                 ]));
             }
-            (Item::ResetBindings, _) | (Item::Replays, _) => lines.push(Line::raw("")),
+            (Item::ResetBindings, _) | (Item::Replays, _) | (Item::Multiplayer, _) => lines.push(Line::raw("")),
             _ => {}
         }
         let selected = i == menu.sel;
         let (a, b, c): (String, String, String) = match item {
             Item::Resume => ("Resume".into(), String::new(), String::new()),
+            Item::Multiplayer if app.online.is_some() => ("Leave match".into(), String::new(), "back to solo play".into()),
+            Item::Multiplayer => ("Multiplayer (LAN)".into(), String::new(), "host or join a match on this network".into()),
             Item::Mode(m) => {
                 let mode = crate::settings::MODES[m];
                 let dot = if st.mode == mode.0 { "●" } else { "○" };
@@ -852,9 +1019,9 @@ fn draw_menu(f: &mut Frame, app: &App) {
         let marker = if selected { Span::styled(" ▶ ", Style::new().fg(accent).bold()) } else { Span::raw("   ") };
         let base = if selected { Style::new().fg(Color::White).bold() } else { Style::new().fg(Color::Rgb(200, 200, 210)) };
         let top_level =
-            matches!(item, Item::Resume | Item::Quit | Item::ResetBindings | Item::ResetCc | Item::Update | Item::Replays | Item::About);
+            matches!(item, Item::Resume | Item::Quit | Item::ResetBindings | Item::ResetCc | Item::Update | Item::Replays | Item::About | Item::Multiplayer);
         let indent = if top_level { "" } else { "  " };
-        let label_w = if top_level && !matches!(item, Item::Update | Item::Replays | Item::About) || matches!(item, Item::Mode(_)) {
+        let label_w = if top_level && !matches!(item, Item::Update | Item::Replays | Item::About | Item::Multiplayer) || matches!(item, Item::Mode(_)) {
             40
         } else {
             20

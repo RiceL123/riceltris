@@ -20,7 +20,17 @@ pub struct Entry {
 }
 
 impl Op {
-    pub(crate) fn apply(self, g: &mut Game) {
+    pub fn to_text(&self) -> String {
+        op_text(self)
+    }
+
+    pub fn from_text(text: &str) -> Option<Op> {
+        let mut w = text.split_whitespace();
+        let op = parse_op(&mut w)?;
+        w.next().is_none().then_some(op)
+    }
+
+    pub fn apply(self, g: &mut Game) {
         match self {
             Op::Input(ev) => g.push_input(ev),
             Op::ResumeHold { action, source_id, held_ms } => g.resume_hold(action, source_id, held_ms),

@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 riceltris-core.workspace = true
 riceltris-bot = { path = "../riceltris-bot" }
+riceltris-net = { path = "../riceltris-net" }
 ratatui.workspace = true
 crossterm.workspace = true
 serde = { version = "1", features = ["derive"] }

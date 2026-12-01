@@ -4,6 +4,8 @@ use riceltris_core::replay::{Playback, Replay};
 use riceltris_core::{
     ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, PieceKind, SoundEvent, Spin,
 };
+use riceltris_net::code;
+use riceltris_net::protocol::{Match, Outcome, Passthrough, Phase};
 
 const PREVIEW_PIECES: usize = 5;
 const INSTANT_SDF: f64 = 10_000.0;
@@ -25,7 +27,42 @@ pub struct RiceltrisGame {
     bot_think_ms: f64,
     bot_config: BotConfig,
     replay: Option<ReplayState>,
+    net: Option<Net>,
+    #[cfg(not(target_os = "emscripten"))]
+    hosting: Option<(riceltris_net::native::Host, String, Passthrough)>,
     base: Base<RefCounted>,
+}
+
+enum Link {
+    Relay,
+    #[cfg(not(target_os = "emscripten"))]
+    Native(riceltris_net::native::Conn),
+}
+
+struct Net {
+    m: Match,
+    link: Link,
+}
+
+impl Net {
+    fn pump(&mut self) {
+        #[cfg(not(target_os = "emscripten"))]
+        if let Link::Native(conn) = &self.link {
+            riceltris_net::native::pump(conn, &mut self.m);
+        }
+    }
+
+    fn started(&self) -> bool {
+        self.m.game().is_some()
+    }
+}
+
+fn passthrough_from(v: i32) -> Passthrough {
+    if v == RiceltrisGame::PASSTHROUGH_ZERO { Passthrough::Zero } else { Passthrough::Full }
+}
+
+fn now_seed() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
 }
 
 struct ReplayState {
@@ -46,6 +83,9 @@ impl IRefCounted for RiceltrisGame {
             bot_think_ms: 0.0,
             bot_config: BotConfig::default(),
             replay: None,
+            net: None,
+            #[cfg(not(target_os = "emscripten"))]
+            hosting: None,
             base,
         }
     }
@@ -178,7 +218,38 @@ impl RiceltrisGame {
         self.collect();
     }
 
+    fn me(&self) -> &Game {
+        self.net.as_ref().and_then(|n| n.m.game()).unwrap_or(&self.game)
+    }
+
+    fn online(&self) -> Option<&Net> {
+        self.net.as_ref().filter(|n| n.started())
+    }
+
+    fn step_net(&mut self, dt: f64) {
+        let Some(net) = &mut self.net else { return };
+        net.pump();
+        net.m.update(dt);
+        net.pump();
+        self.events.extend(net.m.drain_events());
+        self.bot_events.extend(net.m.drain_opponent_events());
+    }
+
+    fn begin_net(&mut self, m: Match, link: Link) {
+        self.stop_replay();
+        self.events.clear();
+        self.bot_events.clear();
+        self.net = Some(Net { m, link });
+    }
+
+    fn net_config(&self) -> Config {
+        Config { mode: GameMode::Versus, ..self.game.config().clone() }
+    }
+
     fn opp(&self) -> Option<&Game> {
+        if let Some(net) = self.online() {
+            return net.m.opponent();
+        }
         match &self.replay {
             Some(r) => r.pb.opponent.as_ref(),
             None => self.bot.as_ref().map(|b| &b.game),
@@ -241,6 +312,10 @@ impl RiceltrisGame {
 
     #[func]
     fn tick(&mut self, dt: f64) {
+        if self.net.is_some() {
+            self.step_net(dt);
+            return;
+        }
         if let Some(r) = &mut self.replay {
             r.pb.advance(dt);
             self.sync_replay();
@@ -260,20 +335,31 @@ impl RiceltrisGame {
             godot_warn!("riceltris: unknown action {action}");
             return;
         };
+        if let Some(net) = self.net.as_mut().filter(|n| n.started()) {
+            match action {
+                GameAction::Restart if pressed => net.m.request_rematch(),
+                GameAction::Restart => {}
+                _ => net.m.push_input(ActionEvent { action, pressed, source_id: source_id.clamp(0, 255) as u8 }),
+            }
+            return;
+        }
         self.game.push_input(ActionEvent { action, pressed, source_id: source_id.clamp(0, 255) as u8 });
         self.collect();
     }
 
     #[func]
     fn release_all(&mut self) {
-        self.game.release_all();
+        match self.net.as_mut().filter(|n| n.started()) {
+            Some(net) => net.m.release_all(),
+            None => self.game.release_all(),
+        }
     }
 
     /// BOARD_WIDTH * BOARD_HEIGHT bytes, top row first: 0 empty, 1..=7 piece kind (I J L O S T Z), 8 garbage,
     /// with bit 0x40 set on ghost cells and 0x80 on the active piece.
     #[func]
     fn get_board_bytes(&self) -> PackedByteArray {
-        PackedByteArray::from(self.game.board_bytes().as_slice())
+        PackedByteArray::from(self.me().board_bytes().as_slice())
     }
 
     #[func]
@@ -296,7 +382,7 @@ impl RiceltrisGame {
 
     #[func]
     fn get_stats(&self) -> VarDictionary {
-        let g = &self.game;
+        let g = self.me();
         let s = g.stats();
         let preview: Vec<u8> = g.preview(PREVIEW_PIECES).iter().map(|&k| k as u8).collect();
         let (done, goal) = g.progress().map_or((s.lines as i64, 0), |(d, t)| (d as i64, t as i64));
@@ -327,7 +413,7 @@ impl RiceltrisGame {
 
     #[func]
     fn get_history(&self) -> PackedFloat32Array {
-        history_array(self.game.history())
+        history_array(self.me().history())
     }
 
     #[func]
@@ -452,7 +538,7 @@ impl RiceltrisGame {
     #[func]
     fn get_bot_stats(&self) -> VarDictionary {
         let Some(g) = self.opp() else { return VarDictionary::new() };
-        let bot = self.bot.as_ref().filter(|_| self.replay.is_none());
+        let bot = self.bot.as_ref().filter(|_| self.replay.is_none() && self.online().is_none());
         let s = g.stats();
         let preview: Vec<u8> = g.preview(PREVIEW_PIECES).iter().map(|&k| k as u8).collect();
         vdict! {
@@ -472,6 +558,8 @@ impl RiceltrisGame {
             "turn_based" => bot.is_some_and(|b| b.turn_based),
             "bot_pps" => bot.map_or(0.0, |b| b.pps),
             "replay" => self.replay.is_some(),
+            "online" => self.online().is_some(),
+            "name" => self.online().and_then(|n| n.m.peer_name()).unwrap_or("Cold Clear"),
         }
     }
 
@@ -486,10 +574,13 @@ impl RiceltrisGame {
 
     #[func]
     fn replay_text(&self, unix_time: i64) -> GString {
-        let opp = self.bot.as_ref().map(|b| &b.game);
-        let mut rep = Replay::record(&self.game, opp);
+        let opp = match self.online() {
+            Some(net) => net.m.opponent(),
+            None => self.bot.as_ref().map(|b| &b.game),
+        };
+        let mut rep = Replay::record(self.me(), opp);
         rep.set_meta("date", unix_time.to_string());
-        rep.set_meta("result", riceltris_core::replay::result_text(&self.game));
+        rep.set_meta("result", riceltris_core::replay::result_text(self.me()));
         rep.set_meta("app", concat!("riceltris-godot ", env!("CARGO_PKG_VERSION")));
         rep.to_text().as_str().into()
     }
@@ -626,6 +717,204 @@ impl RiceltrisGame {
             "combo" => w.combo_attack as f64,
             "back_to_back" => w.back_to_back_clear as f64,
             "all_clear" => w.perfect_clear as f64,
+        }
+    }
+
+    #[constant]
+    const PASSTHROUGH_FULL: i32 = 0;
+    #[constant]
+    const PASSTHROUGH_ZERO: i32 = 1;
+
+    /// True on desktop builds, where net_host / net_join / net_accept open the connection themselves.
+    /// On the web it is false: the page's RTCPeerConnection (web/rtc.js) carries the data and GDScript relays it
+    /// with net_relay_start / net_deliver / net_take_outgoing, converting codes with net_code_to_sdp / net_sdp_to_code.
+    #[func]
+    fn net_native() -> bool {
+        cfg!(not(target_os = "emscripten"))
+    }
+
+    #[func]
+    fn net_host(&mut self, name: GString, passthrough: i32) -> VarDictionary {
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            self.net_leave();
+            match riceltris_net::native::Host::new() {
+                Ok(h) => {
+                    let code = h.offer_code().to_string();
+                    self.hosting = Some((h, name.to_string(), passthrough_from(passthrough)));
+                    vdict! { "code" => code.as_str() }
+                }
+                Err(e) => vdict! { "error" => e.to_string().as_str() },
+            }
+        }
+        #[cfg(target_os = "emscripten")]
+        {
+            let _ = (name, passthrough);
+            vdict! { "error" => "use the browser connection (net_relay_start) on the web" }
+        }
+    }
+
+    #[func]
+    fn net_accept(&mut self, answer_code: GString) -> GString {
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            let config = self.net_config();
+            let Some((host, name, passthrough)) = &mut self.hosting else {
+                return "host a match first".into();
+            };
+            match host.accept(&answer_code.to_string()) {
+                Ok(conn) => {
+                    let m = Match::host(name, &config, now_seed(), *passthrough);
+                    self.hosting = None;
+                    self.begin_net(m, Link::Native(conn));
+                    GString::new()
+                }
+                Err(e) => e.to_string().as_str().into(),
+            }
+        }
+        #[cfg(target_os = "emscripten")]
+        {
+            let _ = answer_code;
+            "use the browser connection (net_relay_start) on the web".into()
+        }
+    }
+
+    #[func]
+    fn net_join(&mut self, name: GString, offer_code: GString) -> VarDictionary {
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            self.net_leave();
+            match riceltris_net::native::join(&offer_code.to_string()) {
+                Ok((conn, answer)) => {
+                    let m = Match::join(&name.to_string(), &self.net_config());
+                    self.begin_net(m, Link::Native(conn));
+                    vdict! { "code" => answer.as_str() }
+                }
+                Err(e) => vdict! { "error" => e.to_string().as_str() },
+            }
+        }
+        #[cfg(target_os = "emscripten")]
+        {
+            let _ = (name, offer_code);
+            vdict! { "error" => "use the browser connection (net_relay_start) on the web" }
+        }
+    }
+
+    #[func]
+    fn net_code_to_sdp(code: GString) -> VarDictionary {
+        match code::Description::from_code(&code.to_string()) {
+            Ok(d) => vdict! { "sdp" => d.to_sdp().as_str(), "offer" => d.is_offer() },
+            Err(e) => vdict! { "error" => e.to_string().as_str() },
+        }
+    }
+
+    #[func]
+    fn net_sdp_to_code(sdp: GString) -> VarDictionary {
+        match code::sdp_code(&sdp.to_string()) {
+            Ok(c) => vdict! { "code" => c.as_str() },
+            Err(e) => vdict! { "error" => e.to_string().as_str() },
+        }
+    }
+
+    #[func]
+    fn net_relay_start(&mut self, name: GString, host: bool, passthrough: i32) {
+        self.net_leave();
+        let config = self.net_config();
+        let m = if host {
+            Match::host(&name.to_string(), &config, now_seed(), passthrough_from(passthrough))
+        } else {
+            Match::join(&name.to_string(), &config)
+        };
+        self.begin_net(m, Link::Relay);
+    }
+
+    #[func]
+    fn net_deliver(&mut self, message: GString) {
+        if let Some(net) = &mut self.net {
+            net.m.receive(&message.to_string());
+        }
+    }
+
+    #[func]
+    fn net_take_outgoing(&mut self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        if let Some(net) = self.net.as_mut().filter(|n| matches!(n.link, Link::Relay)) {
+            for m in net.m.take_outgoing() {
+                out.push(m.as_str());
+            }
+        }
+        out
+    }
+
+    #[func]
+    fn net_disconnected(&mut self, reason: GString) {
+        if let Some(net) = &mut self.net {
+            net.m.disconnected(&reason.to_string());
+        }
+    }
+
+    #[func]
+    fn net_rematch(&mut self) {
+        if let Some(net) = &mut self.net {
+            net.m.request_rematch();
+        }
+    }
+
+    #[func]
+    fn net_leave(&mut self) {
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            self.hosting = None;
+        }
+        if let Some(mut net) = self.net.take() {
+            net.m.leave();
+            net.pump();
+            self.events.clear();
+            self.bot_events.clear();
+        }
+    }
+
+    /// {"active", "phase": "connecting" | "waiting" | "playing" | "round_over" | "closed", "outcome": "won" | "lost" |
+    /// "draw" | "", "reason", "host", "name", "peer_name", "round", "score_you", "score_them", "rematch_you",
+    /// "rematch_them", "passthrough": PASSTHROUGH_*}
+    #[func]
+    fn net_status(&self) -> VarDictionary {
+        let Some(net) = &self.net else { return vdict! { "active" => false } };
+        let m = &net.m;
+        let (phase, outcome, reason) = match m.phase() {
+            Phase::Closed(r) => ("closed", "", r),
+            Phase::RoundOver(o) => (
+                "round_over",
+                match o {
+                    Outcome::Won => "won",
+                    Outcome::Lost => "lost",
+                    Outcome::Draw => "draw",
+                },
+                String::new(),
+            ),
+            Phase::Playing => ("playing", "", String::new()),
+            Phase::Waiting if m.peer_name().is_none() => ("connecting", "", String::new()),
+            Phase::Waiting => ("waiting", "", String::new()),
+        };
+        let (score_you, score_them) = m.score();
+        let (rematch_you, rematch_them) = m.rematch_requested();
+        vdict! {
+            "active" => true,
+            "phase" => phase,
+            "outcome" => outcome,
+            "reason" => reason.as_str(),
+            "host" => m.is_host(),
+            "name" => m.name(),
+            "peer_name" => m.peer_name().unwrap_or(""),
+            "round" => m.round() as i64,
+            "score_you" => score_you as i64,
+            "score_them" => score_them as i64,
+            "rematch_you" => rematch_you,
+            "rematch_them" => rematch_them,
+            "passthrough" => match m.passthrough() {
+                Passthrough::Full => Self::PASSTHROUGH_FULL,
+                Passthrough::Zero => Self::PASSTHROUGH_ZERO,
+            },
         }
     }
 
