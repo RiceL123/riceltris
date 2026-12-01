@@ -3,6 +3,7 @@
 //! feed it `ActionEvent`s and wall-clock `dt`, and read back board bytes, events
 //! and stats.
 
+pub mod about;
 pub mod board;
 pub mod events;
 pub mod finesse;
