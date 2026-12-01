@@ -408,11 +408,16 @@ func _build_controls(body: Control) -> void:
 	for action in app.ACTION_ORDER:
 		var name_row := HBoxContainer.new()
 		name_row.add_theme_constant_override("separation", 10)
-		var chip := ColorRect.new()
-		chip.color = InputDiagram.ACTION_COLORS[action]
-		chip.custom_minimum_size = Vector2(12, 12)
-		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		name_row.add_child(chip)
+		var icon := Control.new()
+		icon.custom_minimum_size = Vector2(28, 28)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon.draw.connect(func():
+			var r := Rect2(Vector2.ZERO, icon.size)
+			var col: Color = InputDiagram.ACTION_COLORS[action]
+			icon.draw_rect(r, Color(col, 0.18))
+			icon.draw_rect(r, col, false, 1.0)
+			Icons.action(icon, action, r, col))
+		name_row.add_child(icon)
 		var l := Style.label(app.ACTION_LABELS[action], 16, Style.TEXT, 600)
 		l.custom_minimum_size.x = 110
 		name_row.add_child(l)

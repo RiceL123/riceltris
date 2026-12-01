@@ -15,6 +15,8 @@ const STICK_DEADZONE := 0.5
 const TOUCH_SOURCE := 200
 const YOU := Color("8fa8ff")
 const STAT_ROW := 2.3
+const OVERLAY_FLASH := 0.12
+const OVERLAY_LAYOUT := [["rotate_ccw", "rotate_cw", "rotate_180", "hold"], ["move_left", "soft_drop", "move_right", "hard_drop"]]
 
 const ACTION_IDS := {
 	"move_left": 0, "move_right": 1, "soft_drop": 2, "hard_drop": 3,
@@ -70,6 +72,8 @@ var flashes: Array = []
 var bot_flashes: Array = []
 
 var source_ids := {}
+var input_held := {}
+var input_at := {}
 var stick_held := {}
 var touch_on := false
 var touch_buttons: Array = []
@@ -165,6 +169,7 @@ func open_pages(page := "play") -> void:
 	game.release_all()
 	stick_held = {}
 	touch_held = {}
+	input_held = {}
 	pages.open(page)
 
 
@@ -634,7 +639,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	for action in ACTION_ORDER:
 		var pressed := event.is_action_pressed(action)
 		if pressed or event.is_action_released(action):
-			game.push_input(ACTION_IDS[action], pressed, _source_id(_source_key(event, action)))
+			_push(action, pressed, _source_id(_source_key(event, action)))
+
+
+func _push(action: String, pressed: bool, source: int) -> void:
+	game.push_input(ACTION_IDS[action], pressed, source)
+	input_held[action] = pressed
+	if pressed:
+		input_at[action] = Time.get_ticks_msec() / 1000.0
 
 
 func _source_key(event: InputEvent, action: String) -> String:
@@ -662,7 +674,7 @@ func _stick_input(event: InputEventJoypadMotion) -> void:
 			var want: bool = signf(event.axis_value) == signf(bound.axis_value) and absf(event.axis_value) >= STICK_DEADZONE
 			if want != stick_held.get(key, false):
 				stick_held[key] = want
-				game.push_input(ACTION_IDS[action], want, _source_id(key))
+				_push(action, want, _source_id(key))
 
 
 func _touch_layout(vp: Vector2) -> Rect2:
@@ -715,20 +727,20 @@ func _touch_input(event: InputEvent) -> void:
 	if down:
 		if action != "":
 			touch_held[idx] = action
-			game.push_input(ACTION_IDS[action], true, TOUCH_SOURCE + idx)
+			_push(action, true, TOUCH_SOURCE + idx)
 		elif stats.get("state", "") in ["finished", "top_out"]:
-			game.push_input(ACTION_IDS["restart"], true, TOUCH_SOURCE + idx)
-			game.push_input(ACTION_IDS["restart"], false, TOUCH_SOURCE + idx)
+			_push("restart", true, TOUCH_SOURCE + idx)
+			_push("restart", false, TOUCH_SOURCE + idx)
 	elif event is InputEventScreenTouch:
 		if touch_held.has(idx):
-			game.push_input(ACTION_IDS[touch_held[idx]], false, TOUCH_SOURCE + idx)
+			_push(touch_held[idx], false, TOUCH_SOURCE + idx)
 			touch_held.erase(idx)
 	elif touch_held.has(idx) and action != touch_held[idx]:
-		game.push_input(ACTION_IDS[touch_held[idx]], false, TOUCH_SOURCE + idx)
+		_push(touch_held[idx], false, TOUCH_SOURCE + idx)
 		touch_held.erase(idx)
 		if action != "":
 			touch_held[idx] = action
-			game.push_input(ACTION_IDS[action], true, TOUCH_SOURCE + idx)
+			_push(action, true, TOUCH_SOURCE + idx)
 	get_viewport().set_input_as_handled()
 
 
@@ -903,6 +915,21 @@ func _stat_block(x: float, y: float, label: String, value: String, fs: int, colo
 	return y + STAT_ROW * fs
 
 
+func _input_overlay(x: float, bottom: float, width: float, cell: float, now: float) -> void:
+	var gap := maxf(2.0, cell * 0.12)
+	var k := floorf(minf((width - 3 * gap) / 4.0, cell * 1.25))
+	var top := bottom - 2 * k - gap
+	for row in OVERLAY_LAYOUT.size():
+		for i in OVERLAY_LAYOUT[row].size():
+			var action: String = OVERLAY_LAYOUT[row][i]
+			var r := Rect2(x + i * (k + gap), top + row * (k + gap), k, k)
+			var lit: bool = input_held.get(action, false) or now - input_at.get(action, -10.0) < OVERLAY_FLASH
+			var col: Color = InputDiagram.ACTION_COLORS[action]
+			draw_rect(r, col if lit else Style.SURFACE)
+			draw_rect(r, col if lit else Style.LINE, false, 1.0)
+			Icons.action(self, action, r, Style.BG if lit else Style.MUTED)
+
+
 func _draw_touch() -> void:
 	var held := touch_held.values()
 	for tb in touch_buttons:
@@ -999,10 +1026,13 @@ func _draw() -> void:
 	var primary := ["Lines", str(stats.lines)]
 	if stats.goal > 0:
 		primary = ["Progress", "%d / %d" % [stats.progress, stats.goal]]
+	var cheese: bool = stats.mode_name.begins_with("Cheese")
 	var blocks := [
-		primary, ["Time", _fmt_time(stats.time_ms)], ["PPS", "%.2f" % stats.pps], ["APM", "%.1f" % stats.apm],
-		["KPP", "%.2f" % stats.kpp], ["Finesse", str(stats.finesse)],
+		primary, ["Time", _fmt_time(stats.time_ms)], ["Blocks" if cheese else "Pieces", str(stats.pieces)],
+		["PPS", "%.2f" % stats.pps], ["APM", "%.1f" % stats.apm], ["KPP", "%.2f" % stats.kpp], ["Finesse", str(stats.finesse)],
 	]
+	if cheese:
+		blocks.remove_at(5)
 	var cols := 1 if compact else 2
 	var half := pw / cols
 	var rows := ceili(blocks.size() / float(cols))
@@ -1013,6 +1043,8 @@ func _draw() -> void:
 		var bx := left_x + (i % cols) * half
 		var by := y + int(i / cols) * STAT_ROW * fs
 		_stat_block(bx, by, blocks[i][0], blocks[i][1], fs, Style.BAD if blocks[i][0] == "Finesse" and stats.finesse > 0 else Style.TEXT)
+	if not versus and not game.in_replay():
+		_input_overlay(left_x, y - fs * 2.6, pw, cell, now)
 
 	var bot_field := Rect2()
 	if versus:
@@ -1064,7 +1096,9 @@ func _draw() -> void:
 			else:
 				_center(field, "CLEAR", int(fs * 1.6), Style.GOOD, -fs)
 				_center(field, _fmt_time(stats.time_ms), int(fs * 1.5), Style.TEXT, fs * 0.8)
-				_center(field, retry, int(fs * 0.8), Style.MUTED, fs * 2.4, 500)
+				if cheese:
+					_center(field, "%d blocks" % stats.pieces, int(fs * 1.0), Style.ACCENT, fs * 2.2)
+				_center(field, retry, int(fs * 0.8), Style.MUTED, fs * (3.6 if cheese else 2.4), 500)
 		"top_out":
 			_center(field, "K.O." if versus else "TOP OUT", int(fs * 1.7), Style.BAD)
 			_center(field, retry.replace("retry", "rematch") if versus else retry, int(fs * 0.8), Style.MUTED, fs * 1.6, 500)
