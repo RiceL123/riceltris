@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 [dependencies]
 riceltris-core.workspace = true
 riceltris-bot = { path = "../riceltris-bot" }
+riceltris-net = { path = "../riceltris-net" }
 godot = { workspace = true, features = ["api-4-4"] }
 
 [features]

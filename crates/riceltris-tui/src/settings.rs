@@ -39,6 +39,8 @@ pub const MODES: &[(&str, GameMode)] = &[
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub name: String,
+    pub passthrough: riceltris_net::protocol::Passthrough,
     pub mode: String,
     pub randomizer: String,
     pub das_ms: f64,
@@ -91,6 +93,8 @@ pub fn default_gamepad() -> BTreeMap<String, Vec<String>> {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            name: String::new(),
+            passthrough: Default::default(),
             mode: "versus".into(),
             randomizer: Randomizer::SevenBag.id().into(),
             das_ms: 100.0,

@@ -1,0 +1,16 @@
+[package]
+name = "riceltris-net"
+description = "LAN multiplayer for riceltris: copy-paste connection codes, match sync, and a native WebRTC transport."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+riceltris-core.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
+if-addrs = "0.13"

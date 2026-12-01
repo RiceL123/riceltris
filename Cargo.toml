@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/riceltris-core", "crates/riceltris-tui", "crates/riceltris-godot", "crates/riceltris-bot", "crates/riceltris-cc-worker"]
+members = ["crates/riceltris-core", "crates/riceltris-tui", "crates/riceltris-godot", "crates/riceltris-bot", "crates/riceltris-cc-worker", "crates/riceltris-net"]
 exclude = ["vendor"]
 
 [workspace.package]
@@ -19,3 +19,6 @@ godot = "=0.5.5"
 [profile.release]
 lto = "thin"
 opt-level = 3
+
+[patch.crates-io]
+str0m-rust-crypto = { path = "vendor/str0m-rust-crypto" }
