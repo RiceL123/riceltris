@@ -1,18 +1,8 @@
-//! Replays. A round is fully determined by its seed, its `Config` and every
-//! call that changed it from outside (inputs, incoming garbage, bot
-//! placements), each tagged with the number of fixed simulation steps that had
-//! run when it happened. `Game` logs those calls itself (see `Game::log`), so
-//! any frontend can save a replay with [`Replay::record`] and play it back
-//! with [`Playback`], which re-simulates the round step for step.
-//!
-//! The file format is plain text, one entry per line (see `to_text`).
-
 use crate::game::{Config, Game, GameMode, GameState};
 use crate::input::{ActionEvent, GameAction};
 use crate::piece::{ActivePiece, PieceKind};
 use crate::rng::Randomizer;
 
-/// Something done to a `Game` from outside, to be repeated on playback.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
     Input(ActionEvent),
@@ -25,7 +15,6 @@ pub enum Op {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Entry {
-    /// Simulation steps that had run when this happened.
     pub step: u64,
     pub op: Op,
 }
@@ -45,28 +34,30 @@ impl Op {
     }
 }
 
-/// One recorded round, optionally with the opponent's board.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Replay {
     pub seed: u64,
     pub config: Config,
     pub player: Vec<Entry>,
     pub player_steps: u64,
-    /// Versus: the opponent's game (same seed and config).
     pub opponent: Option<(Vec<Entry>, u64)>,
-    /// Free-form `key value` info (date, result, ...), kept in order.
     pub meta: Vec<(String, String)>,
 }
 
 const MAGIC: &str = "riceltris-replay 1";
+const MAX_STEPS_PER_ADVANCE: u32 = 200_000;
 
-/// "m:ss.mmm"
+enum Section {
+    Header,
+    Player,
+    Opponent,
+}
+
 pub fn fmt_time(ms: f64) -> String {
     let ms = ms.max(0.0) as u64;
     format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
 }
 
-/// One-line result for replay lists, e.g. "0:41.250 · 100 pieces · 2.41 PPS".
 pub fn result_text(game: &Game) -> String {
     let s = game.stats();
     let base = match (game.config().mode, game.state()) {
@@ -103,7 +94,6 @@ impl Replay {
         }
     }
 
-    /// Length in milliseconds of game time.
     pub fn duration_ms(&self) -> f64 {
         let steps = self.opponent.as_ref().map_or(self.player_steps, |o| o.1.max(self.player_steps));
         steps as f64 * self.config.step_ms
@@ -172,8 +162,7 @@ impl Replay {
             opponent: None,
             meta: Vec::new(),
         };
-        // 0 = header, 1 = player track, 2 = opponent track
-        let mut section = 0;
+        let mut section = Section::Header;
         let mut ended = false;
         for (n, l) in lines {
             let err = |m: &str| format!("line {}: {m}: {l}", n + 1);
@@ -186,17 +175,20 @@ impl Replay {
                     break;
                 }
                 "player" => {
-                    section = 1;
+                    section = Section::Player;
                     r.player_steps = num(w.next())? as u64;
                 }
                 "opponent" => {
-                    section = 2;
+                    section = Section::Opponent;
                     r.opponent = Some((Vec::new(), num(w.next())? as u64));
                 }
-                _ if section > 0 => {
+                _ if !matches!(section, Section::Header) => {
                     let step = head.parse::<u64>().map_err(|_| err("bad step"))?;
                     let op = parse_op(&mut w).ok_or_else(|| err("bad entry"))?;
-                    let track = if section == 1 { &mut r.player } else { &mut r.opponent.as_mut().unwrap().0 };
+                    let track = match (&section, &mut r.opponent) {
+                        (Section::Opponent, Some((ops, _))) => ops,
+                        _ => &mut r.player,
+                    };
                     track.push(Entry { step, op });
                 }
                 "seed" => r.seed = w.next().and_then(|v| v.parse().ok()).ok_or_else(|| err("bad seed"))?,
@@ -216,7 +208,8 @@ impl Replay {
                         w.next().and_then(Randomizer::from_id).ok_or_else(|| err("unknown randomizer"))?
                 }
                 "meta" => {
-                    let (k, v) = l["meta".len()..].trim_start().split_once(' ').unwrap_or((&l[5..], ""));
+                    let rest = l["meta".len()..].trim_start();
+                    let (k, v) = rest.split_once(' ').unwrap_or((rest, ""));
                     r.meta.push((k.to_string(), v.to_string()));
                 }
                 "gravity_ms" => r.config.gravity_ms = num(w.next())?,
@@ -228,13 +221,13 @@ impl Replay {
                 "countdown_steps" => r.config.countdown_steps = num(w.next())? as u32,
                 "countdown_step_ms" => r.config.countdown_step_ms = num(w.next())?,
                 "step_ms" => r.config.step_ms = num(w.next())?,
-                _ => {} // unknown header keys from newer versions: ignore
+                _ => {}
             }
         }
         if !ended {
             return Err("replay is truncated".into());
         }
-        if !(r.config.step_ms > 0.0) {
+        if r.config.step_ms.is_nan() || r.config.step_ms <= 0.0 {
             return Err("bad step_ms".into());
         }
         Ok(r)
@@ -279,7 +272,6 @@ fn parse_op<'a>(w: &mut impl Iterator<Item = &'a str>) -> Option<Op> {
     })
 }
 
-/// Re-simulates a [`Replay`].
 pub struct Playback {
     pub replay: Replay,
     pub game: Game,
@@ -287,7 +279,6 @@ pub struct Playback {
     next: usize,
     next_opp: usize,
     acc_ms: f64,
-    /// Playback speed multiplier.
     pub speed: f64,
     pub paused: bool,
 }
@@ -299,7 +290,6 @@ impl Playback {
         Self { replay, game, opponent, next: 0, next_opp: 0, acc_ms: 0.0, speed: 1.0, paused: false }
     }
 
-    /// Game time shown, in milliseconds.
     pub fn position_ms(&self) -> f64 {
         self.game.steps().max(self.opponent.as_ref().map_or(0, |o| o.steps())) as f64 * self.replay.config.step_ms
     }
@@ -308,18 +298,17 @@ impl Playback {
         self.position_ms() >= self.replay.duration_ms()
     }
 
-    /// Advances by wall-clock `dt` seconds (scaled by `speed`, unless paused).
     pub fn advance(&mut self, dt_secs: f64) {
         if self.paused {
             return;
         }
         self.acc_ms += dt_secs * 1000.0 * self.speed;
         let step = self.replay.config.step_ms;
-        let mut budget = 0;
-        while self.acc_ms >= step && !self.finished() && budget < 200_000 {
+        let mut steps = 0;
+        while self.acc_ms >= step && !self.finished() && steps < MAX_STEPS_PER_ADVANCE {
             self.acc_ms -= step;
             self.step();
-            budget += 1;
+            steps += 1;
         }
         if self.finished() {
             self.acc_ms = 0.0;
@@ -333,15 +322,14 @@ impl Playback {
             run_ops(&mut self.game, &self.replay.player, &mut self.next);
             self.game.step_once();
         }
-        if let (Some(opp), Some((ops, end))) = (&mut self.opponent, &self.replay.opponent) {
-            if opp.steps() < *end {
-                run_ops(opp, ops, &mut self.next_opp);
-                opp.step_once();
-            }
+        if let (Some(opp), Some((ops, end))) = (&mut self.opponent, &self.replay.opponent)
+            && opp.steps() < *end
+        {
+            run_ops(opp, ops, &mut self.next_opp);
+            opp.step_once();
         }
     }
 
-    /// Ops logged after the last step (e.g. the hard drop that ended the round).
     fn flush_final(&mut self) {
         run_ops(&mut self.game, &self.replay.player, &mut self.next);
         if let (Some(opp), Some((ops, _))) = (&mut self.opponent, &self.replay.opponent) {
@@ -349,7 +337,6 @@ impl Playback {
         }
     }
 
-    /// Jumps to `ms` of game time (re-simulating from the start when going back).
     pub fn seek(&mut self, ms: f64) {
         let target = ms.clamp(0.0, self.replay.duration_ms());
         if target < self.position_ms() {
@@ -366,13 +353,11 @@ impl Playback {
             self.flush_final();
         }
         self.acc_ms = 0.0;
-        // Seeking replays every sound and effect: drop them.
         self.game.drain_events().for_each(drop);
         if let Some(o) = &mut self.opponent {
             o.drain_events().for_each(drop);
         }
     }
-
 }
 
 fn run_ops(g: &mut Game, ops: &[Entry], next: &mut usize) {
@@ -385,20 +370,18 @@ fn run_ops(g: &mut Game, ops: &[Entry], next: &mut usize) {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::rng::Rng;
 
-    /// Plays `frames` frames of random inputs with random frame times.
     fn random_session(cfg: Config, seed: u64, frames: usize) -> Game {
         let mut g = Game::new(cfg, seed);
         let mut r = Rng::new(seed ^ 77);
         for _ in 0..frames {
             g.tick(0.001 + r.below(40) as f64 / 1000.0 + 0.0003);
             for _ in 0..r.below(3) {
-                let action = GameAction::from_u8(r.below(8) as u8).unwrap(); // no restart
+                let action = GameAction::from_u8(r.below(8) as u8).unwrap();
                 g.push_input(ActionEvent { action, pressed: r.below(2) == 0, source_id: r.below(3) as u8 });
             }
             if r.below(600) == 0 {
@@ -436,7 +419,7 @@ mod tests {
                 assert!(live.stats().pieces > 5, "session too short to mean anything: {}", live.stats().pieces);
                 let rep = Replay::from_text(&Replay::record(&live, None).to_text()).unwrap();
                 let mut pb = Playback::new(rep);
-                pb.speed = 7.3; // speed must not matter
+                pb.speed = 7.3;
                 while !pb.finished() {
                     pb.advance(0.0123);
                 }
@@ -459,7 +442,6 @@ mod tests {
                 you.push_input(ActionEvent { action, pressed: r.below(2) == 0, source_id: 0 });
             }
             if r.below(30) == 0 && bot.state() == GameState::Playing {
-                // "Bot": drop the active piece straight down where it is.
                 let mut p = *bot.active();
                 while p.shifted(0, 1).fits(bot.board()) {
                     p = p.shifted(0, 1);

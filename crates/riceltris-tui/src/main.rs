@@ -1,6 +1,3 @@
-//! Terminal frontend. All rules live in riceltris-core; this file maps keyboard
-//! and gamepad input to `GameAction`s, runs the pause/settings menu, and draws.
-
 mod audio;
 mod gamepad;
 mod repeat;
@@ -32,7 +29,6 @@ const DRAW_EVERY: Duration = Duration::from_micros(8_333);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Resume,
-    /// Index into `settings::MODES`.
     Mode(usize),
     Randomizer,
     Das,
@@ -63,15 +59,12 @@ pub fn menu_items() -> Vec<Item> {
     v
 }
 
-/// Watching a replay: the live game and bot are parked until it ends.
 pub struct ReplayView {
     pub pb: riceltris_core::replay::Playback,
     saved: Option<(Game, Option<BotPlayer>)>,
-    /// Time not yet simulated: playback runs (and copies its game out) per frame.
     pending: f64,
 }
 
-/// The replay browser (Menu → Replays).
 pub struct ReplayList {
     pub entries: Vec<replays::Entry>,
     pub sel: usize,
@@ -79,7 +72,6 @@ pub struct ReplayList {
 
 pub struct Menu {
     pub sel: usize,
-    /// Waiting for a key/button to bind to this action.
     pub capture: Option<GameAction>,
 }
 
@@ -87,21 +79,16 @@ pub struct App {
     pub settings: Settings,
     pub notice: Option<String>,
     pub game: Game,
-    /// Terminal reports key releases (kitty keyboard protocol).
     pub releases: bool,
     pub menu: Option<Menu>,
     pub callout: Option<(ClearInfo, Instant)>,
     pub finesse_flash: Option<Instant>,
-    /// When the last countdown hit GO (for the "GO!" flash).
     pub go_at: Option<Instant>,
-    /// Recent line clears: (exported row indices, when) for the white flash.
     pub flashes: Vec<(Vec<u8>, Instant)>,
-    /// Versus opponent (Cold Clear) and its line-clear flashes.
     pub bot: Option<BotPlayer>,
     pub bot_flashes: Vec<(Vec<u8>, Instant)>,
     pub bot_callout: Option<(ClearInfo, Instant)>,
     pub pads: Gamepads,
-    /// Hold emulation when the terminal reports no key releases.
     pub emu: RepeatEmu,
     pub updater: update::Updater,
     pub audio: audio::Audio,
@@ -109,11 +96,9 @@ pub struct App {
     pub replay_list: Option<ReplayList>,
     sources: HashMap<String, u8>,
     quit: bool,
-    /// Quit, then re-run the freshly installed executable.
     restart: bool,
 }
 
-/// The entry after (or before) `cur` in `names`, wrapping.
 fn cycle(names: &[String], cur: &str, dir: i32) -> String {
     let i = names.iter().position(|n| n == cur).unwrap_or(0) as i32;
     names[(i + dir).rem_euclid(names.len() as i32) as usize].clone()
@@ -123,7 +108,6 @@ fn seed() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
 }
 
-/// Stable string for a key, as stored in settings. `None` = not bindable.
 fn key_name(code: KeyCode) -> Option<String> {
     Some(match code {
         KeyCode::Char(' ') => "Space".into(),
@@ -198,7 +182,6 @@ impl App {
         app
     }
 
-    /// The second board: the replay's opponent, or the live Cold Clear.
     pub fn opponent(&self) -> Option<&Game> {
         match &self.replay {
             Some(r) => r.pb.opponent.as_ref(),
@@ -231,7 +214,6 @@ impl App {
         }
     }
 
-    /// Advances the replay; its games' events feed the usual effects.
     fn step_replay(&mut self, dt: f64) {
         let Some(r) = &mut self.replay else { return };
         r.pending += dt;
@@ -250,7 +232,7 @@ impl App {
                 }
             }
         }
-        r.pb.game.drain_events().for_each(drop); // the clone above carries them
+        r.pb.game.drain_events().for_each(drop);
         self.bot_flashes.retain(|(_, t)| now - *t < ui::FLASH_TIME);
     }
 
@@ -303,9 +285,14 @@ impl App {
             }
             KeyCode::Backspace | KeyCode::Delete => {
                 if list.sel < n {
-                    let _ = std::fs::remove_file(&list.entries[list.sel].path);
-                    list.entries.remove(list.sel);
-                    list.sel = list.sel.min(list.entries.len().saturating_sub(1));
+                    let path = &list.entries[list.sel].path;
+                    match std::fs::remove_file(path) {
+                        Ok(()) => {
+                            list.entries.remove(list.sel);
+                            list.sel = list.sel.min(list.entries.len().saturating_sub(1));
+                        }
+                        Err(e) => self.notice = Some(format!("could not delete {}: {e}", path.display())),
+                    }
                 }
             }
             KeyCode::Esc => {
@@ -335,12 +322,10 @@ impl App {
         self.game.push_input(ActionEvent { action, pressed, source_id });
     }
 
-    /// Key press in a terminal without key-up events: tap now, maybe hold later.
     fn emulated_press(&mut self, name: &str, action: GameAction) {
         let source = format!("k:{name}");
-        match self.emu.press(name, Instant::now()) {
-            Some(out) => self.emulated(source, action, out),
-            None => {}
+        if let Some(out) = self.emu.press(name, Instant::now()) {
+            self.emulated(source, action, out);
         }
     }
 
@@ -363,10 +348,10 @@ impl App {
         let mut out = Vec::new();
         self.emu.expire(Instant::now(), &mut out);
         for (name, o) in out {
-            if self.menu.is_none() {
-                if let Some(action) = self.settings.key_action(&name) {
-                    self.emulated(format!("k:{name}"), action, o);
-                }
+            if self.menu.is_none()
+                && let Some(action) = self.settings.key_action(&name)
+            {
+                self.emulated(format!("k:{name}"), action, o);
             }
         }
     }
@@ -381,13 +366,11 @@ impl App {
         self.sync_bot();
     }
 
-    /// Start (or stop) the versus opponent to match the current game.
     fn sync_bot(&mut self) {
         if self.game.config().mode != GameMode::Versus {
             self.bot = None;
             return;
         }
-        // Same seed = same piece order for both players.
         let game = Game::new(self.game.config().clone(), self.game.seed());
         match &mut self.bot {
             Some(bot) => bot.reset(game),
@@ -399,7 +382,6 @@ impl App {
         self.bot_callout = None;
     }
 
-    /// Runs the opponent and trades garbage. Call once per frame while unpaused.
     fn step_versus(&mut self, dt: f64) {
         let (turn_based, pps) = (self.settings.bot_turn_based, self.settings.bot_pps);
         let Some(bot) = &mut self.bot else { return };
@@ -457,8 +439,10 @@ impl App {
         let selected = self.selected();
         let st = &mut self.settings;
         match selected {
-            Some(Item::Das) => st.das_ms = (st.das_ms + d * if fine { 1.0 } else { 5.0 }).clamp(0.0, 500.0),
-            Some(Item::Arr) => st.arr_ms = (st.arr_ms + d).clamp(0.0, 100.0),
+            Some(Item::Das) => {
+                st.das_ms = (st.das_ms + d * if fine { 1.0 } else { 5.0 }).clamp(0.0, settings::MAX_DAS_MS)
+            }
+            Some(Item::Arr) => st.arr_ms = (st.arr_ms + d).clamp(0.0, settings::MAX_ARR_MS),
             Some(Item::Cc(field)) => {
                 if field.adjust(&mut st.cold_clear, dir, fine) {
                     let config = st.cold_clear.config.clone();
@@ -470,18 +454,17 @@ impl App {
                 return;
             }
             Some(Item::BotPps) => {
-                // Ladder: Turn-based | 0.2 … 10 PPS (real-time).
                 if st.bot_turn_based {
                     if dir > 0 {
                         st.bot_turn_based = false;
-                        st.bot_pps = 0.2;
+                        st.bot_pps = settings::MIN_BOT_PPS;
                     }
                 } else {
                     let next = st.bot_pps + d * if fine { 0.1 } else { 0.5 };
-                    if next < 0.2 - 1e-9 {
+                    if next < settings::MIN_BOT_PPS - 1e-9 {
                         st.bot_turn_based = true;
                     } else {
-                        st.bot_pps = ((next * 10.0).round() / 10.0).clamp(0.2, 10.0);
+                        st.bot_pps = ((next * 10.0).round() / 10.0).clamp(settings::MIN_BOT_PPS, settings::MAX_BOT_PPS);
                     }
                 }
                 self.save();
@@ -492,7 +475,7 @@ impl App {
                 st.volume = (st.volume + d * if fine { 1.0 } else { 10.0 }).clamp(0.0, 100.0);
                 self.audio.set_volume(st.volume as f32 / 100.0);
                 self.audio.new_frame();
-                self.audio.play(riceltris_core::sfx::Cue { name: "rotate", variant: 0 }); // preview
+                self.audio.play(riceltris_core::sfx::Cue { name: "rotate", variant: 0 });
                 self.save();
                 return;
             }
@@ -523,7 +506,7 @@ impl App {
             Some(Item::Randomizer) => {
                 st.cycle_randomizer(dir);
                 self.save();
-                self.new_game(); // the piece sequence is fixed at game start
+                self.new_game();
                 return;
             }
             _ => return,
@@ -605,11 +588,11 @@ impl App {
                     return;
                 }
                 menu.capture = None;
-                if ev.code != KeyCode::Esc {
-                    if let Some(name) = key_name(ev.code) {
-                        self.settings.bind_key(action, &name);
-                        self.save();
-                    }
+                if ev.code != KeyCode::Esc
+                    && let Some(name) = key_name(ev.code)
+                {
+                    self.settings.bind_key(action, &name);
+                    self.save();
                 }
                 return;
             }
@@ -646,7 +629,7 @@ impl App {
         match ev.kind {
             KeyEventKind::Press => self.send(format!("k:{name}"), action, true),
             KeyEventKind::Release => self.send(format!("k:{name}"), action, false),
-            KeyEventKind::Repeat => {} // the core does its own DAS/ARR
+            KeyEventKind::Repeat => {}
         }
     }
 
@@ -686,7 +669,6 @@ impl App {
         let Some(action) = self.settings.pad_action(ev.button) else { return };
         let source = format!("p{}:{}", ev.pad, ev.button);
         let source_id = self.source(source);
-        // Gamepads always report releases, so no tap emulation here.
         self.game.push_input(ActionEvent { action, pressed: ev.pressed, source_id });
     }
 
@@ -708,7 +690,7 @@ impl App {
                 GameEvent::LinesCleared { rows } => self.flashes.push((rows, now)),
                 GameEvent::PieceLocked { .. } => {
                     if let Some(bot) = &mut self.bot {
-                        bot.grant_turn(); // turn-based: one bot piece per yours
+                        bot.grant_turn();
                     }
                 }
                 GameEvent::Restarted => restarted = true,
@@ -733,7 +715,7 @@ thread_local! {
 }
 
 fn main() -> io::Result<()> {
-    update::exe_path(); // remember it before an update replaces the file
+    update::record_startup_exe();
     match std::env::args().nth(1).as_deref() {
         None => {}
         Some("--version" | "-V") => {
@@ -773,8 +755,6 @@ fn main() -> io::Result<()> {
         }
     }
     let mut terminal = ratatui::init();
-    // Unix terminals report key-ups only with the kitty keyboard protocol; the
-    // Windows console API always reports them (crossterm says "unsupported" there).
     let enhanced = supports_keyboard_enhancement().unwrap_or(false);
     let releases = enhanced || cfg!(windows);
     if enhanced {
@@ -792,15 +772,15 @@ fn main() -> io::Result<()> {
         app.start_replay(rep);
     }
     let result = run(&mut terminal, &mut app);
-    if enhanced {
-        let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
-    }
+    let popped = if enhanced { execute!(io::stdout(), PopKeyboardEnhancementFlags) } else { Ok(()) };
     ratatui::restore();
-    if result.is_ok() && app.restart {
-        // Only returns if the new executable could not be started.
-        return Err(update::restart());
+    result?;
+    popped?;
+    if app.restart {
+        let Err(e) = update::restart();
+        return Err(e);
     }
-    result
+    Ok(())
 }
 
 fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()> {
@@ -808,7 +788,6 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()>
     let mut last_draw: Option<Instant> = None;
     let mut pad_events = Vec::new();
     while !app.quit {
-        // 1 ms input polling keeps keyboard and gamepad latency low.
         if event::poll(Duration::from_millis(1))? {
             loop {
                 if let Event::Key(k) = event::read()? {

@@ -1,11 +1,4 @@
-//! Self-update from GitHub Releases.
-//!
-//! Releases (see `.github/workflows/release.yml`) attach one bare executable
-//! per platform, named by [`asset_name`], plus `SHA256SUMS`. Updating means:
-//! ask the GitHub API for the latest release, download this platform's binary,
-//! check its SHA-256 against `SHA256SUMS`, and swap it in for the running
-//! executable. Network work runs on a background thread; the menu polls it.
-
+use std::convert::Infallible;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -15,23 +8,22 @@ use sha2::{Digest, Sha256};
 
 pub const REPO: &str = "RiceL123/riceltris";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const MAX_BINARY: u64 = 200 * 1024 * 1024;
+const MAX_BINARY_BYTES: u64 = 200 * 1024 * 1024;
+const MAX_SUMS_BYTES: u64 = 1024 * 1024;
 
-/// Release asset for this platform, e.g. `riceltris-linux-x86_64`.
 pub fn asset_name() -> String {
-    let os = match std::env::consts::OS {
-        "macos" => "macos",
-        "windows" => "windows",
-        other => other,
-    };
-    format!("riceltris-{os}-{}{}", std::env::consts::ARCH, std::env::consts::EXE_SUFFIX)
+    use std::env::consts::{ARCH, EXE_SUFFIX, OS};
+    format!("riceltris-{OS}-{ARCH}{EXE_SUFFIX}")
 }
 
-/// The executable as it was at startup. After an update replaces the file,
-/// Linux reports the running image as "… (deleted)", so remember it early.
-pub fn exe_path() -> Option<&'static PathBuf> {
-    static EXE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    EXE.get_or_init(|| std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())).as_ref()
+static STARTUP_EXE: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+pub fn record_startup_exe() {
+    exe_path();
+}
+
+fn exe_path() -> Option<&'static PathBuf> {
+    STARTUP_EXE.get_or_init(|| std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())).as_ref()
 }
 
 #[derive(Clone, Debug)]
@@ -49,7 +41,6 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// "v1.2.3" / "1.2.3" -> (1, 2, 3).
 fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
     let s = s.trim().trim_start_matches('v');
     let s = s.split(['-', '+']).next()?;
@@ -64,7 +55,6 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     }
 }
 
-/// Latest published release with a binary for this platform.
 pub fn latest() -> Result<Release, String> {
     #[derive(serde::Deserialize)]
     struct Asset {
@@ -76,7 +66,6 @@ pub fn latest() -> Result<Release, String> {
         tag_name: String,
         assets: Vec<Asset>,
     }
-    // Override for testing (or a fork): URL of a GitHub "latest release" JSON.
     let url = std::env::var("RICELTRIS_RELEASE_API")
         .unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases/latest"));
     let mut resp = agent()
@@ -92,7 +81,8 @@ pub fn latest() -> Result<Release, String> {
     let name = asset_name();
     Ok(Release {
         version: rel.tag_name.trim_start_matches('v').to_string(),
-        bin_url: find(&name).ok_or_else(|| format!("release {} has no build for this platform ({name})", rel.tag_name))?,
+        bin_url: find(&name)
+            .ok_or_else(|| format!("release {} has no build for this platform ({name})", rel.tag_name))?,
         sums_url: find("SHA256SUMS").ok_or_else(|| format!("release {} has no SHA256SUMS", rel.tag_name))?,
     })
 }
@@ -108,10 +98,9 @@ fn download(url: &str, limit: u64) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-/// Downloads, verifies and installs `rel` over the running executable.
 pub fn install(rel: &Release) -> Result<(), String> {
     let exe = exe_path().ok_or("cannot locate the running executable")?;
-    let sums = String::from_utf8(download(&rel.sums_url, 1 << 20)?).map_err(|_| "SHA256SUMS is not text")?;
+    let sums = String::from_utf8(download(&rel.sums_url, MAX_SUMS_BYTES)?).map_err(|_| "SHA256SUMS is not text")?;
     let name = asset_name();
     let expected = sums
         .lines()
@@ -119,13 +108,12 @@ pub fn install(rel: &Release) -> Result<(), String> {
         .find(|(_, f)| f.trim().trim_start_matches('*') == name)
         .map(|(h, _)| h.to_ascii_lowercase())
         .ok_or_else(|| format!("SHA256SUMS has no entry for {name}"))?;
-    let bin = download(&rel.bin_url, MAX_BINARY)?;
+    let bin = download(&rel.bin_url, MAX_BINARY_BYTES)?;
     let actual: String = Sha256::digest(&bin).iter().map(|b| format!("{b:02x}")).collect();
     if actual != expected {
         return Err("checksum mismatch: download corrupted, nothing was changed".into());
     }
 
-    // Stage next to the executable (same filesystem), then swap it in.
     let dir = exe.parent().ok_or("executable has no parent directory")?;
     let staged = dir.join(format!(".{name}.update"));
     let denied = |e: std::io::Error| {
@@ -141,28 +129,24 @@ pub fn install(rel: &Release) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).map_err(denied)?;
     }
-    let result = self_replace::self_replace(&staged).map_err(denied);
-    let _ = std::fs::remove_file(&staged);
-    result
+    let replaced = self_replace::self_replace(&staged).map_err(denied);
+    let cleaned = std::fs::remove_file(&staged).map_err(|e| format!("could not remove {}: {e}", staged.display()));
+    replaced.and(cleaned)
 }
 
-/// Re-runs the (updated) executable with the same arguments. Call after the
-/// terminal has been restored. Only returns on failure.
-pub fn restart() -> std::io::Error {
-    let Some(exe) = exe_path() else { return std::io::Error::other("cannot locate the executable") };
+pub fn restart() -> std::io::Result<Infallible> {
+    let exe = exe_path().ok_or_else(|| std::io::Error::other("cannot locate the executable"))?;
     let mut cmd = std::process::Command::new(exe);
     cmd.args(std::env::args_os().skip(1));
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.exec()
+        Err(cmd.exec())
     }
     #[cfg(not(unix))]
     {
-        match cmd.status() {
-            Ok(s) => std::process::exit(s.code().unwrap_or(0)),
-            Err(e) => e,
-        }
+        let status = cmd.status()?;
+        std::process::exit(status.code().unwrap_or(1))
     }
 }
 
@@ -172,19 +156,16 @@ pub enum Status {
     UpToDate,
     Available(Release),
     Installing(String),
-    /// Installed this version; restart to run it.
     Installed(String),
     Failed(String),
 }
 
-/// Runs checks / installs on a background thread for the menu.
 pub struct Updater {
     pub status: Status,
     rx: Option<Receiver<Status>>,
 }
 
 impl Updater {
-    /// Starts checking for a newer release right away.
     pub fn new() -> Self {
         let mut u = Self { status: Status::Checking, rx: None };
         u.check();
@@ -243,7 +224,6 @@ impl Updater {
     }
 }
 
-/// `riceltris --update`: check and install from the command line.
 pub fn cli_update() -> Result<(), String> {
     println!("riceltris {VERSION}: checking {REPO} for updates…");
     let rel = latest()?;

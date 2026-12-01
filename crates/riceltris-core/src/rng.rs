@@ -1,7 +1,8 @@
 use crate::piece::PieceKind;
 
-/// Small deterministic PRNG (xorshift64*). Seeded runs replay identically on every
-/// target, which matters for replays and for comparing TUI vs Godot behaviour.
+const MIN_QUEUE: usize = PieceKind::ALL.len();
+const XORSHIFT_STAR_MULTIPLIER: u64 = 0x2545_F491_4F6C_DD1D;
+
 #[derive(Clone, Debug)]
 pub struct Rng(u64);
 
@@ -14,7 +15,7 @@ impl Rng {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        self.0.wrapping_mul(XORSHIFT_STAR_MULTIPLIER)
     }
 
     pub fn below(&mut self, n: u32) -> u32 {
@@ -22,15 +23,11 @@ impl Rng {
     }
 }
 
-/// How the piece sequence is generated.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Randomizer {
-    /// Every run of 7 pieces contains each kind once.
     #[default]
     SevenBag,
-    /// Every run of 14 pieces contains each kind twice.
     FourteenBag,
-    /// Each piece independently uniform (repeats and droughts happen).
     Random,
 }
 
@@ -45,7 +42,6 @@ impl Randomizer {
         }
     }
 
-    /// Stable id for settings files and replays.
     pub fn id(self) -> &'static str {
         match self {
             Randomizer::SevenBag => "7bag",
@@ -59,7 +55,6 @@ impl Randomizer {
     }
 }
 
-/// Piece generator (see [`Randomizer`]); keeps a preview queue of at least 7.
 #[derive(Clone, Debug)]
 pub struct Bag {
     rng: Rng,
@@ -74,7 +69,7 @@ impl Bag {
     }
 
     pub fn with_randomizer(seed: u64, kind: Randomizer) -> Self {
-        let mut bag = Self { rng: Rng::new(seed), kind, queue: Vec::with_capacity(21), draws: 0 };
+        let mut bag = Self { rng: Rng::new(seed), kind, queue: Vec::with_capacity(MIN_QUEUE * 3), draws: 0 };
         bag.refill();
         bag
     }
@@ -84,16 +79,15 @@ impl Bag {
     }
 
     fn refill(&mut self) {
-        while self.queue.len() < 7 {
+        while self.queue.len() < MIN_QUEUE {
             match self.kind {
                 Randomizer::Random => {
-                    let k = PieceKind::ALL[self.rng.below(7) as usize];
+                    let k = PieceKind::ALL[self.rng.below(PieceKind::ALL.len() as u32) as usize];
                     self.queue.push(k);
                 }
                 Randomizer::SevenBag | Randomizer::FourteenBag => {
                     let copies = if self.kind == Randomizer::SevenBag { 1 } else { 2 };
-                    let mut set: Vec<PieceKind> =
-                        (0..copies).flat_map(|_| PieceKind::ALL).collect();
+                    let mut set: Vec<PieceKind> = (0..copies).flat_map(|_| PieceKind::ALL).collect();
                     for i in (1..set.len()).rev() {
                         set.swap(i, self.rng.below(i as u32 + 1) as usize);
                     }
@@ -103,19 +97,17 @@ impl Bag {
         }
     }
 
-    /// Pieces taken from the bag so far.
     pub fn draws(&self) -> u64 {
         self.draws
     }
 
-    pub fn next(&mut self) -> PieceKind {
+    pub fn draw(&mut self) -> PieceKind {
         self.draws += 1;
         let p = self.queue.remove(0);
         self.refill();
         p
     }
 
-    /// Upcoming pieces (always at least 6).
     pub fn preview(&self) -> &[PieceKind] {
         &self.queue
     }
@@ -129,7 +121,7 @@ mod tests {
     fn each_bag_has_all_seven() {
         let mut bag = Bag::new(42);
         for _ in 0..10 {
-            let mut seen: Vec<u8> = (0..7).map(|_| bag.next() as u8).collect();
+            let mut seen: Vec<u8> = (0..7).map(|_| bag.draw() as u8).collect();
             seen.sort();
             assert_eq!(seen, vec![1, 2, 3, 4, 5, 6, 7]);
         }
@@ -139,7 +131,7 @@ mod tests {
     fn fourteen_bag_has_each_twice() {
         let mut bag = Bag::with_randomizer(9, Randomizer::FourteenBag);
         for _ in 0..10 {
-            let mut seen: Vec<u8> = (0..14).map(|_| bag.next() as u8).collect();
+            let mut seen: Vec<u8> = (0..14).map(|_| bag.draw() as u8).collect();
             seen.sort();
             assert_eq!(seen, vec![1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]);
         }
@@ -151,7 +143,7 @@ mod tests {
         let mut seen = [0u32; 8];
         for _ in 0..700 {
             assert!(bag.preview().len() >= 6);
-            seen[bag.next() as usize] += 1;
+            seen[bag.draw() as usize] += 1;
         }
         assert!(seen[1..].iter().all(|&n| n > 50), "{seen:?}");
     }
