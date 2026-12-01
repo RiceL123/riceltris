@@ -1,4 +1,3 @@
-/// Abstract, device-agnostic actions. Frontends map keys / gamepad buttons to these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum GameAction {
@@ -27,7 +26,6 @@ impl GameAction {
         GameAction::Restart,
     ];
 
-    /// Stable identifier used in settings files.
     pub fn id(self) -> &'static str {
         match self {
             GameAction::MoveLeft => "move_left",
@@ -68,9 +66,6 @@ impl GameAction {
     }
 }
 
-/// One press or release from one physical source (a key, a gamepad button, ...).
-/// `source_id` must be unique per physical binding so that two bindings of the
-/// same action can be held at once without cancelling each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActionEvent {
     pub action: GameAction,
@@ -80,22 +75,16 @@ pub struct ActionEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
-    /// First source for this action went down.
     Pressed,
-    /// Last source for this action went up.
     Released,
 }
 
-/// Tracks which sources hold each action (256-bit set per action).
 #[derive(Clone, Debug, Default)]
 pub struct InputState {
     held: [[u64; 4]; GameAction::COUNT],
 }
 
 impl InputState {
-    /// Applies an event and reports whether the *logical* action changed state.
-    /// Repeated presses from the same source, and presses from a second source
-    /// while another already holds the action, return `None`.
     pub fn apply(&mut self, ev: ActionEvent) -> Option<Edge> {
         let was_held = self.is_held(ev.action);
         let set = &mut self.held[ev.action as usize];

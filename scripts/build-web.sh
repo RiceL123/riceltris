@@ -1,21 +1,15 @@
 #!/usr/bin/env bash
-# Builds the web version into godot/export:
-#   1. the game's GDExtension (single-threaded wasm side module),
-#   2. the Godot web export,
-#   3. Cold Clear as a standalone wasm module for a Web Worker.
-# Requires: rustup nightly + rust-src, emsdk on PATH (source emsdk_env.sh), godot.
+# Requires rustup nightly + rust-src, emsdk on PATH (source emsdk_env.sh), and godot.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 cargo +nightly build -Zbuild-std=std,panic_abort -p riceltris-godot --features web \
   --target wasm32-unknown-emscripten --release
 
-mkdir -p godot/export # gitignored, and Godot won't create it
+mkdir -p godot/export
 godot --headless --path godot --export-release Web export/index.html
 
-# The worker is a normal (main) Emscripten module, so it must not inherit the
-# side-module flags from .cargo/config.toml: RUSTFLAGS overrides them. A
-# separate target dir avoids rebuilding the game each time the flags differ.
+# The worker is a main Emscripten module: RUSTFLAGS replaces the side-module flags from .cargo/config.toml.
 link() { printf -- "-C link-arg=%s " "$@"; }
 RUSTFLAGS="-C panic=abort $(link \
   -sMODULARIZE=1 -sEXPORT_NAME=createColdClear -sENVIRONMENT=worker \

@@ -1,18 +1,16 @@
-/// Raw counters; rates are derived on demand so they are always consistent.
+pub const NO_CHAIN: i32 = -1;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
     pub elapsed_ms: f64,
     pub pieces: u32,
     pub lines: u32,
     pub attack: u32,
-    /// Logical key presses (rising edges), used for KPP/KPS.
     pub inputs: u32,
     pub finesse_faults: u32,
     pub garbage_cleared: u32,
-    /// Current combo (-1 = none).
     pub combo: i32,
     pub max_combo: u32,
-    /// Current back-to-back chain (-1 = none).
     pub b2b: i32,
     pub max_b2b: u32,
     pub quads: u32,
@@ -22,7 +20,7 @@ pub struct Stats {
 
 impl Stats {
     pub fn new() -> Self {
-        Self { combo: -1, b2b: -1, ..Default::default() }
+        Self { combo: NO_CHAIN, b2b: NO_CHAIN, ..Default::default() }
     }
 
     fn secs(&self) -> f64 {
@@ -46,14 +44,10 @@ impl Stats {
     }
 }
 
-/// One point of a live graph.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
-    /// Game time, ms.
     pub t_ms: f64,
-    /// Pieces per second over the last `PPS_WINDOW_MS`.
     pub pps: f64,
-    /// Attack per minute over the last `APM_WINDOW_MS`.
     pub apm: f64,
 }
 
@@ -62,15 +56,11 @@ pub const APM_WINDOW_MS: f64 = 10_000.0;
 const SAMPLE_MS: f64 = 500.0;
 const MAX_SAMPLES: usize = 600;
 
-/// Rolling PPS / APM over the whole game, for live graphs. Sampled every
-/// 500 ms of game time; when it gets long, resolution halves so the whole game
-/// always fits in `MAX_SAMPLES` points.
 #[derive(Clone, Debug)]
 pub struct History {
     samples: Vec<Sample>,
     interval_ms: f64,
     next_ms: f64,
-    /// (t_ms, pieces, attack) snapshots covering the rolling windows.
     raw: std::collections::VecDeque<(f64, u32, u32)>,
 }
 
@@ -85,7 +75,6 @@ impl History {
         &self.samples
     }
 
-    /// Call every simulation step with the current counters.
     pub fn record(&mut self, stats: &Stats) {
         let t = stats.elapsed_ms;
         if t < self.next_ms {
@@ -96,7 +85,6 @@ impl History {
             self.raw.pop_front();
         }
         let rate = |window: f64, pick: fn(&(f64, u32, u32)) -> u32| {
-            // Oldest snapshot inside the window (or the game start).
             let (t0, v0) = self
                 .raw
                 .iter()
@@ -126,7 +114,6 @@ mod tests {
     fn rolling_pps_tracks_recent_pace() {
         let mut h = History::default();
         let mut s = Stats::new();
-        // 2 PPS for 10 s, then 1 PPS for 10 s.
         for ms in (0..=20_000).step_by(100) {
             s.elapsed_ms = ms as f64;
             s.pieces = if ms <= 10_000 { ms / 500 } else { 20 + (ms - 10_000) / 1000 };

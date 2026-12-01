@@ -1,9 +1,3 @@
-//! Cold Clear 2 as an in-process opponent.
-//!
-//! `ColdClear` runs the bot on its own thread and talks to it with TBP
-//! messages. `BotPlayer` owns the bot's `Game`, keeps Cold Clear in sync with
-//! it (queue, hold, garbage), and places one piece every `1 / pps` seconds.
-
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -12,11 +6,20 @@ use cold_clear_2::data::{Board as CcBoard, Piece, Placement, Rotation, Spin};
 use cold_clear_2::tbp::{BotMessage, FrontendMessage, Randomizer, Start};
 use enumset::EnumSet;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use riceltris_core::board::TOTAL_HEIGHT;
+use riceltris_core::board::{TOTAL_HEIGHT, cell};
 use riceltris_core::piece::ActivePiece;
 use riceltris_core::{Game, GameEvent, GameState, PieceKind, WIDTH};
 
 pub use cold_clear_2::BotConfig;
+
+const PREVIEW_PIECES: usize = 5;
+const BAG_SIZE: usize = PieceKind::ALL.len();
+const MIN_PPS: f64 = 0.1;
+const MAX_BANKED_PLACEMENTS: f64 = 2.0;
+
+fn flip_row(y: usize) -> usize {
+    TOTAL_HEIGHT - 1 - y
+}
 
 fn to_cc(k: PieceKind) -> Piece {
     match k {
@@ -42,8 +45,6 @@ fn from_cc(p: Piece) -> PieceKind {
     }
 }
 
-/// Cold Clear coordinates are y-up from the bottom row; ours are y-down from
-/// the top of the 40-row matrix. Match by exact cell set.
 pub fn placement_to_piece(p: &Placement) -> ActivePiece {
     let kind = from_cc(p.location.piece);
     let rot = match p.location.rotation {
@@ -53,7 +54,7 @@ pub fn placement_to_piece(p: &Placement) -> ActivePiece {
         Rotation::West => 3,
     };
     let target: Vec<(i32, i32)> =
-        p.location.cells().iter().map(|&(x, y)| (x as i32, TOTAL_HEIGHT as i32 - 1 - y as i32)).collect();
+        p.location.cells().iter().map(|&(x, y)| (x as i32, flip_row(y as usize) as i32)).collect();
     let rel = kind.cells(rot);
     let (tx, ty) = (target.iter().map(|c| c.0).min().unwrap(), target.iter().map(|c| c.1).min().unwrap());
     let (rx, ry) = (rel.iter().map(|c| c.0).min().unwrap(), rel.iter().map(|c| c.1).min().unwrap());
@@ -61,19 +62,17 @@ pub fn placement_to_piece(p: &Placement) -> ActivePiece {
 }
 
 fn board_to_cc(game: &Game) -> CcBoard {
-    let mut cols = [0u64; 10];
+    let mut cols = [0u64; WIDTH];
     for y in 0..TOTAL_HEIGHT {
-        let row = game.board().row(y);
-        for x in 0..WIDTH {
-            if row[x] != 0 {
-                cols[x] |= 1 << (TOTAL_HEIGHT - 1 - y);
+        for (col, &c) in cols.iter_mut().zip(game.board().row(y)) {
+            if c != cell::EMPTY {
+                *col |= 1 << flip_row(y);
             }
         }
     }
     CcBoard { cols }
 }
 
-/// The Cold Clear 2 engine on a background thread.
 pub struct ColdClear {
     tx: UnboundedSender<FrontendMessage>,
     rx: mpsc::Receiver<BotMessage>,
@@ -115,25 +114,18 @@ impl Drop for ColdClear {
     }
 }
 
-/// A move suggestion from the engine.
 struct Reply {
     moves: Vec<Placement>,
     nodes: u64,
 }
 
 enum Backend {
-    /// In-process, searching on a background thread (native builds).
     Thread(ColdClear),
-    /// Running elsewhere, e.g. a browser Web Worker: TBP JSON is queued in
-    /// `outbox` for the frontend to relay, and replies come back via `deliver`.
     External { outbox: Vec<String>, inbox: std::collections::VecDeque<Reply> },
 }
 
-/// TBP message type (extension) carrying a `BotConfig` to an external engine.
 pub const CONFIG_MESSAGE: &str = "riceltris_config";
 
-/// Talks to Cold Clear wherever it runs. Counts outstanding suggestions so a
-/// reply that was in flight across a re-sync is discarded, not played.
 struct Engine {
     backend: Backend,
     outstanding: u32,
@@ -194,13 +186,10 @@ impl Engine {
         }
     }
 
-    /// Ignore every suggestion requested so far.
     fn invalidate(&mut self) {
         self.discard = self.outstanding;
     }
 
-    /// Forget requests that will never be answered (the engine was replaced
-    /// or stopped responding), so later replies aren't miscounted.
     fn forget_outstanding(&mut self) {
         self.outstanding = 0;
         self.discard = 0;
@@ -212,47 +201,31 @@ impl Engine {
 
 pub struct BotPlayer {
     pub game: Game,
-    /// Pieces per second (real-time play; ignored when `turn_based`).
     pub pps: f64,
-    /// Turn-based: the bot places one piece per `grant_turn` (i.e. per piece
-    /// the player places) instead of running on a timer.
     pub turn_based: bool,
-    /// Turn-based: wait at least this long after your piece before moving.
     pub think_ms: f64,
     turns: u32,
     engine: Engine,
-    /// Every piece revealed so far, by bag index.
     seq: Vec<PieceKind>,
     synced: bool,
     waiting: bool,
-    /// When the outstanding suggestion was requested.
     waiting_since: std::time::Instant,
     timer: f64,
-    /// Search nodes behind the most recent move (for display / diagnostics).
     pub last_nodes: u64,
-    /// How many times the bot was re-synced (search restarted from scratch).
     pub resyncs: u32,
-    /// When the current search started (after a Start or a Play).
     search_started: std::time::Instant,
 }
 
-/// After a re-sync (fresh search tree) don't accept a move before the bot has
-/// searched at least this long, or this many nodes.
 const MIN_FRESH_SEARCH: std::time::Duration = std::time::Duration::from_millis(60);
 const MIN_FRESH_NODES: u64 = 20_000;
 
-/// A suggestion is answered immediately; if none arrives in this long the
-/// engine was lost (e.g. a crashed Web Worker): forget it and re-sync.
 const REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl BotPlayer {
-    /// Cold Clear in-process on a background thread (native builds).
     pub fn new(game: Game, pps: f64, config: BotConfig) -> Self {
         Self::with_engine(game, pps, Engine::thread(config))
     }
 
-    /// Cold Clear running elsewhere (a Web Worker): relay `take_messages()`
-    /// to it and pass its replies to `deliver()`.
     pub fn new_external(game: Game, pps: f64, config: BotConfig) -> Self {
         Self::with_engine(game, pps, Engine::external(&config))
     }
@@ -278,7 +251,6 @@ impl BotPlayer {
         bot
     }
 
-    /// Start over with a new game, reusing the engine thread.
     pub fn reset(&mut self, game: Game) {
         self.game = game;
         self.reset_sequence();
@@ -291,14 +263,13 @@ impl BotPlayer {
     }
 
     fn reset_sequence(&mut self) {
-        // Fresh game: index 0 is the active piece, then the preview.
-        self.seq = std::iter::once(self.game.active().kind).chain(self.game.preview(5).iter().copied()).collect();
+        let preview = self.game.preview(PREVIEW_PIECES).iter().copied();
+        self.seq = std::iter::once(self.game.active().kind).chain(preview).collect();
     }
 
-    /// Records newly revealed preview pieces; returns them.
     fn reveal(&mut self) -> Vec<PieceKind> {
         let draws = self.game.bag_draws() as usize;
-        let preview = self.game.preview(5);
+        let preview = self.game.preview(PREVIEW_PIECES);
         let end = draws + preview.len();
         let mut new = Vec::new();
         while self.seq.len() < end {
@@ -312,9 +283,8 @@ impl BotPlayer {
     fn resync(&mut self) {
         self.reveal();
         let draws = self.game.bag_draws() as usize;
-        let end = draws + self.game.preview(5).len();
-        // Pieces of the current bag not yet revealed.
-        let bag_start = end / 7 * 7;
+        let end = draws + self.game.preview(PREVIEW_PIECES).len();
+        let bag_start = end / BAG_SIZE * BAG_SIZE;
         let mut bag_state: EnumSet<Piece> = EnumSet::all();
         for &k in &self.seq[bag_start.min(self.seq.len())..end.min(self.seq.len())] {
             bag_state.remove(to_cc(k));
@@ -326,13 +296,12 @@ impl BotPlayer {
         let start = Start {
             board: board_to_cc(&self.game),
             queue: std::iter::once(self.game.active().kind)
-                .chain(self.game.preview(5).iter().copied())
+                .chain(self.game.preview(PREVIEW_PIECES).iter().copied())
                 .map(to_cc)
                 .collect(),
             hold: self.game.held_piece().map(to_cc),
             combo: (s.combo + 1).max(0) as u32,
             back_to_back: s.b2b >= 0,
-            // Cold Clear only models the 7-bag; anything else is "unknown".
             randomizer: if self.game.config().randomizer == riceltris_core::Randomizer::SevenBag {
                 Randomizer::SevenBag { bag_state }
             } else {
@@ -348,7 +317,6 @@ impl BotPlayer {
         self.waiting = false;
     }
 
-    /// Advance the bot's game by `dt` seconds; returns its game events.
     pub fn update(&mut self, dt: f64) -> Vec<GameEvent> {
         self.game.tick(dt);
         let mut events: Vec<GameEvent> = self.game.drain_events().collect();
@@ -358,7 +326,7 @@ impl BotPlayer {
         if !self.synced {
             self.resync();
         }
-        let interval = 1.0 / self.pps.max(0.1);
+        let interval = 1.0 / self.pps.max(MIN_PPS);
         if self.turn_based {
             if self.turns == 0 {
                 self.timer = 0.0;
@@ -369,7 +337,7 @@ impl BotPlayer {
                 return events;
             }
         } else {
-            self.timer = (self.timer + dt).min(2.0 / self.pps.max(0.1));
+            self.timer = (self.timer + dt).min(MAX_BANKED_PLACEMENTS * interval);
             if self.timer < interval {
                 return events;
             }
@@ -388,8 +356,6 @@ impl BotPlayer {
         }
         if let Some(Reply { moves, nodes }) = reply {
             self.waiting = false;
-            // A fresh search may have nothing yet (or very little): keep
-            // thinking and ask again next frame instead of restarting it.
             let fresh = self.search_started.elapsed() < MIN_FRESH_SEARCH && nodes < MIN_FRESH_NODES;
             let Some(mv) = moves.first().copied().filter(|_| !fresh) else {
                 return events;
@@ -397,7 +363,7 @@ impl BotPlayer {
             self.last_nodes = nodes;
             let target = placement_to_piece(&mv);
             if !self.game.place_piece(target, mv.spin != Spin::None) {
-                self.synced = false; // diverged: resend the real state next frame
+                self.synced = false;
                 return events;
             }
             if self.turn_based {
@@ -413,14 +379,13 @@ impl BotPlayer {
             }
             let placed: Vec<GameEvent> = self.game.drain_events().collect();
             if placed.iter().any(|e| matches!(e, GameEvent::GarbageReceived { .. })) {
-                self.synced = false; // board changed under the bot
+                self.synced = false;
             }
             events.extend(placed);
         }
         events
     }
 
-    /// Restart the engine with new settings; it re-syncs to the current game.
     pub fn set_config(&mut self, config: BotConfig) {
         match self.engine.backend {
             Backend::Thread(_) => self.engine = Engine::thread(config),
@@ -430,8 +395,6 @@ impl BotPlayer {
         self.waiting = false;
     }
 
-    /// External engine: the frontend replaced it with a fresh instance (e.g.
-    /// the Web Worker crashed). Resends the config and re-syncs the game.
     pub fn engine_restarted(&mut self, config: &BotConfig) {
         if let Backend::External { outbox, .. } = &mut self.engine.backend {
             outbox.clear();
@@ -443,7 +406,6 @@ impl BotPlayer {
         self.waiting = false;
     }
 
-    /// External engine: TBP JSON messages to relay to it (oldest first).
     pub fn take_messages(&mut self) -> Vec<String> {
         match &mut self.engine.backend {
             Backend::External { outbox, .. } => std::mem::take(outbox),
@@ -451,7 +413,6 @@ impl BotPlayer {
         }
     }
 
-    /// External engine: a TBP JSON message from it. Only suggestions matter.
     pub fn deliver(&mut self, json: &str) {
         #[derive(serde::Deserialize)]
         struct MoveInfo {
@@ -472,12 +433,10 @@ impl BotPlayer {
         }
     }
 
-    /// Turn-based mode: allow the bot one more placement.
     pub fn grant_turn(&mut self) {
         self.turns += 1;
     }
 
-    /// Call after giving the bot garbage that may have risen.
     pub fn board_changed(&mut self) {
         self.synced = false;
     }
@@ -490,7 +449,6 @@ mod tests {
 
     #[test]
     fn placement_conversion_matches_cells() {
-        // T, north, centered at x=4 on the floor (y=0): cells (3..=5, 0) + (4, 1).
         let mv = Placement {
             location: cold_clear_2::data::PieceLocation { piece: Piece::T, rotation: Rotation::North, x: 4, y: 0 },
             spin: Spin::None,
@@ -537,7 +495,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(bot.game.stats().pieces >= 10);
-        bot.set_config(BotConfig::default()); // respawn + resync mid-game
+        bot.set_config(BotConfig::default());
         let before = bot.game.stats().pieces;
         while bot.game.stats().pieces < before + 5 && t0.elapsed().as_secs() < 15 {
             bot.update(0.01);
@@ -546,8 +504,6 @@ mod tests {
         assert!(bot.game.stats().pieces >= before + 5);
     }
 
-    /// Drives the external engine against an in-process `InlineBot`, standing
-    /// in for the Web Worker: exercises the full TBP JSON round trip.
     #[test]
     fn external_engine_round_trip() {
         use cold_clear_2::InlineBot;
@@ -571,7 +527,7 @@ mod tests {
             worker.work(std::time::Duration::from_millis(5));
             bot.update(0.01);
             if bot.game.stats().pieces == 10 && !garbage_sent {
-                bot.game.receive_garbage(3); // forces a re-sync mid-game
+                bot.game.receive_garbage(3);
                 garbage_sent = true;
             }
         }
@@ -579,8 +535,6 @@ mod tests {
         assert_eq!(bot.game.state(), GameState::Playing);
     }
 
-    /// A worker that dies mid-game (messages vanish) is replaced; the bot
-    /// must notice the missing reply and carry on with the new one.
     #[test]
     fn external_engine_recovers_from_lost_worker() {
         use cold_clear_2::InlineBot;
@@ -592,8 +546,6 @@ mod tests {
         while bot.game.stats().pieces < 15 && t0.elapsed().as_secs() < 20 {
             let msgs = bot.take_messages();
             if bot.game.stats().pieces == 5 && !killed {
-                // Worker crashes: everything sent to it is lost, then the
-                // frontend notices and starts a fresh one.
                 killed = true;
                 worker = InlineBot::new(BotConfig::default());
                 bot.engine_restarted(&BotConfig::default());
@@ -615,7 +567,6 @@ mod tests {
         assert!(bot.game.stats().pieces >= 15, "only {} pieces", bot.game.stats().pieces);
     }
 
-    /// A request lost without anyone noticing: the bot times out and re-syncs.
     #[test]
     fn lost_reply_times_out() {
         use cold_clear_2::InlineBot;

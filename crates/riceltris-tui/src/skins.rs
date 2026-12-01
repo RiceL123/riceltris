@@ -1,10 +1,6 @@
-//! Terminal skins. A terminal draws colored cells, not textures, so a skin
-//! here is a color palette: `~/.config/riceltris/skins/NAME.toml`, or an image
-//! skin made for Jstris / TETR.IO (`NAME.png`), from which each tile's
-//! average color is taken. TOML skins:
+//! Skin file format (`~/.config/riceltris/skins/NAME.toml`); every key is optional:
 //!
 //! ```toml
-//! # Any of these; missing ones keep the default color.
 //! I = "#50dce6"
 //! J = "#5a6ef0"
 //! L = "#f5a03c"
@@ -13,10 +9,9 @@
 //! T = "#b95adc"
 //! Z = "#eb505f"
 //! garbage = "#787882"
-//! # Or derive everything from an image skin next to this file:
 //! image = "my-jstris-skin.png"
-//! format = "jstris"            # or "tetrio" (default: detected from the size)
-//! order = "ghost z l o s i j t garbage"   # override the tile order
+//! format = "jstris"                     # or "tetrio"; detected from the image size when absent
+//! order = "ghost z l o s i j t garbage"
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -24,7 +19,6 @@ use std::path::{Path, PathBuf};
 use ratatui::style::Color;
 use riceltris_core::skin::{SkinFormat, parse_order, tile_rects};
 
-/// Board-byte indexed colors: 1..=7 pieces (I J L O S T Z), 8 garbage. 0 unused.
 pub type Palette = [Color; 9];
 
 pub const DEFAULT: Palette = [
@@ -43,7 +37,6 @@ pub fn dir() -> Option<PathBuf> {
     crate::settings::path().and_then(|p| p.parent().map(|d| d.join("skins")))
 }
 
-/// Skin names found in the skins directory (sorted), without extensions.
 pub fn list() -> Vec<String> {
     let Some(dir) = dir() else { return Vec::new() };
     let mut v: Vec<String> = std::fs::read_dir(dir)
@@ -71,7 +64,6 @@ fn hex(s: &str) -> Option<Color> {
     }
 }
 
-/// Loads skin `name` ("" or "default" = built-in colors).
 pub fn load(name: &str) -> Result<Palette, String> {
     if name.is_empty() || name == "default" {
         return Ok(DEFAULT);
@@ -104,7 +96,6 @@ fn load_toml(path: &Path) -> Result<Palette, String> {
     Ok(pal)
 }
 
-/// Average color of each tile of a Jstris / TETR.IO image skin.
 pub fn from_image(
     path: &Path,
     format: Option<SkinFormat>,
@@ -146,8 +137,8 @@ pub fn from_image(
                 n += 1;
             }
         }
-        if n > 0 {
-            pal[slot] = Color::Rgb((r / n) as u8, (g / n) as u8, (b / n) as u8);
+        if let (Some(r), Some(g), Some(b)) = (r.checked_div(n), g.checked_div(n), b.checked_div(n)) {
+            pal[slot] = Color::Rgb(r as u8, g as u8, b as u8);
         }
     }
     Ok(pal)
@@ -176,7 +167,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("riceltris-skin-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("s.png");
-        // Tile i is gray level i*20; Jstris order: ghost z l o s i j t garbage.
         write_png(&p, 90, 10, |x| {
             let v = (x / 10) as u8 * 20;
             [v, v, v, 255]

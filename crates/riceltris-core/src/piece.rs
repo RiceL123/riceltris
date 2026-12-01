@@ -14,7 +14,6 @@ impl PieceKind {
     }
 }
 
-/// Cell byte values 1..=7 are the piece kinds; see `board::cell`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum PieceKind {
@@ -42,7 +41,6 @@ impl PieceKind {
         Self::ALL.get(v.wrapping_sub(1) as usize).copied()
     }
 
-    /// Side length of the SRS bounding box.
     fn box_size(self) -> i32 {
         match self {
             PieceKind::I => 4,
@@ -51,7 +49,6 @@ impl PieceKind {
         }
     }
 
-    /// Spawn-orientation cells as (x, y) inside the bounding box, y pointing down.
     fn spawn_cells(self) -> [(i32, i32); 4] {
         match self {
             PieceKind::I => [(0, 1), (1, 1), (2, 1), (3, 1)],
@@ -64,8 +61,6 @@ impl PieceKind {
         }
     }
 
-    /// Cells for rotation state `rot` (0 = spawn, 1 = R, 2 = 180, 3 = L).
-    /// Rotating inside the bounding box reproduces SRS "true rotation".
     pub fn cells(self, rot: u8) -> [(i32, i32); 4] {
         let n = self.box_size();
         let mut cells = self.spawn_cells();
@@ -77,9 +72,8 @@ impl PieceKind {
         cells
     }
 
-    /// Bounding-box column at spawn, so the piece is centred on a 10-wide board.
     pub fn spawn_x(self) -> i32 {
-        if self == PieceKind::O { 4 } else { 3 }
+        (crate::board::WIDTH as i32 - self.box_size()) / 2
     }
 }
 
@@ -87,7 +81,6 @@ impl PieceKind {
 pub struct ActivePiece {
     pub kind: PieceKind,
     pub rot: u8,
-    /// Bounding-box origin in board coordinates (row 0 = top of the buffer zone).
     pub x: i32,
     pub y: i32,
 }
@@ -109,7 +102,6 @@ impl ActivePiece {
         Self { x: self.x + dx, y: self.y + dy, ..*self }
     }
 
-    /// Lowest position reachable by dropping straight down.
     pub fn dropped(&self, board: &Board) -> Self {
         let mut p = *self;
         while p.shifted(0, 1).fits(board) {
@@ -119,35 +111,30 @@ impl ActivePiece {
     }
 }
 
-/// Kick offsets for a rotation from `from` to `to`, as (dx, dy) with y pointing
-/// down, tried in order. SRS tables for 90° turns, TETR.IO-style SRS+ table for 180°.
 pub fn kicks(kind: PieceKind, from: u8, to: u8) -> &'static [(i32, i32)] {
     const NONE: &[(i32, i32)] = &[(0, 0)];
-    // JLSTZ (y-down; the SRS wiki tables with y negated).
-    const J_0R: &[(i32, i32)] = &[(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)];
-    const J_R0: &[(i32, i32)] = &[(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)];
-    const J_2L: &[(i32, i32)] = &[(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)];
-    const J_L2: &[(i32, i32)] = &[(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)];
-    // I
+    const JLSTZ_0R: &[(i32, i32)] = &[(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)];
+    const JLSTZ_R0: &[(i32, i32)] = &[(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)];
+    const JLSTZ_2L: &[(i32, i32)] = &[(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)];
+    const JLSTZ_L2: &[(i32, i32)] = &[(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)];
     const I_0R: &[(i32, i32)] = &[(0, 0), (-2, 0), (1, 0), (-2, 1), (1, -2)];
     const I_R0: &[(i32, i32)] = &[(0, 0), (2, 0), (-1, 0), (2, -1), (-1, 2)];
     const I_R2: &[(i32, i32)] = &[(0, 0), (-1, 0), (2, 0), (-1, -2), (2, 1)];
     const I_2R: &[(i32, i32)] = &[(0, 0), (1, 0), (-2, 0), (1, 2), (-2, -1)];
-    // 180°
-    const F_02: &[(i32, i32)] = &[(0, 0), (0, -1), (1, -1), (-1, -1), (1, 0), (-1, 0)];
-    const F_20: &[(i32, i32)] = &[(0, 0), (0, 1), (-1, 1), (1, 1), (-1, 0), (1, 0)];
-    const F_RL: &[(i32, i32)] = &[(0, 0), (1, 0), (1, -2), (1, -1), (0, -2), (0, -1)];
-    const F_LR: &[(i32, i32)] = &[(0, 0), (-1, 0), (-1, -2), (-1, -1), (0, -2), (0, -1)];
+    const SRS_PLUS_180_02: &[(i32, i32)] = &[(0, 0), (0, -1), (1, -1), (-1, -1), (1, 0), (-1, 0)];
+    const SRS_PLUS_180_20: &[(i32, i32)] = &[(0, 0), (0, 1), (-1, 1), (1, 1), (-1, 0), (1, 0)];
+    const SRS_PLUS_180_RL: &[(i32, i32)] = &[(0, 0), (1, 0), (1, -2), (1, -1), (0, -2), (0, -1)];
+    const SRS_PLUS_180_LR: &[(i32, i32)] = &[(0, 0), (-1, 0), (-1, -2), (-1, -1), (0, -2), (0, -1)];
 
     if kind == PieceKind::O {
         return NONE;
     }
     let (from, to) = (from % 4, to % 4);
     match (from, to) {
-        (0, 2) => return F_02,
-        (2, 0) => return F_20,
-        (1, 3) => return F_RL,
-        (3, 1) => return F_LR,
+        (0, 2) => return SRS_PLUS_180_02,
+        (2, 0) => return SRS_PLUS_180_20,
+        (1, 3) => return SRS_PLUS_180_RL,
+        (3, 1) => return SRS_PLUS_180_LR,
         _ => {}
     }
     if kind == PieceKind::I {
@@ -160,10 +147,10 @@ pub fn kicks(kind: PieceKind, from: u8, to: u8) -> &'static [(i32, i32)] {
         }
     } else {
         match (from, to) {
-            (0, 1) | (2, 1) => J_0R,
-            (1, 0) | (1, 2) => J_R0,
-            (2, 3) | (0, 3) => J_2L,
-            (3, 2) | (3, 0) => J_L2,
+            (0, 1) | (2, 1) => JLSTZ_0R,
+            (1, 0) | (1, 2) => JLSTZ_R0,
+            (2, 3) | (0, 3) => JLSTZ_2L,
+            (3, 2) | (3, 0) => JLSTZ_L2,
             _ => NONE,
         }
     }
@@ -193,7 +180,6 @@ mod tests {
 
     #[test]
     fn kick_tables_are_mirror_consistent() {
-        // Every SRS pair X->Y and Y->X must be exact negations of each other.
         for k in [PieceKind::T, PieceKind::I] {
             for (a, b) in [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2)] {
                 let f = kicks(k, a, b);
