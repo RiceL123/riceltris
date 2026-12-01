@@ -23,7 +23,7 @@ static func draw(ci: CanvasItem, r: Rect2, k: int, style: String, colors: Array,
 	var e := inner.end
 	match style:
 		"flat":
-			ci.draw_rect(inner, col)
+			ci.draw_rect(r, col)
 		"bevel":
 			ci.draw_rect(inner, col)
 			ci.draw_colored_polygon(PackedVector2Array([p, Vector2(e.x, p.y), Vector2(e.x - edge, p.y + edge), p + Vector2(edge, edge), Vector2(p.x + edge, e.y - edge), Vector2(p.x, e.y)]), col.lightened(0.3))

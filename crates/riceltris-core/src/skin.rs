@@ -40,13 +40,15 @@ pub struct BuiltinSkin {
     pub colors: [u32; TILE_SLOTS],
 }
 
-const CLASSIC: [u32; TILE_SLOTS] =
+const ORIGINAL: [u32; TILE_SLOTS] =
+    [0x787882, 0x50dce6, 0x5a6ef0, 0xf5a03c, 0xf0d746, 0x6ed75a, 0xb95adc, 0xeb505f, 0x787882];
+const VIVID: [u32; TILE_SLOTS] =
     [0x6b7385, 0x4fd6e3, 0x4f6df0, 0xf59b3d, 0xf2d04b, 0x62d468, 0xb05de0, 0xef4f62, 0x6b7385];
 
 pub const BUILTIN: &[BuiltinSkin] = &[
-    BuiltinSkin { name: "Classic", style: BlockStyle::Glossy, colors: CLASSIC },
-    BuiltinSkin { name: "Flat", style: BlockStyle::Flat, colors: CLASSIC },
-    BuiltinSkin { name: "Outline", style: BlockStyle::Outline, colors: CLASSIC },
+    BuiltinSkin { name: "Classic", style: BlockStyle::Flat, colors: ORIGINAL },
+    BuiltinSkin { name: "Glossy", style: BlockStyle::Glossy, colors: VIVID },
+    BuiltinSkin { name: "Outline", style: BlockStyle::Outline, colors: VIVID },
     BuiltinSkin {
         name: "Pastel",
         style: BlockStyle::Bevel,
