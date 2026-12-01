@@ -336,9 +336,30 @@ impl RiceltrisGame {
     }
 
     #[func]
-    fn sound_pcm(name: GString, variant: i32) -> PackedByteArray {
-        let samples = riceltris_core::sfx::render(&name.to_string(), variant.max(0) as u32);
-        PackedByteArray::from(riceltris_core::sfx::to_s16le(&samples, 1.0).as_slice())
+    fn sound_pcm(voice: GString, name: GString, variant: i32) -> PackedByteArray {
+        use riceltris_core::sfx::{Voice, render_voice, to_s16le};
+        let voice = Voice::from_name(&voice.to_string()).unwrap_or_default();
+        let samples = render_voice(voice, &name.to_string(), variant.max(0) as u32);
+        PackedByteArray::from(to_s16le(&samples, 1.0).as_slice())
+    }
+
+    #[func]
+    fn sound_voices() -> PackedStringArray {
+        riceltris_core::sfx::Voice::ALL.iter().map(|v| GString::from(v.name())).collect()
+    }
+
+    #[func]
+    fn builtin_skins() -> VarArray {
+        let mut out = VarArray::new();
+        for skin in riceltris_core::skin::BUILTIN {
+            let colors: PackedColorArray = skin
+                .colors
+                .iter()
+                .map(|&rgb| Color::from_rgba8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255))
+                .collect();
+            out.push(&vdict! { "name" => skin.name, "style" => skin.style.name(), "colors" => &colors }.to_variant());
+        }
+        out
     }
 
     #[func]

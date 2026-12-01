@@ -7,6 +7,76 @@ const TETRIO_LEGACY_TILE_PX: f64 = 30.0;
 const TETRIO_LEGACY_GAP_PX: f64 = 1.0;
 const ASPECT_TOLERANCE: f64 = 0.05;
 
+pub const BUILTIN_PREFIX: &str = "builtin:";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockStyle {
+    Glossy,
+    Flat,
+    Bevel,
+    Outline,
+    Neon,
+    Gem,
+}
+
+impl BlockStyle {
+    pub fn name(self) -> &'static str {
+        match self {
+            BlockStyle::Glossy => "glossy",
+            BlockStyle::Flat => "flat",
+            BlockStyle::Bevel => "bevel",
+            BlockStyle::Outline => "outline",
+            BlockStyle::Neon => "neon",
+            BlockStyle::Gem => "gem",
+        }
+    }
+}
+
+pub struct BuiltinSkin {
+    pub name: &'static str,
+    pub style: BlockStyle,
+    pub colors: [u32; TILE_SLOTS],
+}
+
+const CLASSIC: [u32; TILE_SLOTS] =
+    [0x6b7385, 0x4fd6e3, 0x4f6df0, 0xf59b3d, 0xf2d04b, 0x62d468, 0xb05de0, 0xef4f62, 0x6b7385];
+
+pub const BUILTIN: &[BuiltinSkin] = &[
+    BuiltinSkin { name: "Classic", style: BlockStyle::Glossy, colors: CLASSIC },
+    BuiltinSkin { name: "Flat", style: BlockStyle::Flat, colors: CLASSIC },
+    BuiltinSkin { name: "Outline", style: BlockStyle::Outline, colors: CLASSIC },
+    BuiltinSkin {
+        name: "Pastel",
+        style: BlockStyle::Bevel,
+        colors: [0x9aa0ad, 0xa0e7f0, 0xa8b4ff, 0xffc89a, 0xffe8a3, 0xb8f0b0, 0xdcb4f5, 0xffadb8, 0x9aa0ad],
+    },
+    BuiltinSkin {
+        name: "Neon",
+        style: BlockStyle::Neon,
+        colors: [0x5a6070, 0x00f5ff, 0x3d6bff, 0xff8a00, 0xffe600, 0x39ff14, 0xd400ff, 0xff1744, 0x5a6070],
+    },
+    BuiltinSkin {
+        name: "Gem",
+        style: BlockStyle::Gem,
+        colors: [0x555b6b, 0x1fb5c9, 0x2f4ad6, 0xe0701b, 0xe8b80c, 0x1fa64a, 0x8e2bc2, 0xc9182f, 0x555b6b],
+    },
+    BuiltinSkin {
+        name: "Mono",
+        style: BlockStyle::Bevel,
+        colors: [0x4a5060, 0xd8dce4, 0xaeb4c0, 0xc3c8d2, 0xeceef2, 0x98a0ae, 0x8790a0, 0xb8bec9, 0x4a5060],
+    },
+    BuiltinSkin {
+        name: "Sunset",
+        style: BlockStyle::Glossy,
+        colors: [0x6c6f80, 0xffd166, 0xef476f, 0xf78c6b, 0xffe29a, 0x06d6a0, 0x9b5de5, 0xf15bb5, 0x6c6f80],
+    },
+];
+
+pub fn builtin(name: &str) -> Option<&'static BuiltinSkin> {
+    let name = name.strip_prefix(BUILTIN_PREFIX).unwrap_or(name);
+    BUILTIN.iter().find(|s| s.name.eq_ignore_ascii_case(name))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tile {
     Piece(u8),
