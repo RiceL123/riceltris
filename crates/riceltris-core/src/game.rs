@@ -5,21 +5,16 @@ use crate::input::{ActionEvent, Edge, GameAction, InputState};
 use crate::piece::{ActivePiece, PieceKind, kicks};
 use crate::replay::{Entry, Op};
 use crate::rng::{Bag, Randomizer, Rng};
-use crate::stats::{History, Sample, Stats};
+use crate::stats::{History, NO_CHAIN, Sample, Stats};
 
 pub const FRAME_MS: f64 = 1000.0 / 60.0;
-/// Garbage rows kept on the board during a cheese race.
 pub const CHEESE_VISIBLE_ROWS: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameMode {
-    /// No goal, play until top out.
     Zen,
-    /// Clear `lines` lines as fast as possible.
     Sprint { lines: u32 },
-    /// Dig through `rows` garbage rows (at most 10 on the board at a time).
     Cheese { rows: u32 },
-    /// Against an opponent: attacks become garbage on the other board.
     Versus,
 }
 
@@ -36,33 +31,22 @@ impl GameMode {
     }
 }
 
-/// Rules and handling. Time values are milliseconds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub mode: GameMode,
-    /// Time for gravity to move the piece one row.
     pub gravity_ms: f64,
-    /// Delayed Auto Shift: hold time before auto-repeat starts.
     pub das_ms: f64,
-    /// Auto Repeat Rate: time per auto-shifted column. 0 = instant to the wall.
     pub arr_ms: f64,
-    /// Soft Drop Factor: gravity multiplier while soft dropping. `f64::INFINITY` = instant.
     pub sdf: f64,
     pub lock_delay_ms: f64,
-    /// Moves/rotations on the ground that may restart the lock timer before the
-    /// piece must reach a new lowest row.
     pub lock_reset_limit: u32,
-    /// Countdown before the round starts: `countdown_steps` counts ("3, 2, 1")
-    /// of `countdown_step_ms` each. 0 steps = start immediately.
     pub countdown_steps: u32,
     pub countdown_step_ms: f64,
-    /// Fixed simulation step.
     pub step_ms: f64,
     pub randomizer: Randomizer,
 }
 
 impl Default for Config {
-    /// Fast competitive handling: DAS 100 ms, ARR 0 (instant), instant soft drop.
     fn default() -> Self {
         Self {
             mode: GameMode::SPRINT_40,
@@ -82,17 +66,17 @@ impl Default for Config {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameState {
-    /// "3, 2, 1" before the round; the timer hasn't started. Holding left/right
-    /// pre-charges DAS; other inputs are ignored.
     Countdown,
     Playing,
-    /// Goal reached (sprint / cheese).
     Finished,
     TopOut,
 }
 
-/// Longest backlog `tick` will simulate after a stall (e.g. a backgrounded browser tab).
 const MAX_BACKLOG_MS: f64 = 250.0;
+const GARBAGE_SEED_SALT: u64 = 0x9E37_79B9_7F4A_7C15;
+const RESTART_SEED_MULTIPLIER: u64 = 6364136223846793005;
+const RESTART_SEED_INCREMENT: u64 = 1442695040888963407;
+const T_SPIN_FULL_KICK: usize = 4;
 
 #[derive(Clone, Debug)]
 pub struct Game {
@@ -110,7 +94,6 @@ pub struct Game {
     events: Vec<GameEvent>,
 
     input: InputState,
-    /// -1 left, +1 right, 0 none. The most recently pressed direction wins.
     shift_dir: i32,
     das_held_ms: f64,
     arr_acc_ms: f64,
@@ -121,32 +104,27 @@ pub struct Game {
     accumulator_ms: f64,
     countdown_ms: f64,
 
-    /// Kick index of the last successful action if it was a rotation.
-    last_rotation: Option<usize>,
+    last_rotation_kick: Option<usize>,
     piece_inputs: u32,
     soft_dropped: bool,
     garbage_spawned: u32,
     last_hole: Option<usize>,
-    /// Incoming garbage not yet on the board, one entry per attack.
     pending_garbage: Vec<u32>,
-    /// Attack left over after cancelling, waiting for the frontend to send it.
     outgoing: u32,
-    /// Fixed simulation steps run so far.
     steps: u64,
-    /// Every outside call that changed the game, for replays.
     log: Vec<Entry>,
 }
 
 impl Game {
     pub fn new(config: Config, seed: u64) -> Self {
         let mut bag = Bag::with_randomizer(seed, config.randomizer);
-        let first = bag.next();
+        let first = bag.draw();
         let mut game = Self {
             config,
             seed,
             board: Board::default(),
             bag,
-            garbage_rng: Rng::new(seed ^ 0x9E37_79B9_7F4A_7C15),
+            garbage_rng: Rng::new(seed ^ GARBAGE_SEED_SALT),
             active: ActivePiece::spawn(first),
             hold: None,
             hold_used: false,
@@ -164,7 +142,7 @@ impl Game {
             lowest_y: 0,
             accumulator_ms: 0.0,
             countdown_ms: 0.0,
-            last_rotation: None,
+            last_rotation_kick: None,
             piece_inputs: 0,
             soft_dropped: false,
             garbage_spawned: 0,
@@ -187,30 +165,24 @@ impl Game {
         game
     }
 
-    /// Starts a fresh round (same config) with a new, deterministically derived seed.
     pub fn restart(&mut self) {
-        let seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let seed = self.seed.wrapping_mul(RESTART_SEED_MULTIPLIER).wrapping_add(RESTART_SEED_INCREMENT);
         *self = Game::new(self.config.clone(), seed);
         self.events.push(GameEvent::Restarted);
     }
-
-    // ---------------------------------------------------------------- input
 
     fn record(&mut self, op: Op) {
         self.log.push(Entry { step: self.steps, op });
     }
 
-    /// Outside calls so far this round (see `replay`).
     pub fn log(&self) -> &[Entry] {
         &self.log
     }
 
-    /// Fixed simulation steps run so far this round.
     pub fn steps(&self) -> u64 {
         self.steps
     }
 
-    /// Runs exactly one fixed step (replay playback).
     pub fn step_once(&mut self) {
         self.steps += 1;
         self.step(self.config.step_ms);
@@ -227,7 +199,6 @@ impl Game {
         }
         match self.state {
             GameState::Countdown => {
-                // Only DAS pre-charging is allowed before GO.
                 match (ev.action, edge) {
                     (GameAction::MoveLeft, Edge::Pressed) => self.charge_shift(-1),
                     (GameAction::MoveRight, Edge::Pressed) => self.charge_shift(1),
@@ -264,10 +235,6 @@ impl Game {
         }
     }
 
-    /// For frontends that can't see key-ups (terminals without the kitty keyboard
-    /// protocol) and only learn a key is *held* once OS auto-repeat starts: marks
-    /// `action` as held by `source_id` since `held_ms` ago without repeating its
-    /// press effect (the tap already happened). Moves get that much DAS charge.
     pub fn resume_hold(&mut self, action: GameAction, source_id: u8, held_ms: f64) {
         self.record(Op::ResumeHold { action, source_id, held_ms });
         let ev = ActionEvent { action, pressed: true, source_id };
@@ -280,7 +247,7 @@ impl Game {
         let dir = match action {
             GameAction::MoveLeft => -1,
             GameAction::MoveRight => 1,
-            _ => return, // soft drop just needs to be held; others don't repeat
+            _ => return,
         };
         self.shift_dir = dir;
         self.das_held_ms = held_ms;
@@ -313,9 +280,6 @@ impl Game {
         self.arr_acc_ms = 0.0;
     }
 
-    // ---------------------------------------------------------------- time
-
-    /// Advances the simulation by wall-clock `dt` seconds using fixed steps.
     pub fn tick(&mut self, dt_secs: f64) {
         self.accumulator_ms = (self.accumulator_ms + dt_secs * 1000.0).min(MAX_BACKLOG_MS);
         while self.accumulator_ms >= self.config.step_ms {
@@ -357,7 +321,6 @@ impl Game {
         }
     }
 
-    /// The number currently shown during the countdown (3, 2, 1), if counting.
     pub fn countdown(&self) -> Option<u32> {
         (self.state == GameState::Countdown)
             .then(|| (self.countdown_ms / self.config.countdown_step_ms).ceil().max(1.0) as u32)
@@ -423,13 +386,10 @@ impl Game {
         }
     }
 
-    // ---------------------------------------------------------------- movement
-
     fn grounded(&self) -> bool {
         !self.active.shifted(0, 1).fits(&self.board)
     }
 
-    /// Called after any successful move/rotation.
     fn after_move(&mut self) {
         if self.active.y > self.lowest_y {
             self.lowest_y = self.active.y;
@@ -447,7 +407,7 @@ impl Game {
             return false;
         }
         self.active = moved;
-        self.last_rotation = None;
+        self.last_rotation_kick = None;
         self.after_move();
         true
     }
@@ -458,7 +418,7 @@ impl Game {
             return false;
         }
         self.active = moved;
-        self.last_rotation = None;
+        self.last_rotation_kick = None;
         self.after_move();
         true
     }
@@ -471,7 +431,7 @@ impl Game {
             let candidate = ActivePiece { rot: to, x: self.active.x + dx, y: self.active.y + dy, ..self.active };
             if candidate.fits(&self.board) {
                 self.active = candidate;
-                self.last_rotation = Some(i);
+                self.last_rotation_kick = Some(i);
                 self.after_move();
                 let sound = if self.detect_spin() != Spin::None { SoundEvent::RotateSpin } else { SoundEvent::Rotate };
                 self.events.push(GameEvent::Sound(sound));
@@ -483,7 +443,7 @@ impl Game {
     fn hard_drop(&mut self) {
         let dropped = self.active.dropped(&self.board);
         if dropped.y != self.active.y {
-            self.last_rotation = None;
+            self.last_rotation_kick = None;
         }
         self.active = dropped;
         self.events.push(GameEvent::Sound(SoundEvent::HardDrop));
@@ -495,16 +455,14 @@ impl Game {
             return;
         }
         let current = self.active.kind;
-        let next = self.hold.replace(current).unwrap_or_else(|| self.bag.next());
+        let next = self.hold.replace(current).unwrap_or_else(|| self.bag.draw());
         self.hold_used = true;
         self.events.push(GameEvent::Sound(SoundEvent::Hold));
         self.spawn(next);
     }
 
-    /// T: 3-corner rule (mini unless both front corners are filled or the last
-    /// kick was used). Others: all-spin immobility check, always scored as mini.
     fn detect_spin(&self) -> Spin {
-        let Some(kick) = self.last_rotation else { return Spin::None };
+        let Some(kick) = self.last_rotation_kick else { return Spin::None };
         let p = &self.active;
         if p.kind == PieceKind::T {
             let (x, y) = (p.x, p.y);
@@ -513,7 +471,7 @@ impl Game {
                 return Spin::None;
             }
             let front = [(0, 1), (1, 2), (2, 3), (3, 0)][p.rot as usize % 4];
-            if (corners[front.0] && corners[front.1]) || kick == 4 { Spin::Full } else { Spin::Mini }
+            if (corners[front.0] && corners[front.1]) || kick == T_SPIN_FULL_KICK { Spin::Full } else { Spin::Mini }
         } else {
             let immobile = [(-1, 0), (1, 0), (0, -1)].iter().all(|&(dx, dy)| !p.shifted(dx, dy).fits(&self.board));
             if immobile && p.kind != PieceKind::O { Spin::Mini } else { Spin::None }
@@ -528,17 +486,16 @@ impl Game {
         self.events.push(GameEvent::PieceLocked { kind: piece.kind });
         self.events.push(GameEvent::Sound(SoundEvent::Lock));
 
-        if !self.soft_dropped && spin == Spin::None {
-            if let Some(best) = finesse::min_inputs(&piece) {
-                if self.piece_inputs > best {
-                    let extra = self.piece_inputs - best;
-                    self.stats.finesse_faults += extra;
-                    self.events.push(GameEvent::FinesseFault { extra });
-                }
-            }
+        if !self.soft_dropped
+            && spin == Spin::None
+            && let Some(best) = finesse::min_inputs(&piece)
+            && self.piece_inputs > best
+        {
+            let extra = self.piece_inputs - best;
+            self.stats.finesse_faults += extra;
+            self.events.push(GameEvent::FinesseFault { extra });
         }
 
-        // Lock out: the whole piece came to rest above the field *and* the leeway rows.
         let locked_out = piece.cells().all(|(_, y)| y < (BUFFER_HEIGHT - LEEWAY_ROWS) as i32);
 
         let full = self.board.full_rows();
@@ -565,12 +522,10 @@ impl Game {
         }
         self.refill_cheese();
         self.hold_used = false;
-        let next = self.bag.next();
+        let next = self.bag.draw();
         self.spawn(next);
     }
 
-    /// Line clears cancel incoming garbage first; leftovers are sent. A piece
-    /// that clears nothing lets all pending garbage rise.
     fn exchange_garbage(&mut self, lines: u32, mut attack: u32) {
         if lines > 0 {
             while attack > 0 && !self.pending_garbage.is_empty() {
@@ -601,7 +556,7 @@ impl Game {
         let s = &mut self.stats;
         s.lines += n;
         if n == 0 {
-            s.combo = -1;
+            s.combo = NO_CHAIN;
             if spin != Spin::None {
                 s.spins += 1;
                 self.events.push(GameEvent::Sound(SoundEvent::Spin));
@@ -611,7 +566,7 @@ impl Game {
                     spin,
                     b2b: s.b2b,
                     b2b_bonus: false,
-                    combo: -1,
+                    combo: NO_CHAIN,
                     attack: 0,
                     all_clear: false,
                 }));
@@ -626,7 +581,7 @@ impl Game {
             s.max_b2b = s.max_b2b.max(s.b2b.max(0) as u32);
             s.b2b >= 1
         } else {
-            s.b2b = -1;
+            s.b2b = NO_CHAIN;
             false
         };
         let all_clear = self.board.is_empty();
@@ -705,7 +660,7 @@ impl Game {
         self.lock_ms = 0.0;
         self.lock_resets = 0;
         self.lowest_y = self.active.y;
-        self.last_rotation = None;
+        self.last_rotation_kick = None;
         self.piece_inputs = 0;
         self.soft_dropped = false;
         if !self.active.fits(&self.board) {
@@ -721,11 +676,6 @@ impl Game {
         self.events.push(GameEvent::Sound(SoundEvent::TopOut));
     }
 
-    // ---------------------------------------------------------------- output
-
-    /// `WIDTH * EXPORT_HEIGHT` bytes, top row first: the visible field plus
-    /// `SHOWN_ABOVE` rows above it, with the ghost and active piece composited
-    /// in (see `board::cell` for the encoding).
     pub fn board_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(WIDTH * EXPORT_HEIGHT);
         for y in EXPORT_TOP..EXPORT_TOP + EXPORT_HEIGHT {
@@ -758,7 +708,6 @@ impl Game {
         &self.stats
     }
 
-    /// Rolling PPS / APM over the game, for live graphs.
     pub fn history(&self) -> &[Sample] {
         self.history.samples()
     }
@@ -767,18 +716,15 @@ impl Game {
         self.hold
     }
 
-    /// True once hold has been used for the current piece.
     pub fn hold_used(&self) -> bool {
         self.hold_used
     }
 
-    /// Next `n` pieces (n is capped at 7).
     pub fn preview(&self, n: usize) -> &[PieceKind] {
         let q = self.bag.preview();
         &q[..n.min(q.len())]
     }
 
-    /// (done, target) for goal modes.
     pub fn progress(&self) -> Option<(u32, u32)> {
         match self.config.mode {
             GameMode::Zen | GameMode::Versus => None,
@@ -799,15 +745,10 @@ impl Game {
         &self.config
     }
 
-    /// Change handling (DAS/ARR/SDF etc.) mid-game. Mode changes apply on restart.
     pub fn config_mut(&mut self) -> &mut Config {
         &mut self.config
     }
 
-    // ---------------------------------------------------------------- versus / bots
-
-    /// Queue `lines` of incoming garbage (one attack). It rises when this player
-    /// next locks a piece without clearing.
     pub fn receive_garbage(&mut self, lines: u32) {
         self.record(Op::Garbage(lines));
         if lines > 0 && matches!(self.state, GameState::Playing | GameState::Countdown) {
@@ -819,12 +760,10 @@ impl Game {
         self.pending_garbage.iter().sum()
     }
 
-    /// Attack to deliver to the opponent since the last call.
     pub fn take_outgoing(&mut self) -> u32 {
         std::mem::take(&mut self.outgoing)
     }
 
-    /// Ends the round as a win (the opponent topped out).
     pub fn declare_win(&mut self) {
         self.record(Op::DeclareWin);
         if self.state == GameState::Playing {
@@ -834,20 +773,14 @@ impl Game {
         }
     }
 
-    /// Seed of this round (opponents use the same one for a fair piece order).
     pub fn seed(&self) -> u64 {
         self.seed
     }
 
-    /// Pieces taken from the bag so far; with `preview`, lets a bot learn
-    /// exactly which pieces were newly revealed.
     pub fn bag_draws(&self) -> u64 {
         self.bag.draws()
     }
 
-    /// Bot API: put the current (holding first if needed) piece straight at
-    /// its final, resting position and lock it. `spun` marks the last move as
-    /// a rotation for spin detection. Returns false if the placement is invalid.
     pub fn place_piece(&mut self, target: ActivePiece, spun: bool) -> bool {
         self.record(Op::Place { piece: target, spun });
         if self.state != GameState::Playing {
@@ -866,14 +799,13 @@ impl Game {
             return false;
         }
         self.active = target;
-        self.last_rotation = spun.then_some(0);
+        self.last_rotation_kick = spun.then_some(0);
         self.stats.inputs += 1;
         self.events.push(GameEvent::Sound(SoundEvent::HardDrop));
         self.lock_piece();
         true
     }
 
-    /// Release every held input (e.g. when a pause menu opens).
     pub fn release_all(&mut self) {
         self.record(Op::ReleaseAll);
         self.input.clear();
@@ -886,7 +818,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{TOTAL_HEIGHT, VISIBLE_HEIGHT};
+    use crate::board::TOTAL_HEIGHT;
 
     fn press(g: &mut Game, action: GameAction) {
         g.push_input(ActionEvent { action, pressed: true, source_id: 0 });
@@ -901,7 +833,6 @@ mod tests {
         g.drain_events().filter_map(|e| if let GameEvent::Clear(c) = e { Some(c) } else { None }).collect()
     }
 
-    /// Builds the board from text rows (bottom-aligned), '#' = garbage.
     fn set_rows(g: &mut Game, rows: &[&str]) {
         let bottom = TOTAL_HEIGHT - rows.len();
         for (i, r) in rows.iter().enumerate() {
@@ -949,7 +880,7 @@ mod tests {
     #[test]
     fn resumed_hold_with_charged_das_slides_to_wall() {
         let mut g = Game::new(zen(), 7);
-        press(&mut g, GameAction::MoveLeft); // the tap
+        press(&mut g, GameAction::MoveLeft);
         g.resume_hold(GameAction::MoveLeft, 0, 600.0);
         g.tick(0.005);
         assert!(!g.active().shifted(-1, 0).fits(g.board()));
@@ -969,7 +900,7 @@ mod tests {
     #[test]
     fn gravity_moves_piece_down_one_row_per_second() {
         let mut g = Game::new(zen(), 7);
-        press(&mut g, GameAction::Hold); // start the game
+        press(&mut g, GameAction::Hold);
         let y0 = g.active().y;
         for _ in 0..101 {
             g.tick(0.01);
@@ -1001,20 +932,18 @@ mod tests {
         let c = clears(&mut g);
         assert_eq!(c.len(), 1, "{c:?}");
         assert_eq!(c[0].title(), "QUAD");
-        assert_eq!(c[0].attack, 4 + 10); // also an all clear
+        assert_eq!(c[0].attack, 4 + 10);
         assert!(c[0].all_clear);
     }
 
     #[test]
     fn t_spin_double_is_detected() {
-        // Classic TSD slot; the T is rotated in from above.
         let mut g = Game::new(zen(), 7);
         set_rows(&mut g, &["##........", "#...######", "##.#######"]);
         g.spawn(PieceKind::T);
-        // T pointing left inside the slot, then CCW to point down (no kick needed).
         g.active = ActivePiece { kind: PieceKind::T, rot: 3, x: 1, y: TOTAL_HEIGHT as i32 - 3 };
         assert!(g.active.fits(&g.board));
-        g.last_rotation = None;
+        g.last_rotation_kick = None;
         g.rotate(3);
         assert_eq!(g.active.rot, 2);
         press(&mut g, GameAction::HardDrop);
@@ -1026,15 +955,14 @@ mod tests {
     #[test]
     fn i_piece_clears_a_prepared_line_in_exported_coords() {
         let mut g = Game::new(zen(), 7);
-        g.spawn(PieceKind::I); // occupies columns 3..=6
+        g.spawn(PieceKind::I);
         set_rows(&mut g, &["###....###"]);
         g.drain_events().for_each(drop);
         press(&mut g, GameAction::HardDrop);
         assert_eq!(g.stats().lines, 1);
         let evs: Vec<_> = g.drain_events().collect();
         assert!(evs.contains(&GameEvent::LinesCleared { rows: vec![EXPORT_HEIGHT as u8 - 1] }));
-        assert!(clears(&mut g).is_empty()); // already drained
-        let _ = VISIBLE_HEIGHT;
+        assert!(clears(&mut g).is_empty());
     }
 
     #[test]
@@ -1062,12 +990,10 @@ mod tests {
         let mut g = Game::new(zen(), 7);
         g.receive_garbage(3);
         assert_eq!(g.pending_garbage(), 3);
-        // A non-clearing piece lets it rise.
         press(&mut g, GameAction::HardDrop);
         assert_eq!(g.pending_garbage(), 0);
         let garbage = (0..TOTAL_HEIGHT).filter(|&y| g.board().row(y).contains(&cell::GARBAGE)).count();
         assert_eq!(garbage, 3);
-        // Quad (4 attack) against 2 pending: cancels 2, sends 2.
         let mut g = Game::new(zen(), 7);
         g.receive_garbage(2);
         g.spawn(PieceKind::I);
@@ -1106,20 +1032,17 @@ mod tests {
     #[test]
     fn pieces_may_lock_in_the_leeway_rows() {
         let mut g = Game::new(zen(), 7);
-        // Fill the whole visible field except one column, so the next piece
-        // can only rest in the leeway rows above it.
         for y in BUFFER_HEIGHT..TOTAL_HEIGHT {
             for x in 0..9 {
                 g.board.set(x, y as i32, cell::GARBAGE);
             }
         }
         g.spawn(PieceKind::O);
-        g.active.x = 0; // off to the side, so it won't block the next spawn
+        g.active.x = 0;
         press(&mut g, GameAction::HardDrop);
         assert_eq!(g.state(), GameState::Playing, "locking in the leeway is allowed");
         let leeway_filled = (BUFFER_HEIGHT - LEEWAY_ROWS..BUFFER_HEIGHT).all(|y| g.board().row(y)[0] != cell::EMPTY);
         assert!(leeway_filled);
-        // Another O on top of it locks entirely above the leeway: lock out.
         g.spawn(PieceKind::O);
         g.active.x = 0;
         g.active.y -= 2;

@@ -1,6 +1,3 @@
-//! Persistent settings: mode, handling and bindings, stored as TOML in
-//! `$XDG_CONFIG_HOME/riceltris/settings.toml` (default `~/.config/...`).
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -8,22 +5,26 @@ use riceltris_bot::BotConfig;
 use riceltris_core::{Config, GameAction, GameMode, Randomizer};
 use serde::{Deserialize, Serialize};
 
-/// SDF at or above this value means instant soft drop (shown as ∞).
 pub const SDF_INSTANT: f64 = 10_000.0;
-/// Older settings files stored "instant" as 41.
+pub const MAX_DAS_MS: f64 = 500.0;
+pub const MAX_ARR_MS: f64 = 100.0;
+pub const MIN_BOT_PPS: f64 = 0.2;
+pub const MAX_BOT_PPS: f64 = 10.0;
 const LEGACY_SDF_INSTANT: f64 = 41.0;
-/// SDF choices: fine control at the slow end, then a steep ramp so the step
-/// before ∞ is already near-instant (500× ≈ the whole board in 40 ms).
 pub const SDF_STEPS: [f64; 22] = [
     1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 60.0, 80.0, 100.0, 150.0, 200.0,
     300.0, 500.0, SDF_INSTANT,
 ];
 
-/// Next SDF choice up (`dir` > 0) or down from `sdf`.
+fn migrate_legacy_sdf(sdf: f64) -> f64 {
+    if sdf == LEGACY_SDF_INSTANT { SDF_INSTANT } else { sdf }
+}
+
 pub fn step_sdf(sdf: f64, dir: i32) -> f64 {
     let i = SDF_STEPS.iter().rposition(|&v| v <= sdf + 1e-9).unwrap_or(0) as i32;
     SDF_STEPS[(i + dir).clamp(0, SDF_STEPS.len() as i32 - 1) as usize]
 }
+
 const MAX_BINDINGS: usize = 4;
 
 pub const MODES: &[(&str, GameMode)] = &[
@@ -39,24 +40,15 @@ pub const MODES: &[(&str, GameMode)] = &[
 #[serde(default)]
 pub struct Settings {
     pub mode: String,
-    /// Piece randomizer: "7bag", "14bag" or "random".
     pub randomizer: String,
-    /// Handling in milliseconds (1 frame = 16.67 ms).
     pub das_ms: f64,
     pub arr_ms: f64,
-    /// Soft drop factor; 10000 (or legacy 41) = instant.
     pub sdf: f64,
-    /// Sound effects volume, 0 (off) to 100.
     pub volume: f64,
-    /// Sound pack folder under `sounds/` ("" = built-in sounds).
     pub sound_pack: String,
-    /// Skin under `skins/` ("" = default colors).
     pub skin: String,
-    /// Versus: Cold Clear places one piece per piece you place.
     pub bot_turn_based: bool,
-    /// Cold Clear speed in real-time versus (when not turn-based), pieces per second.
     pub bot_pps: f64,
-    /// Cold Clear's own settings (every weight is editable here in the file).
     pub cold_clear: ColdClearSettings,
     pub keys: BTreeMap<String, Vec<String>>,
     pub gamepad: BTreeMap<String, Vec<String>>,
@@ -66,7 +58,6 @@ fn table(pairs: &[(GameAction, &[&str])]) -> BTreeMap<String, Vec<String>> {
     pairs.iter().map(|(a, k)| (a.id().to_string(), k.iter().map(|s| s.to_string()).collect())).collect()
 }
 
-/// TETR.IO default keyboard layout.
 pub fn default_keys() -> BTreeMap<String, Vec<String>> {
     use GameAction::*;
     table(&[
@@ -82,7 +73,6 @@ pub fn default_keys() -> BTreeMap<String, Vec<String>> {
     ])
 }
 
-/// Xbox-style controller layout.
 pub fn default_gamepad() -> BTreeMap<String, Vec<String>> {
     use GameAction::*;
     table(&[
@@ -121,9 +111,7 @@ impl Default for Settings {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ColdClearSettings {
-    /// Turn-based: pause this long after your piece before the bot moves.
     pub think_ms: f64,
-    /// Engine config: search limit, exploration and evaluation weights.
     pub config: BotConfig,
 }
 
@@ -133,7 +121,6 @@ impl Default for ColdClearSettings {
     }
 }
 
-/// Cold Clear settings shown in the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CcField {
     ThinkMs,
@@ -192,7 +179,6 @@ impl CcField {
         }
     }
 
-    /// Display value.
     pub fn value(self, cc: &ColdClearSettings) -> String {
         let w = &cc.config.freestyle_weights;
         match self {
@@ -214,7 +200,6 @@ impl CcField {
         }
     }
 
-    /// Step by `dir` (fine = small steps). Returns true if the engine must restart.
     pub fn adjust(self, cc: &mut ColdClearSettings, dir: i32, fine: bool) -> bool {
         let d = dir as f32 * if fine { 0.1 } else { 0.5 };
         let round = |v: f32| (v * 10.0).round() / 10.0;
@@ -252,12 +237,11 @@ pub fn path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))?; // Windows
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))?;
     Some(base.join("riceltris").join("settings.toml"))
 }
 
 impl Settings {
-    /// Loads settings, falling back to defaults. Returns a warning on parse errors.
     pub fn load() -> (Self, Option<String>) {
         let Some(p) = path() else { return (Self::default(), None) };
         match std::fs::read_to_string(&p) {
@@ -268,7 +252,8 @@ impl Settings {
                 }
                 Err(e) => (Self::default(), Some(format!("{} is invalid, using defaults: {e}", p.display()))),
             },
-            Err(_) => (Self::default(), None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Self::default(), None),
+            Err(e) => (Self::default(), Some(format!("could not read {}, using defaults: {e}", p.display()))),
         }
     }
 
@@ -282,13 +267,10 @@ impl Settings {
     }
 
     fn sanitize(&mut self) {
-        self.das_ms = self.das_ms.clamp(0.0, 500.0);
-        self.arr_ms = self.arr_ms.clamp(0.0, 100.0);
-        if self.sdf == LEGACY_SDF_INSTANT {
-            self.sdf = SDF_INSTANT;
-        }
-        self.sdf = self.sdf.clamp(1.0, SDF_INSTANT);
-        self.bot_pps = self.bot_pps.clamp(0.2, 10.0);
+        self.das_ms = self.das_ms.clamp(0.0, MAX_DAS_MS);
+        self.arr_ms = self.arr_ms.clamp(0.0, MAX_ARR_MS);
+        self.sdf = migrate_legacy_sdf(self.sdf).clamp(1.0, SDF_INSTANT);
+        self.bot_pps = self.bot_pps.clamp(MIN_BOT_PPS, MAX_BOT_PPS);
         if !MODES.iter().any(|(id, _)| *id == self.mode) {
             self.mode = "sprint40".into();
         }
@@ -316,7 +298,6 @@ impl Settings {
         Randomizer::from_id(&self.randomizer).unwrap_or_default()
     }
 
-    /// Next / previous randomizer (wraps).
     pub fn cycle_randomizer(&mut self, dir: i32) {
         let all = Randomizer::ALL;
         let i = all.iter().position(|&r| r == self.randomizer()).unwrap_or(0) as i32;
@@ -379,7 +360,6 @@ impl Settings {
     }
 }
 
-/// Short on-screen label for a stored key name.
 pub fn key_label(name: &str) -> String {
     match name {
         "Left" => "←".into(),
@@ -408,7 +388,7 @@ mod tests {
         assert!(s.sdf_value().is_infinite());
         assert_eq!(step_sdf(SDF_INSTANT, -1), 500.0);
         assert_eq!(step_sdf(40.0, 1), 60.0);
-        assert_eq!(step_sdf(7.0, 1), 8.0); // off-ladder values snap to the next step
+        assert_eq!(step_sdf(7.0, 1), 8.0);
     }
 
     #[test]
@@ -422,9 +402,7 @@ mod tests {
 
     #[test]
     fn settings_roundtrip_through_toml() {
-        let mut s = Settings::default();
-        s.sdf = 20.0;
-        s.arr_ms = 5.0;
+        let s = Settings { sdf: 20.0, arr_ms: 5.0, ..Settings::default() };
         let back: Settings = toml::from_str(&toml::to_string_pretty(&s).unwrap()).unwrap();
         assert_eq!(back.sdf_value(), 20.0);
         assert!(Settings::default().sdf_value().is_infinite());

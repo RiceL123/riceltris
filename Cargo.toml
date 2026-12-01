@@ -7,7 +7,6 @@ exclude = ["vendor"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-# gdext 0.5 requires Rust 1.94+
 rust-version = "1.94"
 
 [workspace.dependencies]

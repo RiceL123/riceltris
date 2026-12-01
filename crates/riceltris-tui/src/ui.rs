@@ -6,13 +6,13 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 use riceltris_core::board::cell;
+use riceltris_core::replay::fmt_time;
 use riceltris_core::{ClearInfo, EXPORT_HEIGHT, GameMode, GameState, PieceKind, SHOWN_ABOVE, Spin, WIDTH};
 
 use crate::settings::{SDF_INSTANT, key_label};
 use crate::{App, Item, menu_items};
 
 const CALLOUT_TIME: Duration = Duration::from_millis(1600);
-/// Line-clear flash: instant white, fading out over this long. Visual only.
 pub const FLASH_TIME: Duration = Duration::from_millis(150);
 const DIM: Color = Color::Rgb(70, 70, 82);
 const GOLD: Color = Color::Rgb(255, 205, 70);
@@ -22,7 +22,6 @@ const RED: Color = Color::Rgb(240, 80, 80);
 
 static PALETTE: std::sync::RwLock<crate::skins::Palette> = std::sync::RwLock::new(crate::skins::DEFAULT);
 
-/// Use a skin's colors from now on.
 pub fn set_palette(p: crate::skins::Palette) {
     if let Ok(mut w) = PALETTE.write() {
         *w = p;
@@ -38,30 +37,20 @@ pub fn piece_color(kind: PieceKind) -> Color {
 }
 
 fn cell_color(v: u8) -> Color {
-    match v & 0x0f {
-        k @ 1..=8 => palette(k as usize),
-        _ => palette(8),
+    match v & !(cell::GHOST_FLAG | cell::ACTIVE_FLAG) {
+        k @ 1..=cell::GARBAGE => palette(k as usize),
+        _ => palette(cell::GARBAGE as usize),
     }
 }
 
-pub fn format_time(ms: f64) -> String {
-    let total = ms.max(0.0) as u64;
-    format!("{}:{:02}.{:03}", total / 60_000, (total / 1000) % 60, total % 1000)
-}
-
-/// Background colour of the playfield.
 const FIELD_BG: Rgb = (18, 18, 26);
-/// Colour of the small crosses on empty grid corners.
 const MARK: Rgb = (70, 70, 92);
 
 type Rgb = (u8, u8, u8);
 
-/// One cell of a rendered grid.
 #[derive(Clone, Copy, PartialEq)]
 enum Px {
-    /// Transparent (terminal background).
     None,
-    /// Empty playfield.
     Bg,
     Fill(Rgb),
 }
@@ -92,10 +81,6 @@ fn fg(c: Rgb) -> Color {
     Color::Rgb(c.0, c.1, c.2)
 }
 
-/// Renders a grid of flat-coloured cells as half-block pixels, each cell `size`
-/// columns wide and `size` half-rows tall (roughly square). With `marks`, a dim
-/// `+` (or `·` on small boards) sits on every interior grid corner whose four
-/// cells are empty, so marks never touch pieces or each other.
 fn render_cells(cells: &[Vec<Px>], size: usize, marks: bool) -> Vec<Line<'static>> {
     let rows = cells.len();
     let cols = cells.first().map_or(0, |r| r.len());
@@ -104,10 +89,8 @@ fn render_cells(cells: &[Vec<Px>], size: usize, marks: bool) -> Vec<Line<'static
     let glyph = if size >= 4 { "+" } else { "·" };
     let at = |cx: usize, cy: usize| cells.get(cy).and_then(|r| r.get(cx)).copied().unwrap_or(Px::None);
     let pixel = |px: usize, py: usize| if py < h { at(px / size, py / size).rgb() } else { None };
-    // A text cell (column px, text row `row`) holds a corner mark if a grid
-    // corner lands on its column and inside its two half-rows.
     let mark_at = |px: usize, row: usize| {
-        if !marks || px == 0 || px % size != 0 {
+        if !marks || px == 0 || !px.is_multiple_of(size) {
             return false;
         }
         let x = px / size;
@@ -138,11 +121,8 @@ fn render_cells(cells: &[Vec<Px>], size: usize, marks: bool) -> Vec<Line<'static
         .collect()
 }
 
-/// Cell sizes chosen to make the board as large as the terminal allows.
 struct Sizes {
-    /// Board cell: columns wide == half-rows tall.
     cell: usize,
-    /// Hold / next preview cell.
     mini: usize,
 }
 
@@ -153,8 +133,6 @@ impl Sizes {
 
     fn fit(area: Rect, boards: u16, panels: u16) -> Self {
         let mut cell = (2 * area.height.saturating_sub(2) as usize / EXPORT_HEIGHT).max(2);
-        // Even sizes put every grid corner at the same spot within a text row,
-        // so the corner marks line up evenly.
         cell -= cell % 2;
         loop {
             let mini = (cell * 3 / 5).max(2);
@@ -166,8 +144,6 @@ impl Sizes {
         }
     }
 
-    /// Board widget height: everything exported plus the frame's bottom edge
-    /// (the frame has no top edge; the field's top is where its background starts).
     fn board_rows(&self) -> u16 {
         (EXPORT_HEIGHT * self.cell).div_ceil(2) as u16 + 1
     }
@@ -191,7 +167,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     ])
     .flex(Flex::Center)
     .areas(area);
-    let mini_rows = sz.mini as u16; // a preview piece is 2 cells = mini rows tall
+    let mini_rows = sz.mini as u16;
     let [hold, callout, stats] =
         Layout::vertical([Constraint::Length(mini_rows + 3), Constraint::Length(7), Constraint::Min(0)]).areas(left);
     let [next, graphs, info] = Layout::vertical([
@@ -220,8 +196,6 @@ pub fn draw(f: &mut Frame, app: &App) {
             versus: true,
         };
         draw_board(f, &view, bot_board, sz.cell);
-        // Cold Clear's hold and queue above its stats; the queue shrinks to
-        // leave the stats room on short terminals.
         let hold_h = mini_rows + 3;
         let fit = bot_panel.height.saturating_sub(hold_h + 2 + 14) / (mini_rows + 1);
         let n = fit.clamp(1, 5);
@@ -253,7 +227,6 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
 }
 
-/// Replay position / speed and controls, over the top edge of the boards.
 fn draw_replay_bar(f: &mut Frame, r: &crate::ReplayView, area: Rect) {
     let pb = &r.pb;
     let total = pb.replay.duration_ms();
@@ -264,7 +237,7 @@ fn draw_replay_bar(f: &mut Frame, r: &crate::ReplayView, area: Rect) {
     let filled = if total > 0.0 { (pos / total * bar_w as f64).round() as usize } else { 0 };
     let line = Line::from(vec![
         Span::styled(" REPLAY ", Style::new().fg(Color::Black).bg(GOLD).bold()),
-        Span::raw(format!(" {state}  {} / {}  ", crate::replays::fmt_time(pos), crate::replays::fmt_time(total))),
+        Span::raw(format!(" {state}  {} / {}  ", fmt_time(pos), fmt_time(total))),
         Span::styled("━".repeat(filled), Style::new().fg(GOLD)),
         Span::styled("─".repeat(bar_w - filled.min(bar_w)), Style::new().fg(DIM)),
         Span::raw(format!("  {}×  ", pb.speed)),
@@ -316,31 +289,32 @@ fn draw_replay_list(f: &mut Frame, list: &crate::ReplayList) {
     );
 }
 
-/// 3×5 block font for the countdown.
-fn glyph(c: char) -> &'static [&'static str; 5] {
+const GLYPH_ROWS: usize = 5;
+
+fn glyph(c: char) -> &'static [&'static str; GLYPH_ROWS] {
     match c {
         '1' => &[".#.", "##.", ".#.", ".#.", "###"],
         '2' => &["###", "..#", "###", "#..", "###"],
         '3' => &["###", "..#", "###", "..#", "###"],
         'G' => &["###", "#..", "#.#", "#.#", "###"],
         'O' => &["###", "#.#", "#.#", "#.#", "###"],
-        _ => &["#", "#", "#", ".", "#"], // '!'
+        '!' => &["#", "#", "#", ".", "#"],
+        _ => &[".", ".", ".", ".", "."],
     }
 }
 
-/// Paints big block text centred on the visible field.
 fn stamp_text(cells: &mut [Vec<Px>], text: &str, color: Rgb) {
     let glyphs: Vec<_> = text.chars().map(glyph).collect();
     let total: usize = glyphs.iter().map(|g| g[0].len()).sum::<usize>() + glyphs.len().saturating_sub(1);
     let mut x = WIDTH.saturating_sub(total) / 2;
-    let y0 = SHOWN_ABOVE + (EXPORT_HEIGHT - SHOWN_ABOVE - 5) / 2;
+    let y0 = SHOWN_ABOVE + (EXPORT_HEIGHT - SHOWN_ABOVE - GLYPH_ROWS) / 2;
     for g in glyphs {
         for (dy, row) in g.iter().enumerate() {
             for (dx, ch) in row.chars().enumerate() {
-                if ch == '#' {
-                    if let Some(c) = cells.get_mut(y0 + dy).and_then(|r| r.get_mut(x + dx)) {
-                        *c = Px::Fill(color);
-                    }
+                if ch == '#'
+                    && let Some(c) = cells.get_mut(y0 + dy).and_then(|r| r.get_mut(x + dx))
+                {
+                    *c = Px::Fill(color);
                 }
             }
         }
@@ -350,10 +324,9 @@ fn stamp_text(cells: &mut [Vec<Px>], text: &str, color: Rgb) {
 
 const YOU_LINE: Color = Color::Rgb(130, 150, 255);
 
-/// Live rolling PPS and APM charts (you, plus Cold Clear in versus).
 fn draw_graphs(f: &mut Frame, app: &App, area: Rect) {
     if area.height < 8 {
-        return; // not enough room for two readable charts
+        return;
     }
     let [pps, apm] = Layout::vertical([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)]).areas(area);
     let bot = app.opponent().map(|g| g.history());
@@ -403,7 +376,6 @@ fn draw_chart(
     f.render_widget(chart, area);
 }
 
-/// Cold Clear's stats and clear callouts, beside its board.
 fn draw_bot_panel(
     f: &mut Frame,
     app: &App,
@@ -436,11 +408,11 @@ fn draw_bot_panel(
         lines.push(stat("Speed", if bot.turn_based { "turn-based".into() } else { format!("{:.1} PPS", bot.pps) }));
     }
     lines.push(Line::raw(""));
-    if let Some((info, at)) = &app.bot_callout {
-        if at.elapsed() < CALLOUT_TIME {
-            for l in callout_lines(info) {
-                lines.push(l.centered());
-            }
+    if let Some((info, at)) = &app.bot_callout
+        && at.elapsed() < CALLOUT_TIME
+    {
+        for l in callout_lines(info) {
+            lines.push(l.centered());
         }
     }
     f.render_widget(
@@ -457,12 +429,10 @@ pub struct BoardView<'a> {
     pub versus: bool,
 }
 
-/// Incoming-garbage bar: one column, red, filling up from the bottom.
 fn draw_meter(f: &mut Frame, pending: u32, area: Rect, size: usize) {
     if area.width == 0 || pending == 0 {
         return;
     }
-    // The field is the bottom VISIBLE rows of the board area (inside the border).
     let field_half_rows = (EXPORT_HEIGHT - SHOWN_ABOVE) * size;
     let filled = (pending as usize * size).min(field_half_rows);
     let total_rows = (EXPORT_HEIGHT * size).div_ceil(2);
@@ -506,7 +476,7 @@ fn draw_board(f: &mut Frame, view: &BoardView, area: Rect, size: usize) {
         if t >= 1.0 {
             continue;
         }
-        let a = (1.0 - t) * (1.0 - t); // ease out: bright, then quickly gone
+        let a = (1.0 - t) * (1.0 - t);
         for &r in rows {
             if let Some(row) = cells.get_mut(r as usize) {
                 for c in row.iter_mut() {
@@ -521,8 +491,6 @@ fn draw_board(f: &mut Frame, view: &BoardView, area: Rect, size: usize) {
     } else if view.go_at.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
         stamp_text(&mut cells, "GO!", rgb(GOLD));
     }
-    // Frame only the visible field (left, right, bottom); the leeway and
-    // spawn rows above it are drawn unframed, like jstris.
     let above_rows = (SHOWN_ABOVE * size / 2) as u16;
     let frame = Rect { y: area.y + above_rows, height: area.height.saturating_sub(above_rows), ..area };
     f.render_widget(
@@ -543,7 +511,7 @@ fn draw_board(f: &mut Frame, view: &BoardView, area: Rect, size: usize) {
         GameState::TopOut if view.versus => Some(vec![Line::from("K.O.").bold().fg(RED), Line::from("R to rematch").fg(DIM)]),
         GameState::Finished => Some(vec![
             Line::from("FINISHED").bold().fg(GOLD),
-            Line::from(format_time(s.elapsed_ms)).bold(),
+            Line::from(fmt_time(s.elapsed_ms)).bold(),
             Line::from(format!("{:.2} PPS", s.pps())),
             Line::from("R to retry").fg(DIM),
         ]),
@@ -631,10 +599,10 @@ pub fn callout_lines(info: &ClearInfo) -> Vec<Line<'static>> {
 
 fn draw_callout(f: &mut Frame, app: &App, area: Rect) {
     let mut lines = Vec::new();
-    if let Some((info, at)) = &app.callout {
-        if at.elapsed() < CALLOUT_TIME {
-            lines = callout_lines(info);
-        }
+    if let Some((info, at)) = &app.callout
+        && at.elapsed() < CALLOUT_TIME
+    {
+        lines = callout_lines(info);
     }
     if app.finesse_flash.is_some_and(|t| t.elapsed() < CALLOUT_TIME) {
         lines.push(Line::from("finesse fault").fg(RED).italic());
@@ -661,7 +629,7 @@ fn draw_stats(f: &mut Frame, app: &App, area: Rect) {
         }
         _ => lines.push(stat("Lines", s.lines.to_string())),
     }
-    lines.push(stat("Time", format_time(s.elapsed_ms)).bold());
+    lines.push(stat("Time", fmt_time(s.elapsed_ms)).bold());
     lines.push(stat("PPS", format!("{:.2}", s.pps())));
     lines.push(stat("APM", format!("{:.1}", s.apm())));
     lines.push(stat("KPP", format!("{:.2}", s.kpp())));
@@ -717,7 +685,6 @@ fn draw_menu(f: &mut Frame, app: &App) {
     let items = menu_items();
     for (i, &item) in items.iter().enumerate() {
         let prev = i.checked_sub(1).map(|p| items[p]);
-        // Section headers before the first item of each group.
         match (item, prev) {
             (Item::Mode(_), Some(Item::Resume)) => {
                 lines.push(Line::raw(""));
@@ -759,10 +726,8 @@ fn draw_menu(f: &mut Frame, app: &App) {
                 if st.volume <= 0.0 { "off".into() } else { format!("{:.0}%", st.volume) },
                 if app.audio.available() || st.volume <= 0.0 {
                     String::new()
-                } else if cfg!(windows) {
-                    "not supported on Windows yet".into()
                 } else {
-                    "no audio player found (pw-cat / aplay / paplay)".into()
+                    crate::audio::UNAVAILABLE_HINT.into()
                 },
             ),
             Item::SoundPack => (
@@ -870,8 +835,6 @@ fn draw_menu(f: &mut Frame, app: &App) {
         .fg(ORANGE));
     }
 
-    // Footer (hint + notices) stays pinned; the item list scrolls to keep the
-    // selection visible when the terminal is short.
     let footer_start = lines.iter().rposition(|l| l.spans.is_empty() || l.to_string().is_empty()).unwrap_or(lines.len());
     let footer: Vec<Line> = lines.split_off(footer_start);
     let area = f.area();

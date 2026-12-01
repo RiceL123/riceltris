@@ -1,12 +1,3 @@
-//! Cold Clear 2 for a browser Web Worker. Built with Emscripten (see
-//! `scripts/build-web.sh`); `web/cc-worker.js` loads it and relays TBP JSON
-//! between the game and these exports:
-//!
-//! - `cc_send(json)`: one TBP frontend message (or the `riceltris_config`
-//!   extension carrying a `BotConfig`).
-//! - `cc_work(ms)`: search for up to `ms` milliseconds; returns 0 when idle.
-//! - `cc_poll()`: next outgoing TBP message as a C string, or null.
-
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};
@@ -18,15 +9,14 @@ use cold_clear_2::{BotConfig, InlineBot};
 struct Worker {
     bot: InlineBot,
     outbox: VecDeque<CString>,
-    /// Keeps the string returned by the last `cc_poll` alive until the next call.
-    current: Option<CString>,
+    last_polled: Option<CString>,
 }
 
 thread_local! {
     static WORKER: RefCell<Worker> = RefCell::new(Worker {
         bot: InlineBot::new(BotConfig::default()),
         outbox: VecDeque::new(),
-        current: None,
+        last_polled: None,
     });
 }
 
@@ -62,16 +52,15 @@ pub extern "C" fn cc_work(ms: f64) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cc_poll() -> *const c_char {
     WORKER.with_borrow_mut(|w| {
-        w.current = w.outbox.pop_front();
-        w.current.as_ref().map_or(std::ptr::null(), |s| s.as_ptr())
+        w.last_polled = w.outbox.pop_front();
+        w.last_polled.as_ref().map_or(std::ptr::null(), |s| s.as_ptr())
     })
 }
 
 fn main() {}
 
-// `parking_lot` 0.11 (via the old `instant` crate) links against the legacy
-// symbol `_emscripten_get_now`; current Emscripten only provides
-// `emscripten_get_now`. Forward one to the other.
+// parking_lot 0.11 (via `instant`) imports the legacy `_emscripten_get_now`,
+// which current Emscripten no longer exports.
 #[cfg(target_os = "emscripten")]
 mod emscripten_shim {
     unsafe extern "C" {

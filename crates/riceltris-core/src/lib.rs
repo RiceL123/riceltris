@@ -1,8 +1,3 @@
-//! riceltris-core: the single source of truth for game rules, input handling,
-//! telemetry and frontend events. No I/O, no clocks, no dependencies — frontends
-//! feed it `ActionEvent`s and wall-clock `dt`, and read back board bytes, events
-//! and stats.
-
 pub mod board;
 pub mod events;
 pub mod finesse;

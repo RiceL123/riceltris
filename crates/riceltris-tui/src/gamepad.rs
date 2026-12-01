@@ -1,9 +1,5 @@
-//! Gamepad input. Linux: reads evdev devices directly (hot-plug via periodic
-//! rescans). Other platforms: no gamepad support yet.
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PadEvent {
-    /// Stable per-connection index, used to keep source ids distinct.
     pub pad: usize,
     pub button: &'static str,
     pub pressed: bool,
@@ -36,28 +32,31 @@ mod linux {
     use std::time::{Duration, Instant};
 
     const RESCAN: Duration = Duration::from_secs(2);
-    const PRESS: f32 = 0.5;
-    const RELEASE: f32 = 0.35;
+    const ANALOG_PRESS: f32 = 0.5;
+    const ANALOG_RELEASE: f32 = 0.35;
 
-    fn button_name(code: u16) -> Option<&'static str> {
+    const KEY_AUTOREPEAT: i32 = 2;
+    const KEY_DOWN: i32 = 1;
+
+    fn button_name(code: KeyCode) -> Option<&'static str> {
         Some(match code {
-            0x130 => "A",
-            0x131 => "B",
-            0x133 => "X",
-            0x134 => "Y",
-            0x136 => "LB",
-            0x137 => "RB",
-            0x138 => "LT",
-            0x139 => "RT",
-            0x13a => "Back",
-            0x13b => "Start",
-            0x13c => "Guide",
-            0x13d => "LS",
-            0x13e => "RS",
-            0x220 => "DpadUp",
-            0x221 => "DpadDown",
-            0x222 => "DpadLeft",
-            0x223 => "DpadRight",
+            KeyCode::BTN_SOUTH => "A",
+            KeyCode::BTN_EAST => "B",
+            KeyCode::BTN_NORTH => "X",
+            KeyCode::BTN_WEST => "Y",
+            KeyCode::BTN_TL => "LB",
+            KeyCode::BTN_TR => "RB",
+            KeyCode::BTN_TL2 => "LT",
+            KeyCode::BTN_TR2 => "RT",
+            KeyCode::BTN_SELECT => "Back",
+            KeyCode::BTN_START => "Start",
+            KeyCode::BTN_MODE => "Guide",
+            KeyCode::BTN_THUMBL => "LS",
+            KeyCode::BTN_THUMBR => "RS",
+            KeyCode::BTN_DPAD_UP => "DpadUp",
+            KeyCode::BTN_DPAD_DOWN => "DpadDown",
+            KeyCode::BTN_DPAD_LEFT => "DpadLeft",
+            KeyCode::BTN_DPAD_RIGHT => "DpadRight",
             _ => return None,
         })
     }
@@ -69,13 +68,11 @@ mod linux {
     }
 
     impl Range {
-        /// -1..1 for sticks.
         fn centered(self, v: i32) -> f32 {
             let mid = (self.min + self.max) / 2.0;
             let half = ((self.max - self.min) / 2.0).max(1.0);
             (v as f32 - mid) / half
         }
-        /// 0..1 for triggers.
         fn unit(self, v: i32) -> f32 {
             (v as f32 - self.min) / (self.max - self.min).max(1.0)
         }
@@ -86,7 +83,7 @@ mod linux {
         path: PathBuf,
         dev: Device,
         name: String,
-        ranges: HashMap<u16, Range>,
+        ranges: HashMap<AbsoluteAxisCode, Range>,
         virt: HashMap<&'static str, bool>,
     }
 
@@ -98,39 +95,38 @@ mod linux {
             }
         }
 
-        /// Analog value with hysteresis -> virtual button.
         fn analog(&mut self, button: &'static str, amount: f32, out: &mut Vec<PadEvent>) {
             let held = self.virt.get(button).copied().unwrap_or(false);
-            if !held && amount > PRESS {
+            if !held && amount > ANALOG_PRESS {
                 self.set(button, true, out);
-            } else if held && amount < RELEASE {
+            } else if held && amount < ANALOG_RELEASE {
                 self.set(button, false, out);
             }
         }
 
-        fn handle_abs(&mut self, axis: u16, v: i32, out: &mut Vec<PadEvent>) {
+        fn handle_abs(&mut self, axis: AbsoluteAxisCode, v: i32, out: &mut Vec<PadEvent>) {
             let r = self.ranges.get(&axis).copied().unwrap_or(Range { min: -1.0, max: 1.0 });
             match axis {
-                0x10 => {
+                AbsoluteAxisCode::ABS_HAT0X => {
                     self.set("DpadLeft", v < 0, out);
                     self.set("DpadRight", v > 0, out);
                 }
-                0x11 => {
+                AbsoluteAxisCode::ABS_HAT0Y => {
                     self.set("DpadUp", v < 0, out);
                     self.set("DpadDown", v > 0, out);
                 }
-                0x00 => {
+                AbsoluteAxisCode::ABS_X => {
                     let n = r.centered(v);
                     self.analog("LStickLeft", -n, out);
                     self.analog("LStickRight", n, out);
                 }
-                0x01 => {
+                AbsoluteAxisCode::ABS_Y => {
                     let n = r.centered(v);
                     self.analog("LStickUp", -n, out);
                     self.analog("LStickDown", n, out);
                 }
-                0x02 => self.analog("LT", r.unit(v), out),
-                0x05 => self.analog("RT", r.unit(v), out),
+                AbsoluteAxisCode::ABS_Z => self.analog("LT", r.unit(v), out),
+                AbsoluteAxisCode::ABS_RZ => self.analog("RT", r.unit(v), out),
                 _ => {}
             }
         }
@@ -167,15 +163,14 @@ mod linux {
                     continue;
                 }
                 let Ok(dev) = Device::open(&path) else { continue };
-                let is_pad = dev.supported_keys().is_some_and(|k| k.contains(KeyCode::new(0x130)));
+                let is_pad = dev.supported_keys().is_some_and(|k| k.contains(KeyCode::BTN_SOUTH));
                 if !is_pad || dev.set_nonblocking(true).is_err() {
                     continue;
                 }
                 let mut ranges = HashMap::new();
                 if let Ok(infos) = dev.get_absinfo() {
                     for (code, info) in infos {
-                        let AbsoluteAxisCode(c) = code;
-                        ranges.insert(c, Range { min: info.minimum() as f32, max: info.maximum() as f32 });
+                        ranges.insert(code, Range { min: info.minimum() as f32, max: info.maximum() as f32 });
                     }
                 }
                 let name = dev.name().unwrap_or("Gamepad").to_string();
@@ -201,12 +196,12 @@ mod linux {
                 };
                 for ev in events {
                     match ev.destructure() {
-                        EventSummary::Key(_, KeyCode(code), value) if value != 2 => {
+                        EventSummary::Key(_, code, value) if value != KEY_AUTOREPEAT => {
                             if let Some(name) = button_name(code) {
-                                pad.set(name, value == 1, out);
+                                pad.set(name, value == KEY_DOWN, out);
                             }
                         }
-                        EventSummary::AbsoluteAxis(_, AbsoluteAxisCode(axis), value) => {
+                        EventSummary::AbsoluteAxis(_, axis, value) => {
                             pad.handle_abs(axis, value, out);
                         }
                         _ => {}

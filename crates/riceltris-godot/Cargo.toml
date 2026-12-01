@@ -14,5 +14,4 @@ riceltris-bot = { path = "../riceltris-bot" }
 godot = { workspace = true, features = ["api-4-4"] }
 
 [features]
-# Enable for the web export: cargo +nightly build -p riceltris-godot --features web ...
 web = ["godot/experimental-wasm", "godot/experimental-wasm-nothreads", "godot/lazy-function-tables"]
