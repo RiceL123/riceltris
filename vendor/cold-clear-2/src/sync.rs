@@ -20,7 +20,7 @@ impl BotSyncronizer {
             state: Mutex::new(State {
                 stats: Default::default(),
                 last_advance: Instant::now(),
-                node_limit: if node_limit == 0 { u64::MAX } else { node_limit },
+                node_limit: crate::effective_node_limit(node_limit),
                 start: Instant::now(),
                 nodes_since_start: 0,
             }),

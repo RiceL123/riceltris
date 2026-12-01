@@ -7,6 +7,7 @@
 
 use godot::prelude::*;
 use riceltris_bot::{BotConfig, BotPlayer};
+use riceltris_core::replay::{Playback, Replay};
 use riceltris_core::{
     ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, PieceKind, SoundEvent, Spin,
 };
@@ -28,7 +29,14 @@ pub struct RiceltrisGame {
     bot_pps: f64,
     bot_think_ms: f64,
     bot_config: BotConfig,
+    /// Watching a replay: the live game and bot are parked in `saved`.
+    replay: Option<ReplayState>,
     base: Base<RefCounted>,
+}
+
+struct ReplayState {
+    pb: Playback,
+    saved: (Game, Option<BotPlayer>),
 }
 
 #[godot_api]
@@ -43,6 +51,7 @@ impl IRefCounted for RiceltrisGame {
             bot_pps: 1.5,
             bot_think_ms: 0.0,
             bot_config: BotConfig::default(),
+            replay: None,
             base,
         }
     }
@@ -107,6 +116,11 @@ fn event_dict(ev: &GameEvent) -> VarDictionary {
         GameEvent::Countdown(n) => d.set("count", *n as i64),
         GameEvent::GarbageReceived { lines } => d.set("lines", *lines as i64),
         GameEvent::Started | GameEvent::Restarted | GameEvent::Finished | GameEvent::TopOut => {}
+    }
+    // Sound to play for this event (see `sound_pcm`).
+    if let Some(cue) = riceltris_core::sfx::cue(ev) {
+        d.set("cue", cue.name);
+        d.set("variant", cue.variant as i64);
     }
     d
 }
@@ -173,6 +187,25 @@ impl RiceltrisGame {
         self.collect();
     }
 
+    /// The second board: the replay's opponent, or the live bot's game.
+    fn opp(&self) -> Option<&Game> {
+        match &self.replay {
+            Some(r) => r.pb.opponent.as_ref(),
+            None => self.bot.as_ref().map(|b| &b.game),
+        }
+    }
+
+    /// Shows the playback state (copies its games out, moving their events).
+    fn sync_replay(&mut self) {
+        let Some(r) = &mut self.replay else { return };
+        self.game = r.pb.game.clone();
+        r.pb.game.drain_events().for_each(drop);
+        if let Some(o) = &mut r.pb.opponent {
+            self.bot_events.extend(o.drain_events());
+        }
+        self.collect();
+    }
+
     fn apply_bot_config(&mut self) {
         let config = self.bot_config.clone();
         if let Some(bot) = &mut self.bot {
@@ -203,6 +236,7 @@ impl RiceltrisGame {
     /// Handling set via set_handling carries over.
     #[func]
     fn reset(&mut self, seed: i64, mode: i32, goal: i32) {
+        self.stop_replay();
         let mut config = self.game.config().clone();
         config.mode = mode_from(mode, goal);
         self.game = Game::new(config, seed as u64);
@@ -223,6 +257,11 @@ impl RiceltrisGame {
     /// Advance by `dt` seconds (pass `_process` delta straight through).
     #[func]
     fn tick(&mut self, dt: f64) {
+        if let Some(r) = &mut self.replay {
+            r.pb.advance(dt);
+            self.sync_replay();
+            return;
+        }
         self.game.tick(dt);
         self.collect();
         self.step_versus(dt);
@@ -231,6 +270,9 @@ impl RiceltrisGame {
     /// `action` is the `GameAction` discriminant (0 = MoveLeft ... 8 = Restart).
     #[func]
     fn push_input(&mut self, action: i32, pressed: bool, source_id: i32) {
+        if self.replay.is_some() {
+            return;
+        }
         let Some(action) = u8::try_from(action).ok().and_then(GameAction::from_u8) else {
             godot_warn!("riceltris: unknown action {action}");
             return;
@@ -282,7 +324,7 @@ impl RiceltrisGame {
             "state" => state_name(g.state()),
             "countdown" => g.countdown().map_or(0, |n| n as i64),
             "mode_name" => g.config().mode.name().as_str(),
-            "versus" => self.bot.is_some(),
+            "versus" => self.opp().is_some(),
             "progress" => done,
             "goal" => goal,
             "time_ms" => s.elapsed_ms,
@@ -313,10 +355,52 @@ impl RiceltrisGame {
     /// Cold Clear's graph data (empty outside versus).
     #[func]
     fn get_bot_history(&self) -> PackedFloat32Array {
-        self.bot.as_ref().map_or_else(PackedFloat32Array::new, |b| history_array(b.game.history()))
+        self.opp().map_or_else(PackedFloat32Array::new, |g| history_array(g.history()))
     }
 
     // ---------------------------------------------------------------- Cold Clear
+
+    /// A sound cue as mono 16-bit little-endian PCM at `SFX_RATE` Hz (for an
+    /// AudioStreamWAV). Names come from the "cue" key of events.
+    #[func]
+    fn sound_pcm(name: GString, variant: i32) -> PackedByteArray {
+        let samples = riceltris_core::sfx::render(&name.to_string(), variant.max(0) as u32);
+        PackedByteArray::from(riceltris_core::sfx::to_s16le(&samples, 1.0).as_slice())
+    }
+
+    /// Which cue a sound-pack file (name without extension) replaces:
+    /// [cue, variant] with variant "" = every variant; [] if not a known name.
+    #[func]
+    fn sound_file_cue(stem: GString) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        if let Some((cue, variant)) = riceltris_core::sfx::cue_for_file(&stem.to_string()) {
+            out.push(cue);
+            out.push(variant.map(|v| v.to_string()).unwrap_or_default().as_str());
+        }
+        out
+    }
+
+    /// Tile rectangles of an image skin (Jstris 9:1 or TETR.IO legacy 12.4:1),
+    /// indexed by board byte: 0 ghost, 1..7 pieces, 8 garbage; a zero-size
+    /// rect where the skin has none. `format` / `order` "" = detect / default.
+    /// Empty if the layout can't be determined.
+    #[func]
+    fn skin_rects(width: i32, height: i32, format: GString, order: GString) -> Array<Rect2i> {
+        use riceltris_core::skin::{SkinFormat, parse_order, tile_rects};
+        let mut out = Array::new();
+        let (w, h) = (width.max(0) as u32, height.max(0) as u32);
+        let format = SkinFormat::from_name(&format.to_string()).or_else(|| SkinFormat::detect(w, h));
+        let Some(format) = format else { return out };
+        let order = parse_order(&order.to_string()).unwrap_or_else(|| format.default_order());
+        for r in tile_rects(format, &order, w, h) {
+            let (x, y, s) = r.unwrap_or((0, 0, 0));
+            out.push(Rect2i::new(Vector2i::new(x as i32, y as i32), Vector2i::new(s as i32, s as i32)));
+        }
+        out
+    }
+
+    #[constant]
+    const SFX_RATE: i32 = riceltris_core::sfx::SAMPLE_RATE as i32;
 
     /// True on the web: the bot runs in a Web Worker that GDScript must relay to.
     #[func]
@@ -344,17 +428,31 @@ impl RiceltrisGame {
         }
     }
 
+    /// GDScript replaced a crashed Cold Clear worker with a fresh one (web only).
+    #[func]
+    fn bot_engine_restarted(&mut self) {
+        let config = self.bot_config.clone();
+        if let Some(bot) = &mut self.bot {
+            bot.engine_restarted(&config);
+        }
+    }
+
     #[func]
     fn get_bot_board_bytes(&self) -> PackedByteArray {
-        self.bot.as_ref().map_or_else(PackedByteArray::new, |b| PackedByteArray::from(b.game.board_bytes().as_slice()))
+        self.opp().map_or_else(PackedByteArray::new, |g| PackedByteArray::from(g.board_bytes().as_slice()))
     }
 
     #[func]
     fn get_bot_stats(&self) -> VarDictionary {
-        let Some(bot) = &self.bot else { return VarDictionary::new() };
-        let s = bot.game.stats();
+        let Some(g) = self.opp() else { return VarDictionary::new() };
+        let bot = self.bot.as_ref().filter(|_| self.replay.is_none());
+        let s = g.stats();
+        let preview: Vec<u8> = g.preview(5).iter().map(|&k| k as u8).collect();
         vdict! {
-            "state" => state_name(bot.game.state()),
+            "state" => state_name(g.state()),
+            "hold" => g.held_piece().map_or(0, |k| k as i64),
+            "hold_used" => g.hold_used(),
+            "next" => &PackedByteArray::from(preview.as_slice()),
             "apm" => s.apm(),
             "pps" => s.pps(),
             "attack" => s.attack as i64,
@@ -362,10 +460,11 @@ impl RiceltrisGame {
             "pieces" => s.pieces as i64,
             "b2b" => s.b2b as i64,
             "combo" => s.combo as i64,
-            "pending" => bot.game.pending_garbage() as i64,
-            "nodes" => bot.last_nodes as i64,
-            "turn_based" => bot.turn_based,
-            "bot_pps" => bot.pps,
+            "pending" => g.pending_garbage() as i64,
+            "nodes" => bot.map_or(0, |b| b.last_nodes as i64),
+            "turn_based" => bot.is_some_and(|b| b.turn_based),
+            "bot_pps" => bot.map_or(0.0, |b| b.pps),
+            "replay" => self.replay.is_some(),
         }
     }
 
@@ -376,6 +475,108 @@ impl RiceltrisGame {
             out.push(&event_dict(&ev).to_variant());
         }
         out
+    }
+
+    // ---------------------------------------------------------------- replays
+
+    /// The round so far as replay text (save it when a round ends).
+    #[func]
+    fn replay_text(&self, unix_time: i64) -> GString {
+        let opp = self.bot.as_ref().map(|b| &b.game);
+        let mut rep = Replay::record(&self.game, opp);
+        rep.set_meta("date", unix_time.to_string());
+        rep.set_meta("result", riceltris_core::replay::result_text(&self.game));
+        rep.set_meta("app", concat!("riceltris-godot ", env!("CARGO_PKG_VERSION")));
+        rep.to_text().as_str().into()
+    }
+
+    /// {"mode", "result", "date", "duration_ms"} for a replay's text, or {"error"}.
+    #[func]
+    fn replay_summary(text: GString) -> VarDictionary {
+        match Replay::from_text(&text.to_string()) {
+            Ok(r) => vdict! {
+                "mode" => r.config.mode.name().as_str(),
+                "result" => r.meta("result").unwrap_or(""),
+                "date" => r.meta("date").and_then(|d| d.parse::<i64>().ok()).unwrap_or(0),
+                "duration_ms" => r.duration_ms(),
+            },
+            Err(e) => vdict! { "error" => e.as_str() },
+        }
+    }
+
+    /// Starts watching a replay; returns "" or an error message.
+    #[func]
+    fn start_replay(&mut self, text: GString) -> GString {
+        let rep = match Replay::from_text(&text.to_string()) {
+            Ok(r) => r,
+            Err(e) => return e.as_str().into(),
+        };
+        self.stop_replay();
+        let pb = Playback::new(rep);
+        let game = std::mem::replace(&mut self.game, pb.game.clone());
+        let bot = self.bot.take();
+        self.events.clear();
+        self.bot_events.clear();
+        self.replay = Some(ReplayState { pb, saved: (game, bot) });
+        GString::new()
+    }
+
+    /// Back to the live game.
+    #[func]
+    fn stop_replay(&mut self) {
+        if let Some(r) = self.replay.take() {
+            (self.game, self.bot) = r.saved;
+            self.events.clear();
+            self.bot_events.clear();
+        }
+    }
+
+    #[func]
+    fn in_replay(&self) -> bool {
+        self.replay.is_some()
+    }
+
+    /// {"position_ms", "duration_ms", "speed", "paused", "finished"}; empty when not replaying.
+    #[func]
+    fn replay_info(&self) -> VarDictionary {
+        let Some(r) = &self.replay else { return VarDictionary::new() };
+        vdict! {
+            "position_ms" => r.pb.position_ms().min(r.pb.replay.duration_ms()),
+            "duration_ms" => r.pb.replay.duration_ms(),
+            "speed" => r.pb.speed,
+            "paused" => r.pb.paused,
+            "finished" => r.pb.finished(),
+        }
+    }
+
+    /// "pause" (toggles; restarts at the end), "back" / "forward" (5 s),
+    /// "faster" / "slower", "restart".
+    #[func]
+    fn replay_control(&mut self, cmd: GString) {
+        let Some(r) = &mut self.replay else { return };
+        let pb = &mut r.pb;
+        match cmd.to_string().as_str() {
+            "pause" if pb.finished() => {
+                pb.seek(0.0);
+                pb.paused = false;
+            }
+            "pause" => pb.paused = !pb.paused,
+            "back" => pb.seek(pb.position_ms() - 5000.0),
+            "forward" => pb.seek(pb.position_ms() + 5000.0),
+            "faster" => pb.speed = (pb.speed * 2.0).min(16.0),
+            "slower" => pb.speed = (pb.speed / 2.0).max(0.25),
+            "restart" => pb.seek(0.0),
+            _ => return,
+        }
+        self.sync_replay();
+        self.events.clear(); // seeking replays every sound
+    }
+
+    /// Piece randomizer for the next `reset`: 0 = 7-bag, 1 = 14-bag, 2 = random.
+    #[func]
+    fn set_randomizer(&mut self, kind: i32) {
+        let all = riceltris_core::Randomizer::ALL;
+        self.game.config_mut().randomizer = all[kind.clamp(0, all.len() as i32 - 1) as usize];
     }
 
     /// Turn-based (one bot piece per yours) or real-time at `pps`.

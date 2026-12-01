@@ -22,6 +22,18 @@ mod map;
 pub mod movegen;
 mod sync;
 
+/// riceltris: "unlimited" (`node_limit == 0`) still stops after this many nodes
+/// per move. The search tree costs ~150 bytes per node and nothing else bounds
+/// it while the bot waits (turn-based play, a paused game, a hidden browser tab
+/// whose main loop is frozen): left alone it grew until a Web Worker hit the
+/// 4 GB wasm limit and aborted, and the bot never moved again.
+pub const MAX_NODES_PER_MOVE: u64 = 3_000_000;
+
+/// riceltris: the effective per-move node limit for a configured `node_limit`.
+pub fn effective_node_limit(node_limit: u64) -> u64 {
+    if node_limit == 0 { MAX_NODES_PER_MOVE } else { node_limit.min(MAX_NODES_PER_MOVE) }
+}
+
 pub async fn run(
     mut incoming: impl Stream<Item = FrontendMessage> + Unpin,
     mut outgoing: impl Sink<BotMessage, Error = Infallible> + Unpin,
@@ -57,12 +69,15 @@ pub async fn run(
                 waiting_on_first_piece = None;
             }
             FrontendMessage::Suggest => {
-                if let Some((moves, move_info)) = bot.suggest() {
-                    outgoing
-                        .send(BotMessage::Suggestion { moves, move_info })
-                        .await
-                        .unwrap();
-                }
+                // riceltris: always answer (empty when not started) so the
+                // frontend can match replies to requests.
+                let (moves, move_info) = bot.suggest().unwrap_or_else(|| {
+                    (Vec::new(), tbp::MoveInfo { nodes: 0, nps: 0.0, extra: String::new() })
+                });
+                outgoing
+                    .send(BotMessage::Suggestion { moves, move_info })
+                    .await
+                    .unwrap();
             }
             FrontendMessage::Play { mv } => {
                 bot.advance(mv);
@@ -173,14 +188,14 @@ impl InlineBot {
                 self.waiting_on_first_piece = None;
             }
             FrontendMessage::Suggest => {
-                if let Some(bot) = &self.bot {
-                    let moves = bot.suggest();
-                    let secs = self.last_advance.elapsed().as_secs_f64().max(1e-6);
-                    return vec![BotMessage::Suggestion {
-                        moves,
-                        move_info: tbp::MoveInfo { nodes: self.nodes, nps: self.nodes as f64 / secs, extra: String::new() },
-                    }];
-                }
+                // Always answer (empty when not started) so the frontend can
+                // match replies to requests.
+                let moves = self.bot.as_ref().map(|bot| bot.suggest()).unwrap_or_default();
+                let secs = self.last_advance.elapsed().as_secs_f64().max(1e-6);
+                return vec![BotMessage::Suggestion {
+                    moves,
+                    move_info: tbp::MoveInfo { nodes: self.nodes, nps: self.nodes as f64 / secs, extra: String::new() },
+                }];
             }
             FrontendMessage::Play { mv } => {
                 if let Some(bot) = &mut self.bot {
@@ -212,7 +227,7 @@ impl InlineBot {
     /// per-move node limit is reached), so the caller can back off.
     pub fn work(&mut self, budget: std::time::Duration) -> bool {
         let Some(bot) = &self.bot else { return false };
-        let limit = if self.config.node_limit == 0 { u64::MAX } else { self.config.node_limit };
+        let limit = effective_node_limit(self.config.node_limit);
         let t0 = std::time::Instant::now();
         while self.nodes < limit {
             self.nodes += bot.do_work().nodes;
