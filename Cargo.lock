@@ -1946,7 +1946,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "riceltris-bot"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cold-clear-2",
  "enumset",
@@ -1958,7 +1958,7 @@ dependencies = [
 
 [[package]]
 name = "riceltris-cc-worker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cold-clear-2",
  "serde_json",
@@ -1966,11 +1966,11 @@ dependencies = [
 
 [[package]]
 name = "riceltris-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "riceltris-godot"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "godot",
  "riceltris-bot",
@@ -1979,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "riceltris-tui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossterm",
  "evdev",

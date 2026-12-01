@@ -91,7 +91,7 @@ pub fn default_gamepad() -> BTreeMap<String, Vec<String>> {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            mode: "sprint40".into(),
+            mode: "versus".into(),
             randomizer: Randomizer::SevenBag.id().into(),
             das_ms: 100.0,
             arr_ms: 0.0,

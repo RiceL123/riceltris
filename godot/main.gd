@@ -47,7 +47,7 @@ const BOT_PARAMS := [
 
 var game := RiceltrisGame.new()
 var cfg := {
-	"mode": 0, "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0,
+	"mode": 5, "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0,
 	"skin": "", "sound_pack": "", "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
 }
 var bot_params := {}
