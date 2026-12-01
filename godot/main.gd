@@ -128,8 +128,8 @@ func _build_hud() -> void:
 	b.theme = Style.theme()
 	b.text = "Menu"
 	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_stylebox_override("normal", Style.box(Color(Style.RAISED, 0.85), 18, Style.LINE, 1, Vector2(16, 6)))
-	b.add_theme_stylebox_override("hover", Style.box(Style.RAISED.lightened(0.1), 18, Style.LINE, 1, Vector2(16, 6)))
+	b.add_theme_stylebox_override("normal", Style.box(Color(Style.RAISED, 0.85), Style.LINE, 1, Vector2(16, 6)))
+	b.add_theme_stylebox_override("hover", Style.box(Style.RAISED.lightened(0.1), Style.LINE, 1, Vector2(16, 6)))
 	b.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 14)
 	b.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	b.pressed.connect(open_pages)
@@ -373,18 +373,28 @@ func bind(action: String, e: InputEvent) -> void:
 
 
 
-func load_skin() -> void:
-	skin_tex = null
-	skin_src = []
-	queue_redraw()
-	if cfg.skin == "" or cfg.skin.begins_with("builtin:"):
-		_load_builtin_skin(cfg.skin.trim_prefix("builtin:"))
-		return
-	var path: String = SKIN_DIR + "/" + cfg.skin
+func skin_choices() -> Array:
+	var out := []
+	for skin in RiceltrisGame.builtin_skins():
+		out.append("" if skin.name == "Classic" else "builtin:" + skin.name)
+	if DirAccess.dir_exists_absolute(SKIN_DIR):
+		for f in DirAccess.get_files_at(SKIN_DIR):
+			if f.get_extension().to_lower() in ["png", "jpg", "jpeg", "webp"]:
+				out.append(f)
+	return out
+
+
+func skin_data(value: String) -> Dictionary:
+	var name := value.trim_prefix("builtin:")
+	if value == "" or value.begins_with("builtin:"):
+		for skin in RiceltrisGame.builtin_skins():
+			if skin.name == name or (name == "" and skin.name == "Classic"):
+				return {"name": skin.name, "style": skin.style, "colors": Array(skin.colors), "tex": null, "src": []}
+		return {}
+	var path: String = SKIN_DIR + "/" + value
 	var img := Image.load_from_file(path)
 	if img == null:
-		push_warning("skin: can't load %s" % path)
-		return
+		return {"name": value.get_basename(), "error": "can't load the image"}
 	var opts := {"format": "", "order": ""}
 	for line in FileAccess.get_file_as_string(path.get_basename() + ".txt").split("\n"):
 		var kv := line.split("=", true, 1)
@@ -392,18 +402,21 @@ func load_skin() -> void:
 			opts[kv[0].strip_edges()] = kv[1].strip_edges().trim_prefix("\"").trim_suffix("\"")
 	var rects: Array = RiceltrisGame.skin_rects(img.get_width(), img.get_height(), opts.format, opts.order)
 	if rects.is_empty():
-		push_warning("skin %s: %dx%d is not a Jstris (9:1) or TETR.IO (12.4:1) strip" % [cfg.skin, img.get_width(), img.get_height()])
-		return
-	skin_tex = ImageTexture.create_from_image(img)
-	skin_src = rects
+		return {"name": value.get_basename(), "error": "%dx%d isn't a Jstris or TETR.IO strip" % [img.get_width(), img.get_height()]}
+	return {"name": value.get_basename(), "style": "glossy", "colors": Style.PIECES.duplicate(),
+		"tex": ImageTexture.create_from_image(img), "src": rects}
 
 
-func _load_builtin_skin(name: String) -> void:
-	for skin in RiceltrisGame.builtin_skins():
-		if skin.name == name or (name == "" and skin.name == "Classic"):
-			skin_style = skin.style
-			skin_colors = Array(skin.colors)
-			return
+func load_skin() -> void:
+	var d := skin_data(cfg.skin)
+	if d.is_empty() or d.has("error"):
+		push_warning("skin %s: %s" % [cfg.skin, d.get("error", "unknown")])
+		d = skin_data("")
+	skin_style = d.style
+	skin_colors = d.colors
+	skin_tex = d.tex
+	skin_src = d.src
+	queue_redraw()
 
 
 func load_sound_pack() -> void:
@@ -795,63 +808,12 @@ func _text(pos: Vector2, text: String, size: int, color: Color, weight := 500, w
 	draw_string(Style.font(weight), pos, text, align, width, size, color)
 
 
-func _skin_has(k: int) -> bool:
-	return skin_tex != null and k < skin_src.size() and (skin_src[k] as Rect2i).size.x > 0
-
-
 func _block(r: Rect2, k: int, ghost := false, dim := false) -> void:
-	if ghost and _skin_has(0):
-		draw_texture_rect_region(skin_tex, r, skin_src[0])
-		return
-	if _skin_has(k):
-		var tint := Color(1, 1, 1, 0.3) if ghost else (Color(0.45, 0.45, 0.45) if dim else Color.WHITE)
-		draw_texture_rect_region(skin_tex, r, skin_src[k], tint)
-		return
-	var col: Color = skin_colors[8] if dim else skin_colors[k]
-	if ghost:
-		draw_rect(r.grow(-r.size.x * 0.12), Color(col, 0.32), false, maxf(1.0, r.size.x * 0.05))
-		return
-	var inner := r.grow(-maxf(0.5, r.size.x * 0.03))
-	var edge := inner.size.x * 0.16
-	match skin_style:
-		"flat":
-			draw_rect(inner, col)
-		"bevel":
-			draw_rect(inner, col)
-			var p := inner.position
-			var e := inner.end
-			draw_colored_polygon(PackedVector2Array([p, Vector2(e.x, p.y), Vector2(e.x - edge, p.y + edge), p + Vector2(edge, edge), Vector2(p.x + edge, e.y - edge), Vector2(p.x, e.y)]), col.lightened(0.3))
-			draw_colored_polygon(PackedVector2Array([e, Vector2(p.x, e.y), Vector2(p.x + edge, e.y - edge), e - Vector2(edge, edge), Vector2(e.x - edge, p.y + edge), Vector2(e.x, p.y)]), col.darkened(0.3))
-		"outline":
-			draw_rect(inner, Color(col, 0.16))
-			draw_rect(inner.grow(-edge * 0.5), col, false, maxf(1.5, edge))
-		"neon":
-			draw_rect(inner.grow(1), Color(col, 0.25), false, maxf(2.0, edge * 1.4))
-			draw_rect(inner, Color(col, 0.12))
-			draw_rect(inner.grow(-edge * 0.4), col.lightened(0.25), false, maxf(1.2, edge * 0.6))
-		"gem":
-			var c := inner.get_center()
-			var p := inner.position
-			var e := inner.end
-			draw_rect(inner, col.darkened(0.25))
-			draw_colored_polygon(PackedVector2Array([p, Vector2(e.x, p.y), c]), col.lightened(0.25))
-			draw_colored_polygon(PackedVector2Array([p, c, Vector2(p.x, e.y)]), col.lightened(0.05))
-			draw_colored_polygon(PackedVector2Array([Vector2(e.x, p.y), e, c]), col.darkened(0.1))
-			draw_rect(inner.grow(-inner.size.x * 0.24), col)
-		_:
-			draw_rect(inner, col)
-			draw_rect(Rect2(inner.position, Vector2(inner.size.x, inner.size.y * 0.2)), col.lightened(0.22))
-			draw_rect(Rect2(inner.position + Vector2(0, inner.size.y * 0.82), Vector2(inner.size.x, inner.size.y * 0.18)), col.darkened(0.18))
+	Blocks.draw(self, r, k, skin_style, skin_colors, ghost, dim, skin_tex, skin_src)
 
 
 func _mini(kind: int, origin: Vector2, mini: float, dim := false) -> void:
-	var cells := RiceltrisGame.piece_cells(kind)
-	var w := 0
-	for i in range(0, cells.size(), 2):
-		w = maxi(w, cells[i] + 1)
-	var offset := Vector2((4 - w) * mini / 2.0, 0)
-	for i in range(0, cells.size(), 2):
-		_block(Rect2(origin + offset + Vector2(cells[i], cells[i + 1]) * mini, Vector2(mini, mini)), kind, false, dim)
+	Blocks.piece(self, kind, origin, mini, skin_style, skin_colors, dim, skin_tex, skin_src)
 
 
 func _board(bytes: PackedByteArray, pos: Vector2, cell: float, fl: Array) -> Rect2:
@@ -859,7 +821,7 @@ func _board(bytes: PackedByteArray, pos: Vector2, cell: float, fl: Array) -> Rec
 	var h := RiceltrisGame.BOARD_HEIGHT
 	var above := RiceltrisGame.SHOWN_ABOVE
 	var field := Rect2(pos + Vector2(0, above * cell), Vector2(w, h - above) * cell)
-	draw_style_box(Style.box(Style.FIELD, 6, Style.LINE, 2, Vector2.ZERO), field.grow(4))
+	draw_style_box(Style.box(Style.FIELD, Style.LINE, 2, Vector2.ZERO), field.grow(4))
 	var dot := maxf(1.0, cell * 0.06)
 	for gy in range(above + 1, h):
 		for gx in range(1, w):
@@ -915,7 +877,7 @@ func _graph(r: Rect2, name: String, idx: int, decimals: int, min_top: float, fs:
 	max_v = ceilf(max_v * 1.15)
 	var header := fs * 1.4
 	var plot := Rect2(r.position + Vector2(0, header), r.size - Vector2(0, header))
-	draw_style_box(Style.box(Style.SURFACE, 6, Style.LINE, 1, Vector2.ZERO), plot)
+	draw_style_box(Style.box(Style.SURFACE, Style.LINE, 1, Vector2.ZERO), plot)
 	var x := r.position.x
 	var tsize := int(fs * 0.8)
 	_text(Vector2(x, r.position.y + fs), name, tsize, Style.MUTED, 700)
@@ -946,7 +908,7 @@ func _draw_touch() -> void:
 	for tb in touch_buttons:
 		var r: Rect2 = tb[1]
 		var on: bool = tb[0] in held
-		draw_style_box(Style.box(Color(Style.ACCENT, 0.3) if on else Color(Style.RAISED, 0.7), int(r.size.x * 0.24),
+		draw_style_box(Style.box(Color(Style.ACCENT, 0.3) if on else Color(Style.RAISED, 0.7),
 			Style.ACCENT if on else Style.LINE, 2, Vector2.ZERO), r)
 		var c := r.get_center()
 		var a := r.size.x * 0.2
@@ -973,7 +935,7 @@ func _draw_replay_bar(vp: Vector2, fs: int) -> void:
 	var state := "Paused" if info.paused else ("Finished" if info.finished else "Replay")
 	var w := minf(vp.x - 24, fs * 30.0)
 	var r := Rect2((vp.x - w) / 2, 12, w, fs * 2.8)
-	draw_style_box(Style.box(Color(Style.SURFACE, 0.94), 12, Style.LINE, 1, Vector2.ZERO), r)
+	draw_style_box(Style.box(Color(Style.SURFACE, 0.94), Style.LINE, 1, Vector2.ZERO), r)
 	var k: float = info.position_ms / maxf(1.0, info.duration_ms)
 	draw_rect(Rect2(r.position.x + 12, r.end.y - 8, (r.size.x - 24) * k, 3), Style.ACCENT)
 	draw_rect(Rect2(r.position.x + 12 + (r.size.x - 24) * k, r.end.y - 8, (r.size.x - 24) * (1.0 - k), 3), Style.LINE)

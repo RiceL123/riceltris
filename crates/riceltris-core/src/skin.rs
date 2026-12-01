@@ -17,6 +17,7 @@ pub enum BlockStyle {
     Outline,
     Neon,
     Gem,
+    Rounded,
 }
 
 impl BlockStyle {
@@ -28,6 +29,7 @@ impl BlockStyle {
             BlockStyle::Outline => "outline",
             BlockStyle::Neon => "neon",
             BlockStyle::Gem => "gem",
+            BlockStyle::Rounded => "rounded",
         }
     }
 }
@@ -64,6 +66,11 @@ pub const BUILTIN: &[BuiltinSkin] = &[
         name: "Mono",
         style: BlockStyle::Bevel,
         colors: [0x4a5060, 0xd8dce4, 0xaeb4c0, 0xc3c8d2, 0xeceef2, 0x98a0ae, 0x8790a0, 0xb8bec9, 0x4a5060],
+    },
+    BuiltinSkin {
+        name: "Pebble",
+        style: BlockStyle::Rounded,
+        colors: [0x6f7480, 0x7fd8e0, 0x7d8ff0, 0xf2ad6b, 0xf0d77a, 0x8fd88a, 0xc08ee0, 0xee7d8a, 0x6f7480],
     },
     BuiltinSkin {
         name: "Sunset",

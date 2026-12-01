@@ -31,6 +31,7 @@ var _margin: MarginContainer
 var _scroll: ScrollContainer
 var _page: VBoxContainer
 var _bind_buttons := {}
+var _diagrams: Array = []
 var _bot_steppers := {}
 
 
@@ -127,7 +128,7 @@ func _on_resize() -> void:
 	_margin.add_theme_constant_override("margin_bottom", 40)
 	var compact := narrow()
 	_title.visible = not compact
-	_bar.add_theme_stylebox_override("panel", Style.box(Style.SURFACE, 0, Style.LINE, 0, Vector2(8 if compact else 20, 10)))
+	_bar.add_theme_stylebox_override("panel", Style.box(Style.SURFACE, Style.LINE, 0, Vector2(8 if compact else 20, 10)))
 	for tab in _nav:
 		var b: Button = _nav[tab]
 		b.add_theme_font_size_override("font_size", 14 if compact else 16)
@@ -183,6 +184,7 @@ func _build() -> void:
 		_margin.remove_child(_page)
 		_page.queue_free()
 	_bind_buttons = {}
+	_diagrams = []
 	_bot_steppers = {}
 	_page = VBoxContainer.new()
 	_page.add_theme_constant_override("separation", 14)
@@ -248,7 +250,7 @@ func _card(title: String, sub: String, tint: Color, on_press: Callable, highligh
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(0, 96)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var normal := Style.box(Style.RAISED, 12, tint, 0, Vector2(20, 16))
+	var normal := Style.box(Style.RAISED, tint, 0, Vector2(20, 16))
 	normal.border_width_left = 6
 	if highlight:
 		normal.border_width_top = 1
@@ -259,7 +261,7 @@ func _card(title: String, sub: String, tint: Color, on_press: Callable, highligh
 	b.add_theme_stylebox_override("normal", normal)
 	b.add_theme_stylebox_override("hover", hover)
 	b.add_theme_stylebox_override("pressed", hover)
-	b.add_theme_stylebox_override("focus", Style.box(Color(0, 0, 0, 0), 12, Style.ACCENT, 2))
+	b.add_theme_stylebox_override("focus", Style.box(Color(0, 0, 0, 0), Style.ACCENT, 2))
 	b.pressed.connect(on_press)
 	var vb := VBoxContainer.new()
 	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -288,7 +290,7 @@ func _build_replays() -> void:
 		return
 	for e in entries:
 		var row := PanelContainer.new()
-		row.add_theme_stylebox_override("panel", Style.box(Style.RAISED, 12, Style.LINE, 0, Vector2(18, 12)))
+		row.add_theme_stylebox_override("panel", Style.box(Style.RAISED, Style.LINE, 0, Vector2(18, 12)))
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 10)
 		row.add_child(h)
@@ -385,6 +387,16 @@ func _build_handling(body: Control) -> void:
 
 
 func _build_controls(body: Control) -> void:
+	var diagrams := BoxContainer.new()
+	diagrams.vertical = narrow()
+	diagrams.add_theme_constant_override("separation", 18)
+	body.add_child(diagrams)
+	var keyboard := InputDiagram.new(false)
+	var controller := InputDiagram.new(true)
+	keyboard.size_flags_stretch_ratio = 1.6
+	diagrams.add_child(keyboard)
+	diagrams.add_child(controller)
+	_diagrams = [keyboard, controller]
 	var g := GridContainer.new()
 	g.columns = 4
 	g.add_theme_constant_override("h_separation", 8)
@@ -393,9 +405,17 @@ func _build_controls(body: Control) -> void:
 	for h in ["", "Keyboard", "Controller", ""]:
 		g.add_child(Style.label(h, 13, Style.MUTED, 700))
 	for action in app.ACTION_ORDER:
+		var name_row := HBoxContainer.new()
+		name_row.add_theme_constant_override("separation", 10)
+		var chip := ColorRect.new()
+		chip.color = InputDiagram.ACTION_COLORS[action]
+		chip.custom_minimum_size = Vector2(12, 12)
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		name_row.add_child(chip)
 		var l := Style.label(app.ACTION_LABELS[action], 16, Style.TEXT, 600)
 		l.custom_minimum_size.x = 110
-		g.add_child(l)
+		name_row.add_child(l)
+		g.add_child(name_row)
 		for kind in ["key", "pad"]:
 			var b := Button.new()
 			b.custom_minimum_size.x = 120 if narrow() else 200
@@ -405,6 +425,10 @@ func _build_controls(body: Control) -> void:
 				capture_action = action
 				capture_kind = kind
 				_refresh_binds())
+			for sig in [b.mouse_entered, b.focus_entered]:
+				sig.connect(func(): _highlight(action))
+			for sig in [b.mouse_exited, b.focus_exited]:
+				sig.connect(func(): _highlight(capture_action))
 			g.add_child(b)
 			_bind_buttons[action + ":" + kind] = b
 		var c := Button.new()
@@ -426,7 +450,14 @@ func _build_controls(body: Control) -> void:
 	_refresh_binds()
 
 
+func _highlight(action: String) -> void:
+	for d in _diagrams:
+		if is_instance_valid(d):
+			d.set_focus_action(action)
+
+
 func _refresh_binds() -> void:
+	_highlight(capture_action)
 	for action in app.ACTION_ORDER:
 		for kind in ["key", "pad"]:
 			var key: String = action + ":" + kind
@@ -509,10 +540,7 @@ func _build_sound_skin(body: Control) -> void:
 	_row(g, "Sounds", _choice(voices, app.SOUND_DIR, true, "sound_pack", func():
 		app.load_sound_pack()
 		app.play_cue("line_clear", 4)), "or your own pack: harddrop.ogg, ...")
-	var skins := []
-	for sk in RiceltrisGame.builtin_skins():
-		skins.append([sk.name, "" if sk.name == "Classic" else "builtin:" + sk.name])
-	_row(g, "Skin", _choice(skins, app.SKIN_DIR, false, "skin", func(): app.load_skin()), "or a Jstris / TETR.IO image")
+	_skin_grid(body)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	body.add_child(row)
@@ -527,6 +555,54 @@ func _build_sound_skin(body: Control) -> void:
 				DirAccess.make_dir_recursive_absolute(pair[1])
 				OS.shell_open(ProjectSettings.globalize_path(pair[1])))
 		row.add_child(b)
+
+
+func _skin_grid(body: Control) -> void:
+	_section("Skin", body)
+	var grid := GridContainer.new()
+	grid.columns = 2 if narrow() else 4
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	body.add_child(grid)
+	for value in app.skin_choices():
+		grid.add_child(_skin_card(value, app.skin_data(value), value == app.cfg.skin))
+
+
+func _skin_card(value: String, d: Dictionary, selected: bool) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(0, 128)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var normal := Style.box(Style.RAISED, Style.ACCENT if selected else Style.LINE, 2 if selected else 1)
+	var hover := Style.box(Style.RAISED.lightened(0.06), Style.ACCENT if selected else Style.MUTED, 2 if selected else 1)
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("pressed", hover)
+	b.add_theme_stylebox_override("focus", Style.box(Color(0, 0, 0, 0), Style.TEXT, 2))
+	b.tooltip_text = d.get("error", "")
+	b.pressed.connect(func():
+		app.set_setting("skin", value)
+		app.load_skin()
+		var scroll := _scroll.scroll_vertical
+		_build()
+		_scroll.set_deferred("scroll_vertical", scroll))
+	var preview := Control.new()
+	preview.set_anchors_preset(Control.PRESET_FULL_RECT)
+	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview.draw.connect(func():
+		if d.has("error"):
+			preview.draw_string(Style.font(500), Vector2(14, 40), "Unreadable", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Style.BAD)
+		else:
+			var cell := floorf(minf(22.0, (preview.size.x - 28) / 9.0))
+			Blocks.piece(preview, 6, Vector2(14, 14), cell, d.style, d.colors, false, d.tex, d.src)
+			Blocks.draw(preview, Rect2(Vector2(14 + 5 * cell, 14 + cell), Vector2(cell, cell)), 6, d.style, d.colors, true, false, d.tex, d.src)
+			for i in 8:
+				var k := i + 1 if i < 7 else 8
+				Blocks.draw(preview, Rect2(Vector2(14 + i * cell, 22 + 2 * cell), Vector2(cell, cell)) , k, d.style, d.colors, false, false, d.tex, d.src)
+		preview.draw_string(Style.font(700), Vector2(14, preview.size.y - 14), d.get("name", value), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Style.TEXT)
+		if selected:
+			preview.draw_string(Style.font(700), Vector2(0, preview.size.y - 14), "IN USE", HORIZONTAL_ALIGNMENT_RIGHT, preview.size.x - 14, 12, Style.ACCENT))
+	b.add_child(preview)
+	return b
 
 
 func _choice(builtins: Array, dir: String, dirs: bool, key: String, on_change: Callable) -> OptionButton:
@@ -576,7 +652,7 @@ func _build_about() -> void:
 	langs.add_theme_constant_override("separation", 8)
 	for l in a.languages:
 		var chip := PanelContainer.new()
-		chip.add_theme_stylebox_override("panel", Style.box(Style.RAISED, 14, Style.LINE, 1, Vector2(14, 6)))
+		chip.add_theme_stylebox_override("panel", Style.box(Style.RAISED, Style.LINE, 1, Vector2(14, 6)))
 		chip.add_child(Style.label(l, 15, Style.TEXT, 600))
 		langs.add_child(chip)
 	_page.add_child(langs)
@@ -591,7 +667,7 @@ func _build_about() -> void:
 func _credit_card(c: Dictionary, big: bool) -> Control:
 	var p := PanelContainer.new()
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	p.add_theme_stylebox_override("panel", Style.box(Style.RAISED, 12, Style.ACCENT if big else Style.LINE, 1, Vector2(18, 14)))
+	p.add_theme_stylebox_override("panel", Style.box(Style.RAISED, Style.ACCENT if big else Style.LINE, 1, Vector2(18, 14)))
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 4)
 	p.add_child(vb)

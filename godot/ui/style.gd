@@ -33,17 +33,16 @@ static func font(weight := 500) -> Font:
 	return f
 
 
-static func box(bg: Color, radius := 10, border := Color(0, 0, 0, 0), border_w := 0, pad := Vector2(14, 8)) -> StyleBoxFlat:
+static func box(bg: Color, border := Color(0, 0, 0, 0), border_w := 0, pad := Vector2(14, 8)) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
-	s.set_corner_radius_all(radius)
 	s.border_color = border
 	s.set_border_width_all(border_w)
 	s.content_margin_left = pad.x
 	s.content_margin_right = pad.x
 	s.content_margin_top = pad.y
 	s.content_margin_bottom = pad.y
-	s.anti_aliasing = true
+	s.anti_aliasing = false
 	return s
 
 
@@ -57,7 +56,7 @@ static func theme() -> Theme:
 		t.set_stylebox("hover", cls, box(RAISED.lightened(0.08)))
 		t.set_stylebox("pressed", cls, box(ACCENT))
 		t.set_stylebox("disabled", cls, box(SURFACE))
-		t.set_stylebox("focus", cls, box(Color(0, 0, 0, 0), 10, ACCENT, 2))
+		t.set_stylebox("focus", cls, box(Color(0, 0, 0, 0), ACCENT, 2))
 		t.set_color("font_color", cls, TEXT)
 		t.set_color("font_hover_color", cls, TEXT)
 		t.set_color("font_focus_color", cls, TEXT)
@@ -70,15 +69,15 @@ static func theme() -> Theme:
 	t.set_stylebox("hover_pressed", "CheckButton", box(Color(0, 0, 0, 0)))
 	t.set_color("font_pressed_color", "CheckButton", TEXT)
 	t.set_color("font_hover_pressed_color", "CheckButton", TEXT)
-	t.set_stylebox("panel", "PopupMenu", box(RAISED, 8, LINE, 1, Vector2(6, 6)))
+	t.set_stylebox("panel", "PopupMenu", box(RAISED, LINE, 1, Vector2(6, 6)))
 	t.set_color("font_color", "PopupMenu", TEXT)
 	t.set_color("font_hover_color", "PopupMenu", ACCENT)
-	t.set_stylebox("hover", "PopupMenu", box(SURFACE, 6))
-	t.set_stylebox("panel", "PanelContainer", box(SURFACE, 14, LINE, 1, Vector2(22, 18)))
-	t.set_stylebox("scroll", "VScrollBar", box(Color(0, 0, 0, 0), 4, Color(0, 0, 0, 0), 0, Vector2(3, 0)))
-	t.set_stylebox("grabber", "VScrollBar", box(LINE, 4, Color(0, 0, 0, 0), 0, Vector2(3, 0)))
-	t.set_stylebox("grabber_highlight", "VScrollBar", box(MUTED, 4, Color(0, 0, 0, 0), 0, Vector2(3, 0)))
-	t.set_stylebox("grabber_pressed", "VScrollBar", box(ACCENT, 4, Color(0, 0, 0, 0), 0, Vector2(3, 0)))
+	t.set_stylebox("hover", "PopupMenu", box(SURFACE))
+	t.set_stylebox("panel", "PanelContainer", box(SURFACE, LINE, 1, Vector2(22, 18)))
+	t.set_stylebox("scroll", "VScrollBar", box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, Vector2(3, 0)))
+	t.set_stylebox("grabber", "VScrollBar", box(LINE, Color(0, 0, 0, 0), 0, Vector2(3, 0)))
+	t.set_stylebox("grabber_highlight", "VScrollBar", box(MUTED, Color(0, 0, 0, 0), 0, Vector2(3, 0)))
+	t.set_stylebox("grabber_pressed", "VScrollBar", box(ACCENT, Color(0, 0, 0, 0), 0, Vector2(3, 0)))
 	t.set_color("default_color", "RichTextLabel", TEXT)
 	t.set_font("bold_font", "RichTextLabel", font(700))
 	t.set_font("normal_font", "RichTextLabel", font(400))
