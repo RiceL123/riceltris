@@ -1,9 +1,3 @@
-//! Minimum-input search for finesse fault detection.
-//!
-//! The optimum is searched on an empty board from the spawn position using taps,
-//! DAS-to-wall and the three rotations (each costs one input). Placements are
-//! compared by footprint, so equivalent S/Z/I orientations match.
-
 use crate::board::WIDTH;
 use crate::piece::{ActivePiece, PieceKind, kicks};
 use std::collections::VecDeque;
@@ -22,8 +16,6 @@ fn in_bounds(kind: PieceKind, rot: u8, x: i32) -> bool {
     kind.cells(rot).iter().all(|&(cx, _)| (0..WIDTH as i32).contains(&(cx + x)))
 }
 
-/// Fewest inputs that place `piece` (its final rotation and column), or `None`
-/// if it isn't reachable by moving at the top and hard dropping.
 pub fn min_inputs(piece: &ActivePiece) -> Option<u32> {
     let kind = piece.kind;
     let target = footprint(kind, piece.rot, piece.x);
@@ -94,7 +86,6 @@ mod tests {
 
     #[test]
     fn s_vertical_orientations_are_equivalent() {
-        // S rotated right at x and rotated left at x+1 occupy the same cells.
         let a = min_inputs(&at(PieceKind::S, 1, 3)).unwrap();
         let b = min_inputs(&at(PieceKind::S, 3, 4)).unwrap();
         assert_eq!(a, b);

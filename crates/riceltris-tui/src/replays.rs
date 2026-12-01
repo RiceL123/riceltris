@@ -1,14 +1,9 @@
-//! Replay files: every finished round is saved to
-//! `$XDG_DATA_HOME/riceltris/replays/` (default `~/.local/share/...`) as a
-//! `.rrp` text file (see `riceltris_core::replay`).
-
 use std::path::{Path, PathBuf};
 
-use riceltris_core::replay::Replay;
 use riceltris_core::Game;
+use riceltris_core::replay::{Replay, result_text};
 
-/// Oldest replays beyond this many are deleted.
-const KEEP: usize = 200;
+const MAX_REPLAYS: usize = 200;
 
 pub fn dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
@@ -18,12 +13,13 @@ pub fn dir() -> Option<PathBuf> {
     Some(base.join("riceltris").join("replays"))
 }
 
-pub use riceltris_core::replay::{fmt_time, result_text};
-
-/// UTC "YYYY-MM-DD HH:MM" from Unix seconds (civil-from-days, no deps).
 pub fn fmt_date(secs: u64) -> String {
-    let days = (secs / 86_400) as i64;
+    let (y, mo, d) = civil_from_days((secs / 86_400) as i64);
     let (h, m) = (secs / 3600 % 24, secs / 60 % 60);
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}")
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -33,10 +29,9 @@ pub fn fmt_date(secs: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let mo = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + (mo <= 2) as i64;
-    format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}")
+    (y, mo, d)
 }
 
-/// "just now", "5 min ago", "3 h ago", "2 days ago", else the UTC date.
 pub fn fmt_ago(secs: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let d = now.saturating_sub(secs);
@@ -49,7 +44,6 @@ pub fn fmt_ago(secs: u64) -> String {
     }
 }
 
-/// Saves the round that just ended; returns the file written.
 pub fn save(game: &Game, opponent: Option<&Game>) -> Result<PathBuf, String> {
     let dir = dir().ok_or("no home directory")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
@@ -68,20 +62,17 @@ pub fn save(game: &Game, opponent: Option<&Game>) -> Result<PathBuf, String> {
         path = dir.join(format!("{date}-{slug}-{n}.rrp"));
     }
     std::fs::write(&path, rep.to_text()).map_err(|e| format!("could not save replay: {e}"))?;
-    prune(&dir);
+    prune(&dir)?;
     Ok(path)
 }
 
-fn prune(dir: &Path) {
-    let mut files = list_paths(dir);
-    while files.len() > KEEP {
-        if let Some(p) = files.pop() {
-            let _ = std::fs::remove_file(p);
-        }
+fn prune(dir: &Path) -> Result<(), String> {
+    for old in list_paths(dir).iter().skip(MAX_REPLAYS) {
+        std::fs::remove_file(old).map_err(|e| format!("could not delete old replay {}: {e}", old.display()))?;
     }
+    Ok(())
 }
 
-/// Replay files, newest first.
 fn list_paths(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
@@ -101,7 +92,6 @@ pub struct Entry {
     pub date: String,
 }
 
-/// Saved replays, newest first (unreadable files skipped).
 pub fn list() -> Vec<Entry> {
     let Some(dir) = dir() else { return Vec::new() };
     list_paths(&dir)
@@ -126,6 +116,7 @@ pub fn load(path: &Path) -> Result<Replay, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use riceltris_core::replay::fmt_time;
 
     #[test]
     fn dates_format() {

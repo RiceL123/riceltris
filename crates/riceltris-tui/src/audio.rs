@@ -1,125 +1,76 @@
-//! Sound for the terminal frontend without linking an audio library (which
-//! would break the static Linux release builds): samples come from
-//! `riceltris_core::sfx`, are mixed on a thread and streamed as raw PCM to
-//! whichever system player exists (PipeWire `pw-cat`, ALSA `aplay`,
-//! PulseAudio `paplay`). macOS plays each cue with `afplay`. Windows: silent.
-//!
-//! Sound packs: `~/.config/riceltris/sounds/PACK/` holding audio files (wav,
-//! ogg, mp3, flac) named after the sound they replace, TETR.IO PLUS style:
-//! `harddrop.ogg`, `clearquad.wav`, `combo_5.mp3`, ... (see
-//! `riceltris_core::sfx::cue_for_file`). Sounds a pack lacks stay built in.
-
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
-use std::process::{Child, Command, Stdio};
+use std::f64::consts::PI;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use riceltris_core::sfx::{self, Cue, SAMPLE_RATE};
 
-/// Samples queued ahead of real time: enough to ride out scheduling jitter,
-/// small enough that sounds feel immediate.
-const LEAD: Duration = Duration::from_millis(40);
-const CHUNK: usize = SAMPLE_RATE as usize / 200; // 5 ms
+pub use output::UNAVAILABLE_HINT;
 
-#[allow(dead_code)] // `Stream` is unused on macOS/Windows, `Files` off macOS
-enum Backend {
-    /// Mixer thread streaming to a raw-PCM player.
-    Stream(Sender<Arc<Vec<f32>>>),
-    /// One `afplay` per cue (macOS), from WAV files written on first use.
-    Files(std::path::PathBuf),
-    None,
-}
+const SCHEDULE_AHEAD: Duration = Duration::from_millis(40);
+const CHUNK_SAMPLES: usize = SAMPLE_RATE as usize / 200;
+const MAX_SOUND_SECONDS: usize = 10;
+const SINC_ZERO_CROSSINGS: usize = 16;
+
+type Samples = Arc<Vec<f32>>;
 
 pub struct Audio {
-    backend: Backend,
-    /// Current sound pack: (cue name, variant or any) -> mono samples.
-    pack: HashMap<(&'static str, Option<u32>), Arc<Vec<f32>>>,
-    cache: HashMap<Cue, Arc<Vec<f32>>>,
-    /// 0..=1; 0 mutes.
-    pub volume: f32,
-    /// Cues already played this frame (instant ARR can emit many moves at once).
-    frame: HashSet<Cue>,
+    mixer: Option<Sender<Samples>>,
+    pack: HashMap<(&'static str, Option<u32>), Samples>,
+    volume_scaled: HashMap<Cue, Samples>,
+    volume: f32,
+    played_this_frame: HashSet<Cue>,
 }
 
-fn players() -> Vec<Vec<String>> {
-    let rate = SAMPLE_RATE.to_string();
-    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    vec![
-        v(&["pw-cat", "--playback", "--raw", "--format", "s16", "--rate", &rate, "--channels", "1", "--latency", "20ms", "-"]),
-        v(&["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", &rate, "-c", "1", "--buffer-time=40000", "-"]),
-        v(&["paplay", "--raw", "--format=s16le", &format!("--rate={rate}"), "--channels=1", "--latency-msec=30"]),
-    ]
-}
-
-fn spawn_player() -> Option<Child> {
-    for cmd in players() {
-        let child = Command::new(&cmd[0])
-            .args(&cmd[1..])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        let Ok(mut child) = child else { continue };
-        // A player that can't open the device exits at once: try the next one.
-        std::thread::sleep(Duration::from_millis(60));
-        if matches!(child.try_wait(), Ok(None)) {
-            return Some(child);
-        }
-    }
-    None
-}
-
-fn mixer(mut child: Child, rx: Receiver<Arc<Vec<f32>>>) {
-    let Some(mut stdin) = child.stdin.take() else { return };
-    let mut voices: Vec<(Arc<Vec<f32>>, usize)> = Vec::new();
+fn mix(mut out: output::Output, rx: Receiver<Samples>) {
+    let mut voices: Vec<(Samples, usize)> = Vec::new();
     let start = Instant::now();
     let mut written: u64 = 0;
-    let mut buf = vec![0f32; CHUNK];
+    let mut buf = [0f32; CHUNK_SAMPLES];
     loop {
         loop {
             match rx.try_recv() {
                 Ok(s) => voices.push((s, 0)),
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    drop(stdin);
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return;
-                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return,
             }
         }
-        // Stay just ahead of the clock (the pipe would otherwise buffer ~0.7 s).
-        let ahead = Duration::from_secs_f64(written as f64 / SAMPLE_RATE as f64).saturating_sub(start.elapsed());
-        if ahead > LEAD {
-            std::thread::sleep((ahead - LEAD).min(Duration::from_millis(5)));
+        let written_time = Duration::from_secs_f64(written as f64 / SAMPLE_RATE as f64);
+        let ahead = written_time.saturating_sub(start.elapsed());
+        if ahead > SCHEDULE_AHEAD {
+            std::thread::sleep((ahead - SCHEDULE_AHEAD).min(Duration::from_millis(5)));
             continue;
         }
-        // After a stall (suspend, debugger), don't try to catch up with silence.
         if ahead.is_zero() {
             written = (start.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
         }
-        buf.iter_mut().for_each(|s| *s = 0.0);
+        buf.fill(0.0);
         for (samples, pos) in &mut voices {
-            let n = (samples.len() - *pos).min(CHUNK);
-            for i in 0..n {
-                buf[i] += samples[*pos + i];
+            let n = (samples.len() - *pos).min(CHUNK_SAMPLES);
+            for (o, s) in buf.iter_mut().zip(&samples[*pos..*pos + n]) {
+                *o += s;
             }
             *pos += n;
         }
         voices.retain(|(s, p)| *p < s.len());
-        if stdin.write_all(&sfx::to_s16le(&buf, 1.0)).is_err() {
-            return; // player died
+        if out.write(&sfx::to_s16le(&buf, 1.0)).is_err() {
+            return;
         }
-        written += CHUNK as u64;
+        written += CHUNK_SAMPLES as u64;
     }
 }
 
 impl Audio {
     pub fn new(volume: f32) -> Self {
-        let mut a =
-            Self { backend: Backend::None, pack: HashMap::new(), cache: HashMap::new(), volume, frame: HashSet::new() };
+        let mut a = Self {
+            mixer: None,
+            pack: HashMap::new(),
+            volume_scaled: HashMap::new(),
+            volume,
+            played_this_frame: HashSet::new(),
+        };
         if volume > 0.0 {
             a.start();
         }
@@ -127,34 +78,23 @@ impl Audio {
     }
 
     fn start(&mut self) {
-        if !matches!(self.backend, Backend::None) {
+        if self.mixer.is_some() {
             return;
         }
-        if cfg!(target_os = "macos") {
-            let dir = std::env::temp_dir().join(format!("riceltris-sfx-{}", std::process::id()));
-            if std::fs::create_dir_all(&dir).is_ok() {
-                self.backend = Backend::Files(dir);
-            }
-            return;
-        }
-        if cfg!(windows) {
-            return;
-        }
-        if let Some(child) = spawn_player() {
-            let (tx, rx) = channel();
-            std::thread::Builder::new().name("audio".into()).spawn(move || mixer(child, rx)).ok();
-            self.backend = Backend::Stream(tx);
+        let Some(out) = output::Output::open() else { return };
+        let (tx, rx) = channel();
+        if std::thread::Builder::new().name("audio".into()).spawn(move || mix(out, rx)).is_ok() {
+            self.mixer = Some(tx);
         }
     }
 
-    /// False when no audio output could be found.
     pub fn available(&self) -> bool {
-        !matches!(self.backend, Backend::None)
+        self.mixer.is_some()
     }
 
     pub fn set_volume(&mut self, volume: f32) {
         if (volume - self.volume).abs() > f32::EPSILON {
-            self.cache.clear(); // samples are pre-scaled by volume
+            self.volume_scaled.clear();
         }
         self.volume = volume;
         if volume > 0.0 {
@@ -162,11 +102,9 @@ impl Audio {
         }
     }
 
-    /// Switches to sound pack `name` ("" = built-in). Returns how many files
-    /// it replaced, or why it couldn't load.
     pub fn load_pack(&mut self, name: &str) -> Result<usize, String> {
         self.pack.clear();
-        self.cache.clear();
+        self.volume_scaled.clear();
         if name.is_empty() {
             return Ok(0);
         }
@@ -183,9 +121,7 @@ impl Audio {
         Ok(self.pack.len())
     }
 
-    /// The pack's sound for a cue: exact variant, any-variant file, else the
-    /// closest lower variant (e.g. combo_16 for combo 20).
-    fn pack_sound(&self, cue: Cue) -> Option<Arc<Vec<f32>>> {
+    fn pack_sound(&self, cue: Cue) -> Option<Samples> {
         if let Some(s) = self.pack.get(&(cue.name, Some(cue.variant))).or_else(|| self.pack.get(&(cue.name, None))) {
             return Some(s.clone());
         }
@@ -196,54 +132,35 @@ impl Audio {
             .map(|(_, s)| s.clone())
     }
 
-    /// Call once per frame before playing that frame's cues.
     pub fn new_frame(&mut self) {
-        self.frame.clear();
+        self.played_this_frame.clear();
     }
 
     pub fn play(&mut self, cue: Cue) {
-        if self.volume <= 0.0 || !self.frame.insert(cue) {
+        if self.volume <= 0.0 || !self.played_this_frame.insert(cue) {
             return;
         }
+        let Some(mixer) = &self.mixer else { return };
         let vol = self.volume;
-        let samples = match self.cache.get(&cue) {
+        let samples = match self.volume_scaled.get(&cue) {
             Some(s) => s.clone(),
             None => {
                 let src = self.pack_sound(cue).unwrap_or_else(|| Arc::new(sfx::render(cue.name, cue.variant)));
-                let s: Arc<Vec<f32>> = Arc::new(src.iter().map(|s| s * vol).collect());
-                self.cache.insert(cue, s.clone());
+                let s: Samples = Arc::new(src.iter().map(|s| s * vol).collect());
+                self.volume_scaled.insert(cue, s.clone());
                 s
             }
         };
-        match &self.backend {
-            Backend::Stream(tx) => {
-                let _ = tx.send(samples);
-            }
-            Backend::Files(dir) => {
-                let path = dir.join(format!("{}-{}-{}.wav", cue.name, cue.variant, (vol * 100.0) as u32));
-                if !path.exists() {
-                    let _ = std::fs::write(&path, wav(&samples));
-                }
-                let _ = Command::new("afplay").arg(&path).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-            }
-            Backend::None => {}
+        if mixer.send(samples).is_err() {
+            self.mixer = None;
         }
     }
 }
 
-impl Drop for Audio {
-    fn drop(&mut self) {
-        if let Backend::Files(dir) = &self.backend {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-}
-
-pub fn packs_dir() -> Option<std::path::PathBuf> {
+pub fn packs_dir() -> Option<PathBuf> {
     crate::settings::path().and_then(|p| p.parent().map(|d| d.join("sounds")))
 }
 
-/// Sound pack folders (sorted).
 pub fn list_packs() -> Vec<String> {
     let Some(dir) = packs_dir() else { return Vec::new() };
     let mut v: Vec<String> = std::fs::read_dir(dir)
@@ -257,8 +174,7 @@ pub fn list_packs() -> Vec<String> {
     v
 }
 
-/// Decodes an audio file to mono f32 at `SAMPLE_RATE` (None if unreadable).
-pub fn decode(path: &std::path::Path) -> Option<Vec<f32>> {
+pub fn decode(path: &Path) -> Option<Vec<f32>> {
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::DecoderOptions;
     use symphonia::core::formats::FormatOptions;
@@ -279,9 +195,11 @@ pub fn decode(path: &std::path::Path) -> Option<Vec<f32>> {
     let track = format.default_track()?;
     let track_id = track.id;
     let rate = track.codec_params.sample_rate?;
+    let max_len = rate as usize * MAX_SOUND_SECONDS;
     let mut dec = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).ok()?;
     let mut mono = Vec::new();
-    while let Ok(packet) = format.next_packet() {
+    while mono.len() < max_len {
+        let Ok(packet) = format.next_packet() else { break };
         if packet.track_id() != track_id {
             continue;
         }
@@ -290,67 +208,394 @@ pub fn decode(path: &std::path::Path) -> Option<Vec<f32>> {
         let ch = spec.channels.count().max(1);
         let mut sb = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
         sb.copy_interleaved_ref(buf);
-        for frame in sb.samples().chunks(ch) {
-            mono.push(frame.iter().sum::<f32>() / ch as f32);
-        }
-        if mono.len() > rate as usize * 10 {
-            break; // a sound effect, not a song: cap at 10 s
-        }
+        mono.extend(sb.samples().chunks(ch).map(|frame| frame.iter().sum::<f32>() / ch as f32));
     }
+    mono.truncate(max_len);
     if mono.is_empty() {
         return None;
     }
     Some(resample(&mono, rate, SAMPLE_RATE))
 }
 
-/// Linear resampling (fine for short effects).
+fn sinc(x: f64) -> f64 {
+    if x.abs() < 1e-12 { 1.0 } else { (PI * x).sin() / (PI * x) }
+}
+
+fn blackman(t: f64) -> f64 {
+    if t.abs() >= 1.0 {
+        return 0.0;
+    }
+    let x = PI * (t + 1.0);
+    0.42 - 0.5 * x.cos() + 0.08 * (2.0 * x).cos()
+}
+
 fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
     if from == to {
         return input.to_vec();
     }
+    let step = from as f64 / to as f64;
+    let cutoff = (to as f64 / from as f64).min(1.0);
+    let half_width = SINC_ZERO_CROSSINGS as f64 / cutoff;
+    let last = input.len() as isize - 1;
     let n = (input.len() as u64 * to as u64 / from as u64) as usize;
     (0..n)
         .map(|i| {
-            let pos = i as f64 * from as f64 / to as f64;
-            let j = pos as usize;
-            let t = (pos - j as f64) as f32;
-            let a = input[j.min(input.len() - 1)];
-            let b = input[(j + 1).min(input.len() - 1)];
-            a + (b - a) * t
+            let center = i as f64 * step;
+            let lo = ((center - half_width).ceil() as isize).max(0);
+            let hi = ((center + half_width).floor() as isize).min(last);
+            (lo..=hi)
+                .map(|j| {
+                    let x = j as f64 - center;
+                    input[j as usize] as f64 * cutoff * sinc(cutoff * x) * blackman(x / half_width)
+                })
+                .sum::<f64>() as f32
         })
         .collect()
 }
 
-/// A mono 16-bit WAV file.
-fn wav(samples: &[f32]) -> Vec<u8> {
-    let data = sfx::to_s16le(samples, 1.0);
-    let mut out = Vec::with_capacity(44 + data.len());
-    out.extend(b"RIFF");
-    out.extend((36 + data.len() as u32).to_le_bytes());
-    out.extend(b"WAVEfmt ");
-    out.extend(16u32.to_le_bytes());
-    out.extend(1u16.to_le_bytes()); // PCM
-    out.extend(1u16.to_le_bytes()); // mono
-    out.extend(SAMPLE_RATE.to_le_bytes());
-    out.extend((SAMPLE_RATE * 2).to_le_bytes());
-    out.extend(2u16.to_le_bytes());
-    out.extend(16u16.to_le_bytes());
-    out.extend(b"data");
-    out.extend((data.len() as u32).to_le_bytes());
-    out.extend(data);
-    out
+#[cfg(all(unix, not(target_os = "macos")))]
+mod output {
+    use std::io::{self, Write};
+    use std::process::{Child, ChildStdin, Command, Stdio};
+    use std::time::Duration;
+
+    use riceltris_core::sfx::SAMPLE_RATE;
+
+    pub const UNAVAILABLE_HINT: &str = "no audio player found (pw-cat / aplay / paplay)";
+
+    const DEVICE_OPEN_GRACE: Duration = Duration::from_millis(60);
+
+    fn players() -> [Vec<String>; 3] {
+        let rate = SAMPLE_RATE.to_string();
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        [
+            v(&["pw-cat", "--playback", "--raw", "--format", "s16", "--rate", &rate, "--channels", "1", "--latency", "20ms", "-"]),
+            v(&["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", &rate, "-c", "1", "--buffer-time=40000", "-"]),
+            v(&["paplay", "--raw", "--format=s16le", &format!("--rate={rate}"), "--channels=1", "--latency-msec=30"]),
+        ]
+    }
+
+    pub struct Output {
+        player: Child,
+        stdin: ChildStdin,
+    }
+
+    impl Output {
+        pub fn open() -> Option<Self> {
+            players().into_iter().find_map(|cmd| {
+                let mut player = Command::new(&cmd[0])
+                    .args(&cmd[1..])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok()?;
+                std::thread::sleep(DEVICE_OPEN_GRACE);
+                let opened_device = matches!(player.try_wait(), Ok(None));
+                match player.stdin.take() {
+                    Some(stdin) if opened_device => Some(Output { player, stdin }),
+                    _ => {
+                        Output::stop(&mut player);
+                        None
+                    }
+                }
+            })
+        }
+
+        pub fn write(&mut self, pcm: &[u8]) -> io::Result<()> {
+            self.stdin.write_all(pcm)
+        }
+
+        fn stop(player: &mut Child) {
+            if player.kill().is_ok() {
+                player.wait().ok();
+            }
+        }
+    }
+
+    impl Drop for Output {
+        fn drop(&mut self) {
+            Output::stop(&mut self.player);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod output {
+    use std::ffi::c_void;
+    use std::io;
+    use std::ptr::{null, null_mut};
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::Duration;
+
+    use riceltris_core::sfx::SAMPLE_RATE;
+
+    pub const UNAVAILABLE_HINT: &str = "no audio output device";
+
+    const BUFFERS: usize = 16;
+    const CHUNK_BYTES: usize = super::CHUNK_SAMPLES * 2;
+    const OUTPUT_STALL_TIMEOUT: Duration = Duration::from_secs(1);
+    const LINEAR_PCM: u32 = u32::from_be_bytes(*b"lpcm");
+    const FLAG_SIGNED_INTEGER: u32 = 1 << 2;
+    const FLAG_PACKED: u32 = 1 << 3;
+
+    type OsStatus = i32;
+    type AudioQueueRef = *mut c_void;
+    type AudioQueueBufferRef = *mut AudioQueueBuffer;
+    type OutputCallback = extern "C" fn(*mut c_void, AudioQueueRef, AudioQueueBufferRef);
+
+    #[repr(C)]
+    struct AudioStreamBasicDescription {
+        sample_rate: f64,
+        format_id: u32,
+        format_flags: u32,
+        bytes_per_packet: u32,
+        frames_per_packet: u32,
+        bytes_per_frame: u32,
+        channels_per_frame: u32,
+        bits_per_channel: u32,
+        reserved: u32,
+    }
+
+    #[repr(C)]
+    struct AudioQueueBuffer {
+        audio_data_bytes_capacity: u32,
+        audio_data: *mut c_void,
+        audio_data_byte_size: u32,
+    }
+
+    #[link(name = "AudioToolbox", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioQueueNewOutput(
+            format: *const AudioStreamBasicDescription,
+            callback: OutputCallback,
+            user_data: *mut c_void,
+            run_loop: *const c_void,
+            run_loop_mode: *const c_void,
+            flags: u32,
+            queue: *mut AudioQueueRef,
+        ) -> OsStatus;
+        fn AudioQueueAllocateBuffer(queue: AudioQueueRef, capacity: u32, buffer: *mut AudioQueueBufferRef) -> OsStatus;
+        fn AudioQueueEnqueueBuffer(
+            queue: AudioQueueRef,
+            buffer: AudioQueueBufferRef,
+            packet_descriptions: u32,
+            descriptions: *const c_void,
+        ) -> OsStatus;
+        fn AudioQueueStart(queue: AudioQueueRef, start_time: *const c_void) -> OsStatus;
+        fn AudioQueueDispose(queue: AudioQueueRef, immediate: u8) -> OsStatus;
+    }
+
+    struct FreeBuffer(AudioQueueBufferRef);
+
+    unsafe impl Send for FreeBuffer {}
+
+    extern "C" fn recycle(user_data: *mut c_void, _queue: AudioQueueRef, buffer: AudioQueueBufferRef) {
+        let free = unsafe { &*(user_data as *const Sender<FreeBuffer>) };
+        free.send(FreeBuffer(buffer)).ok();
+    }
+
+    fn check(status: OsStatus) -> io::Result<()> {
+        if status == 0 { Ok(()) } else { Err(io::Error::other(format!("AudioQueue error {status}"))) }
+    }
+
+    pub struct Output {
+        queue: AudioQueueRef,
+        recycler: *mut Sender<FreeBuffer>,
+        free: Receiver<FreeBuffer>,
+        started: bool,
+    }
+
+    unsafe impl Send for Output {}
+
+    impl Output {
+        pub fn open() -> Option<Self> {
+            let format = AudioStreamBasicDescription {
+                sample_rate: SAMPLE_RATE as f64,
+                format_id: LINEAR_PCM,
+                format_flags: FLAG_SIGNED_INTEGER | FLAG_PACKED,
+                bytes_per_packet: 2,
+                frames_per_packet: 1,
+                bytes_per_frame: 2,
+                channels_per_frame: 1,
+                bits_per_channel: 16,
+                reserved: 0,
+            };
+            let (tx, free) = channel();
+            let recycler = Box::into_raw(Box::new(tx));
+            let mut queue = null_mut();
+            let status =
+                unsafe { AudioQueueNewOutput(&format, recycle, recycler.cast(), null(), null(), 0, &mut queue) };
+            if check(status).is_err() {
+                drop(unsafe { Box::from_raw(recycler) });
+                return None;
+            }
+            let out = Output { queue, recycler, free, started: false };
+            for _ in 0..BUFFERS {
+                let mut buffer = null_mut();
+                check(unsafe { AudioQueueAllocateBuffer(queue, CHUNK_BYTES as u32, &mut buffer) }).ok()?;
+                unsafe { &*recycler }.send(FreeBuffer(buffer)).ok()?;
+            }
+            Some(out)
+        }
+
+        pub fn write(&mut self, pcm: &[u8]) -> io::Result<()> {
+            let FreeBuffer(buffer) =
+                self.free.recv_timeout(OUTPUT_STALL_TIMEOUT).map_err(|_| io::Error::other("audio output stalled"))?;
+            unsafe {
+                let len = pcm.len().min((*buffer).audio_data_bytes_capacity as usize);
+                std::ptr::copy_nonoverlapping(pcm.as_ptr(), (*buffer).audio_data.cast::<u8>(), len);
+                (*buffer).audio_data_byte_size = len as u32;
+            }
+            check(unsafe { AudioQueueEnqueueBuffer(self.queue, buffer, 0, null()) })?;
+            if !self.started {
+                check(unsafe { AudioQueueStart(self.queue, null()) })?;
+                self.started = true;
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for Output {
+        fn drop(&mut self) {
+            unsafe {
+                AudioQueueDispose(self.queue, 1);
+                drop(Box::from_raw(self.recycler));
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod output {
+    use std::io;
+    use std::time::{Duration, Instant};
+
+    use riceltris_core::sfx::SAMPLE_RATE;
+    use windows_sys::Win32::Media::Audio::{
+        CALLBACK_NULL, HWAVEOUT, WAVE_FORMAT_PCM, WAVE_MAPPER, WAVEFORMATEX, WAVEHDR, WHDR_DONE, waveOutClose,
+        waveOutOpen, waveOutPrepareHeader, waveOutReset, waveOutUnprepareHeader, waveOutWrite,
+    };
+    use windows_sys::Win32::Media::MMSYSERR_NOERROR;
+
+    pub const UNAVAILABLE_HINT: &str = "no audio output device";
+
+    const BUFFERS: usize = 16;
+    const CHUNK_BYTES: usize = super::CHUNK_SAMPLES * 2;
+    const OUTPUT_STALL_TIMEOUT: Duration = Duration::from_secs(1);
+    const HEADER_SIZE: u32 = size_of::<WAVEHDR>() as u32;
+
+    #[repr(C, align(8))]
+    struct Buffer {
+        header: WAVEHDR,
+        data: [u8; CHUNK_BYTES],
+        queued: bool,
+    }
+
+    impl Buffer {
+        fn playing(&self) -> bool {
+            let flags = unsafe { std::ptr::read_volatile(std::ptr::addr_of!(self.header.dwFlags)) };
+            self.queued && flags & WHDR_DONE == 0
+        }
+    }
+
+    fn check(code: u32) -> io::Result<()> {
+        if code == MMSYSERR_NOERROR { Ok(()) } else { Err(io::Error::other(format!("waveOut error {code}"))) }
+    }
+
+    pub struct Output {
+        device: HWAVEOUT,
+        buffers: Box<[Buffer; BUFFERS]>,
+        next: usize,
+    }
+
+    unsafe impl Send for Output {}
+
+    impl Output {
+        pub fn open() -> Option<Self> {
+            let format = WAVEFORMATEX {
+                wFormatTag: WAVE_FORMAT_PCM as u16,
+                nChannels: 1,
+                nSamplesPerSec: SAMPLE_RATE,
+                nAvgBytesPerSec: SAMPLE_RATE * 2,
+                nBlockAlign: 2,
+                wBitsPerSample: 16,
+                cbSize: 0,
+            };
+            let mut device = std::ptr::null_mut();
+            check(unsafe { waveOutOpen(&mut device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) }).ok()?;
+            let buffers = Box::new(std::array::from_fn(|_| Buffer {
+                header: WAVEHDR::default(),
+                data: [0; CHUNK_BYTES],
+                queued: false,
+            }));
+            let mut out = Output { device, buffers, next: 0 };
+            for buffer in out.buffers.iter_mut() {
+                buffer.header.lpData = buffer.data.as_mut_ptr();
+                buffer.header.dwBufferLength = CHUNK_BYTES as u32;
+                check(unsafe { waveOutPrepareHeader(device, &mut buffer.header, HEADER_SIZE) }).ok()?;
+            }
+            Some(out)
+        }
+
+        pub fn write(&mut self, pcm: &[u8]) -> io::Result<()> {
+            let waiting_since = Instant::now();
+            let buffer = &mut self.buffers[self.next];
+            while buffer.playing() {
+                if waiting_since.elapsed() > OUTPUT_STALL_TIMEOUT {
+                    return Err(io::Error::other("audio output stalled"));
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let len = pcm.len().min(CHUNK_BYTES);
+            buffer.data[..len].copy_from_slice(&pcm[..len]);
+            buffer.header.dwBufferLength = len as u32;
+            buffer.header.dwFlags &= !WHDR_DONE;
+            check(unsafe { waveOutWrite(self.device, &mut buffer.header, HEADER_SIZE) })?;
+            buffer.queued = true;
+            self.next = (self.next + 1) % BUFFERS;
+            Ok(())
+        }
+    }
+
+    impl Drop for Output {
+        fn drop(&mut self) {
+            unsafe {
+                waveOutReset(self.device);
+                for buffer in self.buffers.iter_mut() {
+                    waveOutUnprepareHeader(self.device, &mut buffer.header, HEADER_SIZE);
+                }
+                waveOutClose(self.device);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
+        let data = riceltris_core::sfx::to_s16le(samples, 1.0);
+        let mut out = Vec::with_capacity(44 + data.len());
+        out.extend(b"RIFF");
+        out.extend((36 + data.len() as u32).to_le_bytes());
+        out.extend(b"WAVEfmt ");
+        out.extend(16u32.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(rate.to_le_bytes());
+        out.extend((rate * 2).to_le_bytes());
+        out.extend(2u16.to_le_bytes());
+        out.extend(16u16.to_le_bytes());
+        out.extend(b"data");
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(data);
+        out
+    }
+
     #[test]
     fn decodes_and_resamples_wav() {
-        // A 22050 Hz WAV written by `wav` (which writes SAMPLE_RATE): patch the rate.
-        let mut w = super::wav(&vec![0.5; 2205]);
-        w[24..28].copy_from_slice(&22050u32.to_le_bytes());
-        w[28..32].copy_from_slice(&44100u32.to_le_bytes());
         let p = std::env::temp_dir().join(format!("riceltris-decode-{}.wav", std::process::id()));
-        std::fs::write(&p, &w).unwrap();
+        std::fs::write(&p, wav(&vec![0.5; 2205], 22050)).unwrap();
         let s = super::decode(&p).unwrap();
         std::fs::remove_file(&p).unwrap();
         assert!((s.len() as i64 - 4410).abs() <= 2, "{}", s.len());
@@ -358,10 +603,17 @@ mod tests {
     }
 
     #[test]
-    fn wav_header_is_consistent() {
-        let w = super::wav(&[0.0; 100]);
-        assert_eq!(&w[0..4], b"RIFF");
-        assert_eq!(w.len(), 44 + 200);
-        assert_eq!(u32::from_le_bytes(w[4..8].try_into().unwrap()) as usize, w.len() - 8);
+    fn resampling_keeps_tones_below_nyquist_and_removes_those_above() {
+        let tone = |freq: f64, rate: u32, len: usize| -> Vec<f32> {
+            (0..len).map(|i| (std::f64::consts::TAU * freq * i as f64 / rate as f64).sin() as f32 * 0.5).collect()
+        };
+        let rms = |s: &[f32]| {
+            let mid = &s[s.len() / 4..s.len() * 3 / 4];
+            (mid.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / mid.len() as f64).sqrt()
+        };
+        let kept = super::resample(&tone(1000.0, 96_000, 9600), 96_000, 44_100);
+        assert!((rms(&kept) - 0.5 / 2f64.sqrt()).abs() < 0.01, "{}", rms(&kept));
+        let aliased = super::resample(&tone(30_000.0, 96_000, 9600), 96_000, 44_100);
+        assert!(rms(&aliased) < 0.01, "{}", rms(&aliased));
     }
 }

@@ -1,30 +1,24 @@
-//! Hold emulation for terminals that never report key releases (e.g. Konsole).
-//!
-//! Such terminals send one press per tap, and while a key is held, more presses
-//! from the OS auto-repeat: one after the repeat *delay*, then one per repeat
-//! *interval*. We act on the first press immediately as a tap. When the
-//! auto-repeat pattern shows up (a press about one delay later, then another
-//! within a couple of intervals), the key is treated as held since the first
-//! press. It counts as released once the repeats stop.
-
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug)]
 enum Phase {
     Tapped { first: Instant },
-    /// A press arrived about one repeat delay after `first`: auto-repeat or a second tap?
-    Candidate { first: Instant, cand: Instant },
+    Candidate { first: Instant, second_press: Instant },
     Holding { last: Instant },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Out {
     Tap,
-    /// Key confirmed held; it went down this long ago.
     Hold(Duration),
     Release,
 }
+
+const KDE_DEFAULT_DELAY_MS: f64 = 600.0;
+const KDE_DEFAULT_RATE_HZ: f64 = 25.0;
+const DEFAULT_DELAY_MS: f64 = 500.0;
+const DEFAULT_RATE_HZ: f64 = 33.0;
 
 pub struct RepeatEmu {
     keys: HashMap<String, Phase>,
@@ -32,10 +26,10 @@ pub struct RepeatEmu {
     pub interval: Duration,
 }
 
-/// OS key-repeat settings: KDE's kcminputrc if present, else desktop defaults.
-fn os_repeat() -> (Duration, Duration) {
+fn os_key_repeat() -> (Duration, Duration) {
     let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("KDE"));
-    let (mut delay, mut rate): (f64, f64) = if kde { (600.0, 25.0) } else { (500.0, 33.0) };
+    let (mut delay_ms, mut rate_hz) =
+        if kde { (KDE_DEFAULT_DELAY_MS, KDE_DEFAULT_RATE_HZ) } else { (DEFAULT_DELAY_MS, DEFAULT_RATE_HZ) };
     if let Some(home) = std::env::var_os("HOME") {
         let path = std::path::Path::new(&home).join(".config/kcminputrc");
         if let Ok(text) = std::fs::read_to_string(path) {
@@ -46,24 +40,23 @@ fn os_repeat() -> (Duration, Duration) {
                     in_kb = line == "[Keyboard]";
                 } else if in_kb {
                     if let Some(v) = line.strip_prefix("RepeatDelay=") {
-                        delay = v.parse().unwrap_or(delay);
+                        delay_ms = v.parse().unwrap_or(delay_ms);
                     } else if let Some(v) = line.strip_prefix("RepeatRate=") {
-                        rate = v.parse().unwrap_or(rate);
+                        rate_hz = v.parse().unwrap_or(rate_hz);
                     }
                 }
             }
         }
     }
-    (Duration::from_secs_f64(delay / 1000.0), Duration::from_secs_f64(1.0 / rate.max(1.0)))
+    (Duration::from_secs_f64(delay_ms / 1000.0), Duration::from_secs_f64(1.0 / rate_hz.max(1.0)))
 }
 
 impl RepeatEmu {
     pub fn new() -> Self {
-        let (delay, interval) = os_repeat();
+        let (delay, interval) = os_key_repeat();
         Self { keys: HashMap::new(), delay, interval }
     }
 
-    /// How long without a repeat before a held key counts as released.
     fn release_after(&self) -> Duration {
         (self.interval * 5 / 2).max(Duration::from_millis(60))
     }
@@ -76,13 +69,12 @@ impl RepeatEmu {
         let next = match self.keys.get(key).copied() {
             None => (Phase::Tapped { first: now }, Some(Out::Tap)),
             Some(Phase::Tapped { first }) if self.in_delay_window(now - first) => {
-                (Phase::Candidate { first, cand: now }, None)
+                (Phase::Candidate { first, second_press: now }, None)
             }
             Some(Phase::Tapped { .. }) => (Phase::Tapped { first: now }, Some(Out::Tap)),
-            Some(Phase::Candidate { first, cand }) if now - cand <= self.release_after() => {
-                // Two repeats in a row: it's held. Learn the real OS timing.
-                self.delay = cand - first;
-                self.interval = (now - cand).max(Duration::from_millis(5));
+            Some(Phase::Candidate { first, second_press }) if now - second_press <= self.release_after() => {
+                self.delay = second_press - first;
+                self.interval = (now - second_press).max(Duration::from_millis(5));
                 (Phase::Holding { last: now }, Some(Out::Hold(now - first)))
             }
             Some(Phase::Candidate { .. }) => (Phase::Tapped { first: now }, Some(Out::Tap)),
@@ -92,16 +84,15 @@ impl RepeatEmu {
         next.1
     }
 
-    /// Emits deferred taps (unconfirmed candidates) and releases (repeats stopped).
     pub fn expire(&mut self, now: Instant, out: &mut Vec<(String, Out)>) {
         let release_after = self.release_after();
         let forget_after = self.delay * 3 / 2;
         self.keys.retain(|key, phase| match *phase {
             Phase::Tapped { first } => now - first <= forget_after,
-            Phase::Candidate { cand, .. } => {
-                if now - cand > release_after {
+            Phase::Candidate { second_press, .. } => {
+                if now - second_press > release_after {
                     out.push((key.clone(), Out::Tap));
-                    *phase = Phase::Tapped { first: cand };
+                    *phase = Phase::Tapped { first: second_press };
                 }
                 true
             }

@@ -1,5 +1,3 @@
-//! Diagnostic: Cold Clear's efficiency in turn-based play.
-//! cargo run --release -p riceltris-bot --example strength
 use riceltris_bot::{BotConfig, BotPlayer};
 use riceltris_core::{Config, Game, GameMode, GameState};
 use std::time::{Duration, Instant};

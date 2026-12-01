@@ -1,5 +1,4 @@
-# Builds the web version (scripts/build-web.sh) on every push to main and
-# deploys it to GitHub Pages. Requires Settings → Pages → Source: GitHub Actions.
+# Requires Settings → Pages → Source: GitHub Actions.
 name: Deploy web build
 
 on:
@@ -17,8 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Keep these in step with the local toolchain: the GDExtension side module
-  # must be built with an emsdk compatible with Godot's web export templates.
+  # The GDExtension side module must be built with an emsdk compatible with Godot's web export templates.
   GODOT_VERSION: 4.7.2
   EMSDK_VERSION: 4.0.11
 
@@ -51,7 +49,6 @@ jobs:
           mkdir -p "$dir"
           mv templates/* "$dir/"
 
-      # A fresh checkout has no godot/.godot import cache; build it before exporting.
       - name: Import Godot project
         run: godot --headless --path godot --import || true
 

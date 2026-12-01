@@ -2,30 +2,18 @@ use crate::piece::ActivePiece;
 
 pub const WIDTH: usize = 10;
 pub const VISIBLE_HEIGHT: usize = 20;
-/// Hidden rows above the visible field (pieces can be pushed up by garbage).
 pub const BUFFER_HEIGHT: usize = 20;
 pub const TOTAL_HEIGHT: usize = VISIBLE_HEIGHT + BUFFER_HEIGHT;
-/// Rows just above the visible field that you may lock pieces into without
-/// topping out (jstris-style: 20 + 2 = 22 usable rows). Pieces also spawn in
-/// these rows, so you top out when the spawn spot is blocked or a piece locks
-/// entirely above them.
 pub const LEEWAY_ROWS: usize = 2;
-/// Bounding-box row where new pieces spawn: the two rows just above the field.
-pub const SPAWN_Y: i32 = BUFFER_HEIGHT as i32 - 2;
-/// Rows above the visible field sent to frontends (the leeway / spawn rows).
-/// The framed field itself stays `VISIBLE_HEIGHT` tall: 22 rows shown in all.
+pub const SPAWN_Y: i32 = (BUFFER_HEIGHT - LEEWAY_ROWS) as i32;
 pub const SHOWN_ABOVE: usize = LEEWAY_ROWS;
 pub const EXPORT_TOP: usize = BUFFER_HEIGHT - SHOWN_ABOVE;
 pub const EXPORT_HEIGHT: usize = VISIBLE_HEIGHT + SHOWN_ABOVE;
 
-/// Byte encoding shared with every frontend (see `Game::board_bytes`).
 pub mod cell {
     pub const EMPTY: u8 = 0;
-    // 1..=7 are `PieceKind` values.
     pub const GARBAGE: u8 = 8;
-    /// OR-ed onto a piece kind to mark the ghost (landing preview).
     pub const GHOST_FLAG: u8 = 0x40;
-    /// OR-ed onto a piece kind to mark the active, falling piece.
     pub const ACTIVE_FLAG: u8 = 0x80;
 }
 
@@ -72,7 +60,6 @@ impl Board {
         self.rows.iter().all(|r| r.iter().all(|&c| c == cell::EMPTY))
     }
 
-    /// Pushes everything up one row and adds a garbage row with a hole at `hole`.
     pub fn push_garbage_row(&mut self, hole: usize) {
         self.rows.rotate_left(1);
         let mut row = [cell::GARBAGE; WIDTH];
@@ -80,12 +67,8 @@ impl Board {
         self.rows[TOTAL_HEIGHT - 1] = row;
     }
 
-    /// Removes full rows, shifts everything above down, and returns the cleared
-    /// row indices (pre-clear, top to bottom).
     pub fn clear_full_rows(&mut self) -> Vec<usize> {
-        let cleared: Vec<usize> = (0..TOTAL_HEIGHT)
-            .filter(|&y| self.rows[y].iter().all(|&c| c != cell::EMPTY))
-            .collect();
+        let cleared = self.full_rows();
         if cleared.is_empty() {
             return cleared;
         }

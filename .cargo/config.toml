@@ -1,12 +1,8 @@
-# Web (single-threaded) build of the GDExtension. Requires nightly + emsdk on PATH:
-#   cargo +nightly build -Zbuild-std=std,panic_abort -p riceltris-godot --features web \
-#         --target wasm32-unknown-emscripten --release
 [target.wasm32-unknown-emscripten]
 rustflags = [
     "-C", "link-args=-sSIDE_MODULE=2",
     "-C", "llvm-args=-enable-emscripten-cxx-exceptions=0",
     "-Zlink-native-libraries=no",
-    # Godot's web build has no wasm exception support, so unwinding panics fail to link
-    # (missing __cpp_exception tag). Abort instead.
+    # Godot's web build has no wasm exception support: unwinding panics fail to link (missing __cpp_exception).
     "-C", "panic=abort",
 ]
