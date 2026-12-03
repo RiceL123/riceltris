@@ -52,11 +52,13 @@ terminal uses each tile's average color.
 cargo test --workspace --exclude riceltris-godot
 cargo run -p riceltris-tui --release
 cargo build -p riceltris-godot && godot --path godot
-source ~/.local/opt/emsdk/emsdk_env.sh && ./scripts/build-web.sh   # web, into godot/export
+./scripts/build-site.sh   # the website, into target/site
 ```
 
-The web build needs nightly Rust with `rust-src`, the `wasm32-unknown-emscripten`
-target and the emsdk matching your Godot version.
+The website is `crates/riceltris-web` (the Rust core through wasm-bindgen) plus
+the page in `site/`. Building it needs the `wasm32-unknown-unknown` target,
+`wasm-bindgen-cli` 0.2.130, and, for Cold Clear's worker, nightly Rust with
+`rust-src` and an activated emsdk.
 
 ## Releasing
 
@@ -66,4 +68,5 @@ Pushes to `main` redeploy the web build to GitHub Pages.
 ## License
 
 MIT. Cold Clear 2 is MIT OR Apache-2.0 (see `vendor/cold-clear-2`). Space
-Grotesk is under the SIL Open Font License (`godot/fonts/OFL.txt`).
+Grotesk and JetBrains Mono are under the SIL Open Font License
+(`godot/fonts/OFL.txt`, `site/fonts/OFL.txt`).

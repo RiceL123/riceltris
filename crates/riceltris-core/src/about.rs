@@ -31,9 +31,9 @@ pub const BOT: Credit = credit(
 );
 
 pub const LIBRARIES: &[Credit] = &[
-    credit("Godot Engine", "Graphical frontend", "Juan Linietsky, Ariel Manzur and contributors", "MIT", "https://godotengine.org"),
+    credit("Godot Engine", "Desktop frontend", "Juan Linietsky, Ariel Manzur and contributors", "MIT", "https://godotengine.org"),
     credit("godot-rust (gdext)", "Rust bindings for Godot", "godot-rust contributors", "MPL-2.0", "https://github.com/godot-rust/gdext"),
-    credit("Emscripten", "WebAssembly toolchain", "Emscripten contributors", "MIT OR NCSA", "https://emscripten.org"),
+    credit("Emscripten", "Cold Clear in the browser", "Emscripten contributors", "MIT OR NCSA", "https://emscripten.org"),
     credit("ratatui", "Terminal UI", "ratatui developers", "MIT", "https://github.com/ratatui/ratatui"),
     credit("crossterm", "Terminal input and output", "crossterm developers", "MIT", "https://github.com/crossterm-rs/crossterm"),
     credit("evdev", "Linux gamepad input", "evdev developers", "Apache-2.0 OR MIT", "https://github.com/emberian/evdev"),
@@ -48,5 +48,7 @@ pub const LIBRARIES: &[Credit] = &[
     credit("if-addrs", "Local network addresses", "if-addrs developers", "MIT OR BSD-3-Clause", "https://github.com/messense/if-addrs"),
     credit("serde, serde_json, toml", "Settings and messages", "serde and toml-rs developers", "MIT OR Apache-2.0", "https://serde.rs"),
     credit("futures, enumset", "Bot plumbing", "rust-lang and Lymia", "MIT OR Apache-2.0", "https://github.com/rust-lang/futures-rs"),
-    credit("Space Grotesk", "Typeface", "Florian Karsten", "OFL-1.1", "https://github.com/floriankarsten/space-grotesk"),
+    credit("wasm-bindgen", "Rust in the browser", "Rust and WebAssembly working group", "MIT OR Apache-2.0", "https://github.com/rustwasm/wasm-bindgen"),
+    credit("JetBrains Mono", "Website typeface", "JetBrains", "OFL-1.1", "https://github.com/JetBrains/JetBrainsMono"),
+    credit("Space Grotesk", "Desktop typeface", "Florian Karsten", "OFL-1.1", "https://github.com/floriankarsten/space-grotesk"),
 ];
