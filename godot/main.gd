@@ -16,6 +16,8 @@ const TOUCH_SOURCE := 200
 const YOU := Color("8fa8ff")
 const STAT_ROW := 2.3
 const OVERLAY_FLASH := 0.12
+const IDLE_REDRAW := 0.1
+const MAX_FPS := 60
 const OVERLAY_LAYOUT := [["rotate_ccw", "rotate_cw", "rotate_180", "hold"], ["move_left", "soft_drop", "move_right", "hard_drop"]]
 
 const ACTION_IDS := {
@@ -73,6 +75,8 @@ var bot_flashes: Array = []
 
 var source_ids := {}
 var input_held := {}
+var input_changed := false
+var drawn_at := -100.0
 var input_at := {}
 var stick_held := {}
 var touch_on := false
@@ -103,6 +107,9 @@ var net_seen_phase := ""
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Style.BG)
+	Engine.max_fps = MAX_FPS
+	OS.low_processor_usage_mode = true
+	OS.low_processor_usage_mode_sleep_usec = 1000
 	Input.use_accumulated_input = false
 	default_bindings()
 	_controller_ui()
@@ -764,6 +771,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _push(action: String, pressed: bool, source: int) -> void:
 	game.push_input(ACTION_IDS[action], pressed, source)
 	input_held[action] = pressed
+	input_changed = true
 	if pressed:
 		input_at[action] = Time.get_ticks_msec() / 1000.0
 
@@ -901,14 +909,25 @@ func _process(delta: float) -> void:
 				bot_callout_at = now
 			"lines_cleared":
 				bot_flashes.append([ev.rows, now])
-	board = game.get_board_bytes()
+	if pages.visible:
+		return
+	var new_board := game.get_board_bytes()
+	var new_bot := game.get_bot_board_bytes() if stats.get("versus", false) else PackedByteArray()
+	var changed := new_board != board or new_bot != bot_board or input_changed
+	board = new_board
+	bot_board = new_bot
+	input_changed = false
 	stats = game.get_stats()
-	history = game.get_history()
-	bot_history = game.get_bot_history() if stats.versus else PackedFloat32Array()
 	if stats.versus:
-		bot_board = game.get_bot_board_bytes()
 		bot_stats = game.get_bot_stats()
-	queue_redraw()
+	var animating: bool = not flashes.is_empty() or not bot_flashes.is_empty() or now - callout_at < CALLOUT_TIME \
+		or now - bot_callout_at < CALLOUT_TIME or now - go_at < 0.6 or now - finesse_at < CALLOUT_TIME \
+		or stats.state == "countdown" or not touch_held.is_empty() or game.in_replay()
+	if changed or animating or now - drawn_at >= IDLE_REDRAW:
+		history = game.get_history()
+		bot_history = game.get_bot_history() if stats.versus else PackedFloat32Array()
+		drawn_at = now
+		queue_redraw()
 
 
 func _callout_for(ev: Dictionary) -> Array:
@@ -955,13 +974,18 @@ func _board(bytes: PackedByteArray, pos: Vector2, cell: float, fl: Array) -> Rec
 	var h := RiceltrisGame.BOARD_HEIGHT
 	var above := RiceltrisGame.SHOWN_ABOVE
 	var field := Rect2(pos + Vector2(0, above * cell), Vector2(w, h - above) * cell)
-	draw_style_box(Style.box(Style.FIELD, Style.LINE, 2, Vector2.ZERO), field.grow(4))
-	var dot := maxf(1.0, cell * 0.06)
+	draw_style_box(Style.cached_box(Style.FIELD, Style.LINE, 2, Vector2.ZERO), field.grow(4))
+	var dot := maxf(1.0, roundf(cell * 0.08))
+	var dots := PackedVector2Array()
 	for gy in range(above + 1, h):
 		for gx in range(1, w):
 			if bytes[gy * w + gx] or bytes[gy * w + gx - 1] or bytes[(gy - 1) * w + gx] or bytes[(gy - 1) * w + gx - 1]:
 				continue
-			draw_circle(pos + Vector2(gx, gy) * cell, dot, Style.GRID)
+			var p := pos + Vector2(gx, gy) * cell
+			dots.append(p - Vector2(dot * 0.5, 0))
+			dots.append(p + Vector2(dot * 0.5, 0))
+	if not dots.is_empty():
+		draw_multiline(dots, Style.GRID, dot)
 	for i in bytes.size():
 		var c := bytes[i]
 		if c != 0:
@@ -1011,7 +1035,7 @@ func _graph(r: Rect2, name: String, idx: int, decimals: int, min_top: float, fs:
 	max_v = ceilf(max_v * 1.15)
 	var header := fs * 1.4
 	var plot := Rect2(r.position + Vector2(0, header), r.size - Vector2(0, header))
-	draw_style_box(Style.box(Style.SURFACE, Style.LINE, 1, Vector2.ZERO), plot)
+	draw_style_box(Style.cached_box(Style.SURFACE, Style.LINE, 1, Vector2.ZERO), plot)
 	var x := r.position.x
 	var tsize := int(fs * 0.8)
 	_text(Vector2(x, r.position.y + fs), name, tsize, Style.MUTED, 700)
@@ -1057,7 +1081,7 @@ func _draw_touch() -> void:
 	for tb in touch_buttons:
 		var r: Rect2 = tb[1]
 		var on: bool = tb[0] in held
-		draw_style_box(Style.box(Color(Style.ACCENT, 0.3) if on else Color(Style.RAISED, 0.7),
+		draw_style_box(Style.cached_box(Color(Style.ACCENT, 0.3) if on else Color(Style.RAISED, 0.7),
 			Style.ACCENT if on else Style.LINE, 2, Vector2.ZERO), r)
 		var c := r.get_center()
 		var a := r.size.x * 0.2
@@ -1084,7 +1108,7 @@ func _draw_replay_bar(vp: Vector2, fs: int) -> void:
 	var state := "Paused" if info.paused else ("Finished" if info.finished else "Replay")
 	var w := minf(vp.x - 24, fs * 30.0)
 	var r := Rect2((vp.x - w) / 2, 12, w, fs * 2.8)
-	draw_style_box(Style.box(Color(Style.SURFACE, 0.94), Style.LINE, 1, Vector2.ZERO), r)
+	draw_style_box(Style.cached_box(Color(Style.SURFACE, 0.94), Style.LINE, 1, Vector2.ZERO), r)
 	var k: float = info.position_ms / maxf(1.0, info.duration_ms)
 	draw_rect(Rect2(r.position.x + 12, r.end.y - 8, (r.size.x - 24) * k, 3), Style.ACCENT)
 	draw_rect(Rect2(r.position.x + 12 + (r.size.x - 24) * k, r.end.y - 8, (r.size.x - 24) * (1.0 - k), 3), Style.LINE)

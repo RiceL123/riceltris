@@ -668,7 +668,8 @@ func _build_bot(body: Control) -> void:
 		var s := _stepper(p[2], p[3], current[key], p[4], func(v): app.set_bot_param(key, v))
 		if key == "node_limit":
 			s.ladder = NODE_LADDER
-			s.fmt = func(v: float) -> String: return "3M (max)" if v <= 0 else ("%dk" % int(v / 1000))
+			var cap := "1M" if RiceltrisGame.bot_external() else "3M"
+			s.fmt = func(v: float) -> String: return cap + " (max)" if v <= 0 else ("%dk" % int(v / 1000))
 			s.set_value_no_signal(current[key])
 		_bot_steppers[key] = s
 		_row(g2, p[1], s, p[5])

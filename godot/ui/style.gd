@@ -46,6 +46,16 @@ static func box(bg: Color, border := Color(0, 0, 0, 0), border_w := 0, pad := Ve
 	return s
 
 
+static var _boxes := {}
+
+
+static func cached_box(bg: Color, border := Color(0, 0, 0, 0), border_w := 0, pad := Vector2(14, 8)) -> StyleBoxFlat:
+	var key := [bg, border, border_w, pad]
+	if not _boxes.has(key):
+		_boxes[key] = box(bg, border, border_w, pad)
+	return _boxes[key]
+
+
 static func theme() -> Theme:
 	var t := Theme.new()
 	t.default_font = font(500)

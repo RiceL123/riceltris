@@ -43,13 +43,7 @@ static func draw(ci: CanvasItem, r: Rect2, k: int, style: String, colors: Array,
 			ci.draw_colored_polygon(PackedVector2Array([Vector2(e.x, p.y), e, c]), col.darkened(0.1))
 			ci.draw_rect(inner.grow(-inner.size.x * 0.24), col)
 		"rounded":
-			var sb := StyleBoxFlat.new()
-			sb.bg_color = col
-			sb.set_corner_radius_all(int(inner.size.x * 0.32))
-			sb.anti_aliasing = true
-			sb.border_color = col.lightened(0.25)
-			sb.border_width_top = maxi(1, int(inner.size.x * 0.1))
-			ci.draw_style_box(sb, inner.grow(-inner.size.x * 0.04))
+			ci.draw_style_box(_rounded(col, int(inner.size.x)), inner.grow(-inner.size.x * 0.04))
 		_:
 			ci.draw_rect(inner, col)
 			ci.draw_rect(Rect2(p, Vector2(inner.size.x, inner.size.y * 0.2)), col.lightened(0.22))
@@ -65,6 +59,22 @@ static func piece(ci: CanvasItem, kind: int, origin: Vector2, size: float, style
 	var offset := Vector2((4 - w) * size / 2.0, 0)
 	for i in range(0, cells.size(), 2):
 		draw(ci, Rect2(origin + offset + Vector2(cells[i], cells[i + 1]) * size, Vector2(size, size)), kind, style, colors, false, dim, tex, src)
+
+
+static var _rounded_cache := {}
+
+
+static func _rounded(col: Color, size: int) -> StyleBoxFlat:
+	var key := [col, size]
+	if not _rounded_cache.has(key):
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = col
+		sb.set_corner_radius_all(int(size * 0.32))
+		sb.anti_aliasing = true
+		sb.border_color = col.lightened(0.25)
+		sb.border_width_top = maxi(1, int(size * 0.1))
+		_rounded_cache[key] = sb
+	return _rounded_cache[key]
 
 
 static func _has(src: Array, k: int) -> bool:

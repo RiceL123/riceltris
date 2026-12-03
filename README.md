@@ -4,16 +4,26 @@ A competitive falling-block puzzle game: 40L sprint, cheese race, zen and
 versus [Cold Clear 2](https://github.com/MinusKelvin/cold-clear-2). Runs in the
 browser, on the desktop (Godot) and in the terminal.
 
-Two players on the same network can play each other from any of them (Esc →
-Multiplayer in the terminal): the host's game shows a code, the other player
-pastes it and sends back the code their game shows. No server or account is
-involved.
+Play it in the browser at https://ricel123.github.io/riceltris/, or download it
+from the [latest release](https://github.com/RiceL123/riceltris/releases/latest).
 
-## Install the terminal version
+## Playing a friend
 
-Download the file for your system from the
-[latest release](https://github.com/RiceL123/riceltris/releases/latest), make it
-executable and run it:
+Play → LAN Match (Esc → Multiplayer in the terminal). The host's game shows a
+code; the other player pastes it and sends back the code their game shows. No
+server or account is involved, and any pairing of browser, desktop and terminal
+works. To play over the internet, the host (desktop or terminal) forwards a UDP
+port on their router and enters that port and their public IP before hosting.
+
+## Desktop version
+
+`riceltris-gui-linux-x86_64.tar.gz`, `riceltris-gui-windows-x86_64.zip` or
+`riceltris-gui-macos.zip`: unpack and run `riceltris`. The macOS app isn't
+notarized, so open it with right-click → Open the first time.
+
+## Terminal version
+
+Download the file for your system, make it executable and run it:
 
 ```sh
 chmod +x riceltris-linux-x86_64 && mv riceltris-linux-x86_64 ~/.local/bin/riceltris

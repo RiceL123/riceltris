@@ -27,7 +27,10 @@ mod sync;
 /// it while the bot waits (turn-based play, a paused game, a hidden browser tab
 /// whose main loop is frozen): left alone it grew until a Web Worker hit the
 /// 4 GB wasm limit and aborted, and the bot never moved again.
+#[cfg(not(target_os = "emscripten"))]
 pub const MAX_NODES_PER_MOVE: u64 = 3_000_000;
+#[cfg(target_os = "emscripten")]
+pub const MAX_NODES_PER_MOVE: u64 = 1_000_000;
 
 /// riceltris: the effective per-move node limit for a configured `node_limit`.
 pub fn effective_node_limit(node_limit: u64) -> u64 {

@@ -56,8 +56,85 @@ jobs:
           name: ${{ matrix.asset }}
           path: dist/${{ matrix.asset }}
 
+  gui:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, preset: Linux, editor: Godot_v4.7.2-stable_linux.x86_64.zip, asset: riceltris-gui-linux-x86_64.tar.gz }
+          - { os: windows-latest, preset: Windows, editor: Godot_v4.7.2-stable_win64.exe.zip, asset: riceltris-gui-windows-x86_64.zip }
+          - { os: macos-latest, preset: macOS, editor: Godot_v4.7.2-stable_macos.universal.zip, asset: riceltris-gui-macos.zip }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: gui
+
+      - name: Build the game extension
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            cargo build --release --locked -p riceltris-godot --target aarch64-apple-darwin
+            cargo build --release --locked -p riceltris-godot --target x86_64-apple-darwin
+            mkdir -p target/release
+            lipo -create target/aarch64-apple-darwin/release/libriceltris_godot.dylib \
+              target/x86_64-apple-darwin/release/libriceltris_godot.dylib -output target/release/libriceltris_godot.dylib
+          else
+            cargo build --release --locked -p riceltris-godot
+          fi
+
+      - name: Export templates cache
+        uses: actions/cache@v4
+        with:
+          path: templates
+          key: godot-templates-4.7.2
+
+      - name: Install Godot
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/4.7.2-stable
+          curl -fsSLo editor.zip "$base/${{ matrix.editor }}"
+          unzip -q editor.zip -d editor
+          if [ ! -d templates ]; then
+            curl -fsSLo templates.tpz "$base/Godot_v4.7.2-stable_export_templates.tpz"
+            unzip -q templates.tpz
+          fi
+          case "$RUNNER_OS" in
+            Linux) dir="$HOME/.local/share/godot/export_templates/4.7.2.stable"; godot="$PWD/editor/Godot_v4.7.2-stable_linux.x86_64" ;;
+            Windows) dir="$APPDATA/Godot/export_templates/4.7.2.stable"; godot="$PWD/editor/Godot_v4.7.2-stable_win64_console.exe" ;;
+            macOS) dir="$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable"; godot="$PWD/editor/Godot.app/Contents/MacOS/Godot" ;;
+          esac
+          mkdir -p "$dir"
+          cp -R templates/. "$dir/"
+          echo "GODOT=$godot" >> "$GITHUB_ENV"
+
+      - name: Export
+        run: |
+          "$GODOT" --headless --path godot --import || true
+          mkdir -p godot/desktop/linux godot/desktop/windows godot/desktop/macos
+          "$GODOT" --headless --path godot --export-release "${{ matrix.preset }}"
+          mkdir dist
+          case "$RUNNER_OS" in
+            Linux) tar -C godot/desktop/linux -czf "dist/${{ matrix.asset }}" . ;;
+            Windows) (cd godot/desktop/windows && 7z a -tzip "../../../dist/${{ matrix.asset }}" .) ;;
+            macOS) cp godot/desktop/macos/riceltris.zip "dist/${{ matrix.asset }}" ;;
+          esac
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+
   publish:
-    needs: build
+    needs: [build, gui]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
