@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -13,7 +13,7 @@ use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, IceCreds, Input, Output, Rtc};
 
 use crate::code::{self, Address, CodeError, Description, Setup};
-use crate::protocol::Match;
+use crate::protocol::{LinkId, Match, Room};
 
 pub const CHANNEL_LABEL: &str = "riceltris";
 pub const CHANNEL_ID: u16 = 0;
@@ -65,15 +65,25 @@ pub enum State {
     Closed(String),
 }
 
-pub struct Host {
-    peer: Option<Box<Peer>>,
-    offer: String,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HostOptions {
     pub port: u16,
     pub public_ip: Option<IpAddr>,
+}
+
+pub type InviteId = u32;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invite {
+    pub id: InviteId,
+    pub code: String,
+}
+
+pub struct Host {
+    endpoint: Endpoint,
+    public_ip: Option<IpAddr>,
+    invites: HashMap<InviteId, Peer>,
+    next_invite: InviteId,
 }
 
 impl Host {
@@ -82,26 +92,41 @@ impl Host {
     }
 
     pub fn with_options(options: HostOptions) -> Result<Self, NetError> {
-        let mut peer = Peer::new(true, options.port)?;
-        if let Some(ip) = options.public_ip {
-            peer.advertise(SocketAddr::new(ip, peer.port()?));
+        let endpoint = Endpoint::bind(options.port)?;
+        Ok(Self { endpoint, public_ip: options.public_ip, invites: HashMap::new(), next_invite: 1 })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.endpoint.port
+    }
+
+    pub fn invite(&mut self) -> Result<Invite, NetError> {
+        let mut peer = Peer::new(true, &self.endpoint.local)?;
+        if let Some(ip) = self.public_ip {
+            peer.advertise(SocketAddr::new(ip, self.endpoint.port));
         }
-        let offer = peer.description(Setup::ActPass).to_code();
-        Ok(Self { peer: Some(Box::new(peer)), offer })
+        let code = peer.description(Setup::ActPass).to_code();
+        let id = self.next_invite;
+        self.next_invite += 1;
+        self.invites.insert(id, peer);
+        Ok(Invite { id, code })
     }
 
-    pub fn offer_code(&self) -> &str {
-        &self.offer
+    pub fn cancel(&mut self, invite: InviteId) {
+        self.invites.remove(&invite);
     }
 
-    pub fn accept(&mut self, answer_code: &str) -> Result<Conn, NetError> {
+    pub fn accept(&mut self, invite: InviteId, answer_code: &str) -> Result<Conn, NetError> {
         let answer = Description::from_code(answer_code)?;
         if answer.is_offer() {
             return Err(CodeError::NotAnswer.into());
         }
-        let mut peer = self.peer.take().ok_or_else(|| NetError::Rtc("this host code was already used".into()))?;
-        peer.apply_remote(&answer)?;
-        (*peer).start(answer.setup == Setup::Passive)
+        let mut peer = self.invites.remove(&invite).ok_or_else(|| NetError::Rtc("this invite was already used".into()))?;
+        if let Err(e) = peer.apply_remote(&answer) {
+            self.invites.insert(invite, peer);
+            return Err(e);
+        }
+        self.endpoint.start(peer, answer.setup == Setup::Passive)
     }
 }
 
@@ -110,10 +135,11 @@ pub fn join(offer_code: &str) -> Result<(Conn, String), NetError> {
     if !offer.is_offer() {
         return Err(CodeError::NotOffer.into());
     }
-    let mut peer = Peer::new(false, 0)?;
+    let endpoint = Endpoint::bind(0)?;
+    let mut peer = Peer::new(false, &endpoint.local)?;
     peer.apply_remote(&offer)?;
     let answer = peer.description(Setup::Active).to_code();
-    Ok((peer.start(true)?, answer))
+    Ok((endpoint.start(peer, true)?, answer))
 }
 
 pub fn pump(conn: &Conn, m: &mut Match) {
@@ -128,32 +154,114 @@ pub fn pump(conn: &Conn, m: &mut Match) {
     }
 }
 
+pub fn pump_room(conns: &mut BTreeMap<LinkId, Conn>, room: &mut Room) {
+    for (&link, conn) in conns.iter() {
+        while let Some(bytes) = conn.try_recv() {
+            room.receive(link, &String::from_utf8_lossy(&bytes));
+        }
+    }
+    let closed: Vec<(LinkId, String)> = conns
+        .iter()
+        .filter_map(|(&l, c)| match c.state() {
+            State::Closed(r) => Some((l, r)),
+            _ => None,
+        })
+        .collect();
+    for (link, reason) in closed {
+        room.disconnect(link, &reason);
+        conns.remove(&link);
+    }
+    for (link, text) in room.take_outgoing() {
+        if let Some(c) = conns.get(&link) {
+            c.send(text.as_bytes());
+        }
+    }
+    for link in room.take_dropped() {
+        conns.remove(&link);
+    }
+}
+
+struct Endpoint {
+    cmd_tx: Sender<Cmd>,
+    wake: Arc<UdpSocket>,
+    port: u16,
+    local: Vec<SocketAddr>,
+    next_slot: Arc<Mutex<u32>>,
+}
+
+impl Endpoint {
+    fn bind(port: u16) -> Result<Self, NetError> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
+        let port = socket.local_addr()?.port();
+        let wake = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+        wake.connect((Ipv4Addr::LOCALHOST, port))?;
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let local: Vec<SocketAddr> = lan_ips().into_iter().map(|ip| SocketAddr::new(ip, port)).collect();
+        let worker = Worker {
+            socket,
+            port,
+            wake_addr: wake.local_addr()?,
+            slots: Vec::new(),
+            cmd_rx,
+            routes: HashMap::new(),
+            orphaned: false,
+        };
+        thread::Builder::new().name("riceltris-net".into()).spawn(move || worker.run())?;
+        Ok(Self { cmd_tx, wake: Arc::new(wake), port, local, next_slot: Arc::new(Mutex::new(0)) })
+    }
+
+    fn start(&self, mut peer: Peer, dtls_active: bool) -> Result<Conn, NetError> {
+        let channel = peer.rtc.direct_api().create_data_channel(ChannelConfig {
+            label: CHANNEL_LABEL.into(),
+            negotiated: Some(CHANNEL_ID),
+            ..ChannelConfig::default()
+        });
+        let id = {
+            let mut n = self.next_slot.lock().map_err(|_| NetError::Rtc("network thread stopped".into()))?;
+            *n += 1;
+            *n
+        };
+        let (in_tx, in_rx) = mpsc::channel();
+        let state = Arc::new(Mutex::new(State::Connecting));
+        let deadline = peer.controlling.then(|| Instant::now() + CONNECT_TIMEOUT);
+        let slot = Slot {
+            id,
+            peer,
+            channel,
+            open: false,
+            in_tx,
+            state: state.clone(),
+            outbox: VecDeque::new(),
+            deadline,
+            closing: None,
+            dtls_pending: Some(dtls_active),
+            next_timeout: Instant::now(),
+        };
+        self.cmd_tx.send(Cmd::Add(Box::new(slot))).map_err(|_| NetError::Rtc("network thread stopped".into()))?;
+        let _ = self.wake.send(&[]);
+        Ok(Conn { id, cmd_tx: self.cmd_tx.clone(), in_rx, state, wake: self.wake.clone() })
+    }
+}
+
 struct Peer {
     rtc: Rtc,
-    socket: UdpSocket,
     local: Vec<SocketAddr>,
     advertised: Vec<SocketAddr>,
     controlling: bool,
 }
 
 impl Peer {
-    fn new(controlling: bool, port: u16) -> Result<Self, NetError> {
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
-        let port = socket.local_addr()?.port();
+    fn new(controlling: bool, local: &[SocketAddr]) -> Result<Self, NetError> {
         let mut rtc = Rtc::new(Instant::now());
         let creds = IceCreds::new();
         rtc.direct_api()
             .set_local_ice_credentials(IceCreds { ufrag: creds.ufrag[..UFRAG_CHARS].to_string(), pass: creds.pass });
         rtc.direct_api().set_ice_controlling(controlling);
-        let mut peer = Self { rtc, socket, local: Vec::new(), advertised: Vec::new(), controlling };
-        for ip in lan_ips() {
-            peer.add_local(SocketAddr::new(ip, port))?;
+        let mut peer = Self { rtc, local: Vec::new(), advertised: Vec::new(), controlling };
+        for &addr in local {
+            peer.add_local(addr)?;
         }
         Ok(peer)
-    }
-
-    fn port(&self) -> Result<u16, NetError> {
-        Ok(self.socket.local_addr()?.port())
     }
 
     fn advertise(&mut self, addr: SocketAddr) {
@@ -202,37 +310,6 @@ impl Peer {
         }
         Ok(())
     }
-
-    fn start(mut self, dtls_active: bool) -> Result<Conn, NetError> {
-        let channel = self.rtc.direct_api().create_data_channel(ChannelConfig {
-            label: CHANNEL_LABEL.into(),
-            negotiated: Some(CHANNEL_ID),
-            ..ChannelConfig::default()
-        });
-        let wake = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
-        wake.connect((Ipv4Addr::LOCALHOST, self.socket.local_addr()?.port()))?;
-        let (cmd_tx, cmd_rx) = mpsc::channel();
-        let (in_tx, in_rx) = mpsc::channel();
-        let state = Arc::new(Mutex::new(State::Connecting));
-        let deadline = self.controlling.then(|| Instant::now() + CONNECT_TIMEOUT);
-        let worker = Worker {
-            port: self.socket.local_addr()?.port(),
-            wake_addr: wake.local_addr()?,
-            peer: self,
-            channel,
-            open: false,
-            cmd_rx,
-            in_tx,
-            state: state.clone(),
-            routes: HashMap::new(),
-            outbox: VecDeque::new(),
-            deadline,
-            closing: None,
-            dtls_pending: Some(dtls_active),
-        };
-        thread::Builder::new().name("riceltris-net".into()).spawn(move || worker.run())?;
-        Ok(Conn { cmd_tx, in_rx, state, wake })
-    }
 }
 
 fn lan_ips() -> Vec<IpAddr> {
@@ -252,7 +329,10 @@ fn lan_ips() -> Vec<IpAddr> {
 
 fn is_private(ip: &IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_private() || v4.is_link_local() || a == 100 && (64..128).contains(&b)
+        }
         IpAddr::V6(_) => false,
     }
 }
@@ -264,20 +344,22 @@ fn route_to(ip: IpAddr) -> Option<IpAddr> {
 }
 
 enum Cmd {
-    Send(Vec<u8>),
-    Close,
+    Add(Box<Slot>),
+    Send(u32, Vec<u8>),
+    Close(u32),
 }
 
 pub struct Conn {
+    id: u32,
     cmd_tx: Sender<Cmd>,
     in_rx: Receiver<Vec<u8>>,
     state: Arc<Mutex<State>>,
-    wake: UdpSocket,
+    wake: Arc<UdpSocket>,
 }
 
 impl Conn {
     pub fn send(&self, data: &[u8]) {
-        if self.cmd_tx.send(Cmd::Send(data.to_vec())).is_ok() {
+        if self.cmd_tx.send(Cmd::Send(self.id, data.to_vec())).is_ok() {
             let _ = self.wake.send(&[]);
         }
     }
@@ -293,105 +375,35 @@ impl Conn {
 
 impl Drop for Conn {
     fn drop(&mut self) {
-        let _ = self.cmd_tx.send(Cmd::Close);
+        let _ = self.cmd_tx.send(Cmd::Close(self.id));
         let _ = self.wake.send(&[]);
     }
 }
 
-struct Worker {
+struct Slot {
+    id: u32,
     peer: Peer,
-    port: u16,
-    wake_addr: SocketAddr,
     channel: ChannelId,
     open: bool,
-    cmd_rx: Receiver<Cmd>,
     in_tx: Sender<Vec<u8>>,
     state: Arc<Mutex<State>>,
-    routes: HashMap<IpAddr, IpAddr>,
     outbox: VecDeque<Vec<u8>>,
     deadline: Option<Instant>,
     closing: Option<Instant>,
     dtls_pending: Option<bool>,
+    next_timeout: Instant,
 }
 
-impl Worker {
-    fn run(mut self) {
-        let mut buf = vec![0u8; RECV_BUFFER];
-        loop {
-            let timeout = match self.drain() {
-                Ok(t) => t,
-                Err(e) => return self.close(format!("connection failed: {e}")),
-            };
-            if self.closed() && self.closing.is_none() {
-                return;
-            }
-            if self.deadline.is_some_and(|d| Instant::now() >= d) {
-                return self.close("could not reach the other player; check that both are on the same network".into());
-            }
-            loop {
-                match self.cmd_rx.try_recv() {
-                    Ok(Cmd::Send(data)) => self.outbox.push_back(data),
-                    Ok(Cmd::Close) | Err(TryRecvError::Disconnected) if self.closing.is_none() => {
-                        let _ = self.flush_outbox();
-                        self.closing = Some(Instant::now() + CLOSE_GRACE);
-                        if self.open {
-                            self.peer.rtc.direct_api().close_data_channel(self.channel);
-                            let _ = self.drain();
-                        }
-                        let _ = self.peer.rtc.close();
-                        break;
-                    }
-                    Ok(_) => {}
-                    Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
-                }
-            }
-            if self.closing.is_some_and(|t| !self.peer.rtc.is_alive() || Instant::now() >= t) {
-                return;
-            }
-            if let Err(e) = self.flush_outbox() {
-                return self.close(format!("connection failed: {e}"));
-            }
-            let wait = timeout.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), MAX_WAIT);
-            if self.peer.socket.set_read_timeout(Some(wait)).is_err() {
-                return self.close("network socket stopped working".into());
-            }
-            let input = match self.peer.socket.recv_from(&mut buf) {
-                Ok((_, from)) if from == self.wake_addr => continue,
-                Ok((n, source)) => {
-                    let destination = self.destination(source);
-                    match buf[..n].try_into() {
-                        Ok(contents) => {
-                            Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination, contents })
-                        }
-                        Err(_) => continue,
-                    }
-                }
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Input::Timeout(Instant::now()),
-                Err(e) if e.kind() == ErrorKind::ConnectionReset => continue,
-                Err(e) => return self.close(format!("network error: {e}")),
-            };
-            if let Err(e) = self.peer.rtc.handle_input(input) {
-                return self.close(format!("connection failed: {e}"));
-            }
-        }
-    }
-
-    fn destination(&mut self, source: SocketAddr) -> SocketAddr {
-        let fallback = self.peer.local.first().map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |a| a.ip());
-        let ip = *self.routes.entry(source.ip()).or_insert_with(|| route_to(source.ip()).unwrap_or(fallback));
-        let addr = SocketAddr::new(ip, self.port);
-        if !self.peer.local.contains(&addr) && self.peer.add_local(addr).is_ok() {
-            let _ = self.drain();
-        }
-        addr
-    }
-
-    fn drain(&mut self) -> Result<Instant, NetError> {
+impl Slot {
+    fn drain(&mut self, socket: &UdpSocket) -> Result<(), NetError> {
         loop {
             match self.peer.rtc.poll_output().map_err(rtc_err)? {
-                Output::Timeout(t) => return Ok(t),
+                Output::Timeout(t) => {
+                    self.next_timeout = t;
+                    return Ok(());
+                }
                 Output::Transmit(t) => {
-                    let _ = self.peer.socket.send_to(&t.contents, t.destination);
+                    let _ = socket.send_to(&t.contents, t.destination);
                 }
                 Output::Event(e) => self.event(e)?,
             }
@@ -431,7 +443,7 @@ impl Worker {
         Ok(())
     }
 
-    fn flush_outbox(&mut self) -> Result<(), NetError> {
+    fn flush_outbox(&mut self, socket: &UdpSocket) -> Result<(), NetError> {
         while self.open {
             let Some(data) = self.outbox.front() else { break };
             let Some(mut ch) = self.peer.rtc.channel(self.channel) else { break };
@@ -440,9 +452,29 @@ impl Worker {
                 break;
             }
             self.outbox.pop_front();
-            self.drain()?;
+            self.drain(socket)?;
         }
         Ok(())
+    }
+
+    fn begin_close(&mut self, socket: &UdpSocket) {
+        if self.closing.is_some() {
+            return;
+        }
+        let _ = self.flush_outbox(socket);
+        self.closing = Some(Instant::now() + CLOSE_GRACE);
+        if self.open {
+            self.peer.rtc.direct_api().close_data_channel(self.channel);
+            let _ = self.drain(socket);
+        }
+        let _ = self.peer.rtc.close();
+    }
+
+    fn finished(&self) -> bool {
+        match self.closing {
+            Some(t) => !self.peer.rtc.is_alive() || Instant::now() >= t,
+            None => self.closed(),
+        }
     }
 
     fn set(&self, s: State) {
@@ -459,6 +491,104 @@ impl Worker {
 
     fn close(&self, reason: String) {
         self.set(State::Closed(reason));
+    }
+}
+
+struct Worker {
+    socket: UdpSocket,
+    port: u16,
+    wake_addr: SocketAddr,
+    slots: Vec<Slot>,
+    cmd_rx: Receiver<Cmd>,
+    routes: HashMap<IpAddr, IpAddr>,
+    orphaned: bool,
+}
+
+impl Worker {
+    fn run(mut self) {
+        let mut buf = vec![0u8; RECV_BUFFER];
+        loop {
+            self.commands();
+            let now = Instant::now();
+            for slot in &mut self.slots {
+                if let Err(e) = slot.drain(&self.socket) {
+                    slot.close(format!("connection failed: {e}"));
+                }
+                if slot.deadline.is_some_and(|d| now >= d) {
+                    slot.close("could not reach the other player; check the network and the codes".into());
+                }
+                if let Err(e) = slot.flush_outbox(&self.socket) {
+                    slot.close(format!("connection failed: {e}"));
+                }
+            }
+            self.slots.retain(|s| !s.finished());
+            if self.orphaned && self.slots.is_empty() {
+                return;
+            }
+            let next = self.slots.iter().map(|s| s.next_timeout).min().unwrap_or(now + MAX_WAIT);
+            let wait = next.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), MAX_WAIT);
+            if self.socket.set_read_timeout(Some(wait)).is_err() {
+                return self.fail("network socket stopped working");
+            }
+            match self.socket.recv_from(&mut buf) {
+                Ok((_, from)) if from == self.wake_addr => continue,
+                Ok((n, source)) => self.packet(source, &buf[..n]),
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::ConnectionReset) => {}
+                Err(e) => return self.fail(&format!("network error: {e}")),
+            }
+            let now = Instant::now();
+            for slot in &mut self.slots {
+                if let Err(e) = slot.peer.rtc.handle_input(Input::Timeout(now)) {
+                    slot.close(format!("connection failed: {e}"));
+                }
+            }
+        }
+    }
+
+    fn commands(&mut self) {
+        loop {
+            match self.cmd_rx.try_recv() {
+                Ok(Cmd::Add(slot)) => self.slots.push(*slot),
+                Ok(Cmd::Send(id, data)) => {
+                    if let Some(s) = self.slots.iter_mut().find(|s| s.id == id) {
+                        s.outbox.push_back(data);
+                    }
+                }
+                Ok(Cmd::Close(id)) => {
+                    if let Some(s) = self.slots.iter_mut().find(|s| s.id == id) {
+                        s.begin_close(&self.socket);
+                    }
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.orphaned = true;
+                    return;
+                }
+            }
+        }
+    }
+
+    fn packet(&mut self, source: SocketAddr, data: &[u8]) {
+        let fallback = self.slots.first().and_then(|s| s.peer.local.first()).map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |a| a.ip());
+        let ip = *self.routes.entry(source.ip()).or_insert_with(|| route_to(source.ip()).unwrap_or(fallback));
+        let destination = SocketAddr::new(ip, self.port);
+        let Ok(contents) = data.try_into() else { return };
+        let input = Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination, contents });
+        let Some(slot) = self.slots.iter_mut().find(|s| s.closing.is_none() && s.peer.rtc.accepts(&input)) else {
+            return;
+        };
+        if !slot.peer.local.contains(&destination) && slot.peer.add_local(destination).is_ok() {
+            let _ = slot.drain(&self.socket);
+        }
+        if let Err(e) = slot.peer.rtc.handle_input(input) {
+            slot.close(format!("connection failed: {e}"));
+        }
+    }
+
+    fn fail(&mut self, reason: &str) {
+        for s in &self.slots {
+            s.close(reason.into());
+        }
     }
 }
 
@@ -485,15 +615,20 @@ mod tests {
         }
     }
 
+    fn free_port() -> u16 {
+        UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap().local_addr().unwrap().port()
+    }
+
     #[test]
     #[ignore = "opens real UDP sockets"]
     fn two_native_peers_connect_through_codes() {
         let mut host = Host::new().unwrap();
-        let offer = host.offer_code().to_string();
-        assert!(offer.len() < 150, "{offer}");
-        let (joined, answer) = join(&offer).unwrap();
+        let invite = host.invite().unwrap();
+        assert!(invite.code.len() < 150, "{}", invite.code);
+        let (joined, answer) = join(&invite.code).unwrap();
         assert!(answer.len() < 150, "{answer}");
-        let hosted = host.accept(&answer).unwrap();
+        let hosted = host.accept(invite.id, &answer).unwrap();
+        assert!(host.accept(invite.id, &answer).is_err());
         wait_for(&hosted, State::Connected);
         wait_for(&joined, State::Connected);
         hosted.send(b"hello from host");
@@ -513,17 +648,16 @@ mod tests {
     #[test]
     #[ignore = "opens real UDP sockets"]
     fn forwarded_port_and_public_address_go_into_the_code() {
-        let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
-        let port = probe.local_addr().unwrap().port();
-        drop(probe);
+        let port = free_port();
         let public: IpAddr = "203.0.113.7".parse().unwrap();
         let mut host = Host::with_options(HostOptions { port, public_ip: Some(public) }).unwrap();
-        let offer = Description::from_code(host.offer_code()).unwrap();
+        let invite = host.invite().unwrap();
+        let offer = Description::from_code(&invite.code).unwrap();
         let first = &offer.candidates[0];
         assert_eq!((first.address.clone(), first.port), (Address::Ip(public), port));
         assert!(offer.candidates.iter().all(|c| c.port == port));
-        let (joined, answer) = join(host.offer_code()).unwrap();
-        let hosted = host.accept(&answer).unwrap();
+        let (joined, answer) = join(&invite.code).unwrap();
+        let hosted = host.accept(invite.id, &answer).unwrap();
         wait_for(&hosted, State::Connected);
         wait_for(&joined, State::Connected);
         hosted.send(b"through a fixed port");
@@ -532,13 +666,120 @@ mod tests {
 
     #[test]
     #[ignore = "opens real UDP sockets"]
+    fn one_fixed_port_serves_three_joiners() {
+        let port = free_port();
+        let mut host = Host::with_options(HostOptions { port, public_ip: None }).unwrap();
+        let invites: Vec<Invite> = (0..3).map(|_| host.invite().unwrap()).collect();
+        let codes: Vec<Description> = invites.iter().map(|i| Description::from_code(&i.code).unwrap()).collect();
+        assert!(codes.iter().all(|d| d.candidates.iter().all(|c| c.port == port)));
+        assert!(codes[0].ufrag != codes[1].ufrag && codes[0].fingerprint != codes[1].fingerprint);
+        let joined: Vec<(Conn, String)> = invites.iter().map(|i| join(&i.code).unwrap()).collect();
+        let hosted: Vec<Conn> =
+            invites.iter().rev().zip(joined.iter().rev()).map(|(i, (_, answer))| host.accept(i.id, answer).unwrap()).collect();
+        let hosted: Vec<Conn> = hosted.into_iter().rev().collect();
+        for (h, (j, _)) in hosted.iter().zip(&joined) {
+            wait_for(h, State::Connected);
+            wait_for(j, State::Connected);
+        }
+        for round in 0..50u32 {
+            for (k, (h, (j, _))) in hosted.iter().zip(&joined).enumerate() {
+                h.send(format!("to {k} #{round}").as_bytes());
+                j.send(format!("from {k} #{round}").as_bytes());
+            }
+        }
+        for round in 0..50u32 {
+            for (k, (h, (j, _))) in hosted.iter().zip(&joined).enumerate() {
+                assert_eq!(recv(j), format!("to {k} #{round}").into_bytes());
+                assert_eq!(recv(h), format!("from {k} #{round}").into_bytes());
+            }
+        }
+        let mut hosted = hosted;
+        drop(hosted.remove(1));
+        wait_for(&joined[1].0, State::Closed("the connection was closed".into()));
+        hosted[1].send(b"still here");
+        assert_eq!(recv(&joined[2].0), b"still here");
+        drop(host);
+        hosted[0].send(b"after the host object is gone");
+        assert_eq!(recv(&joined[0].0), b"after the host object is gone");
+    }
+
+    #[test]
+    #[ignore = "opens real UDP sockets"]
+    fn a_room_of_four_plays_over_one_port() {
+        use crate::protocol::{HOST_LINK, Passthrough, Room, RoomPhase};
+        use riceltris_core::{ActionEvent, Config, GameAction};
+        let port = free_port();
+        let mut host = Host::with_options(HostOptions { port, public_ip: None }).unwrap();
+        let cfg = Config::default();
+        let mut room = Room::host("Host", &cfg, 7, Passthrough::Full);
+        let mut links: BTreeMap<LinkId, Conn> = BTreeMap::new();
+        let mut joiners = Vec::new();
+        for k in 0..3u32 {
+            let invite = host.invite().unwrap();
+            let (conn, answer) = join(&invite.code).unwrap();
+            let link = k + 1;
+            links.insert(link, host.accept(invite.id, &answer).unwrap());
+            room.connect(link);
+            let mut conns = BTreeMap::new();
+            conns.insert(HOST_LINK, conn);
+            joiners.push((Room::join(&format!("J{k}"), &cfg), conns));
+        }
+        let step = |room: &mut Room, links: &mut BTreeMap<LinkId, Conn>, joiners: &mut Vec<(Room, BTreeMap<LinkId, Conn>)>, dt: f64| {
+            room.tick(dt);
+            pump_room(links, room);
+            for (r, c) in joiners.iter_mut() {
+                r.tick(dt);
+                pump_room(c, r);
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        let until = Instant::now() + Duration::from_secs(20);
+        while room.players().len() < 4 || joiners.iter().any(|(r, _)| r.players().len() < 4) {
+            assert!(Instant::now() < until, "only {} players", room.players().len());
+            step(&mut room, &mut links, &mut joiners, 0.0);
+        }
+        joiners[1].0.chat("hello over udp");
+        room.start().unwrap();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(4) {
+            for r in std::iter::once(&mut room).chain(joiners.iter_mut().map(|(r, _)| r)) {
+                r.push_input(ActionEvent { action: GameAction::HardDrop, pressed: true, source_id: 0 });
+                r.push_input(ActionEvent { action: GameAction::HardDrop, pressed: false, source_id: 0 });
+            }
+            step(&mut room, &mut links, &mut joiners, 0.016);
+        }
+        let caught_up = |room: &Room, joiners: &Vec<(Room, BTreeMap<LinkId, Conn>)>| {
+            let all: Vec<&Room> = std::iter::once(room).chain(joiners.iter().map(|(r, _)| r)).collect();
+            all.iter().all(|owner| {
+                let me = owner.me().unwrap();
+                let Some(real) = owner.game() else { return false };
+                all.iter().filter(|v| v.me() != Some(me)).all(|v| {
+                    v.mirror(me).is_some_and(|m| m.stats().pieces == real.stats().pieces && m.board_bytes() == real.board_bytes())
+                })
+            })
+        };
+        let settle = Instant::now();
+        while !caught_up(&room, &joiners) {
+            assert!(settle.elapsed() < Duration::from_secs(10), "mirrors never caught up");
+            step(&mut room, &mut links, &mut joiners, 0.0);
+        }
+        assert!(room.game().unwrap().stats().pieces > 3);
+        assert_ne!(room.phase(), RoomPhase::Lobby);
+        for (r, _) in &joiners {
+            assert!(r.chat_log().any(|l| l.text == "hello over udp"), "{:?}", r.me());
+        }
+    }
+
+    #[test]
+    #[ignore = "opens real UDP sockets"]
     fn a_match_runs_over_the_native_transport() {
+        use crate::protocol::Phase;
         use riceltris_core::board::TOTAL_HEIGHT;
         use riceltris_core::{ActionEvent, Config, GameAction};
-        use crate::protocol::Phase;
         let mut host = Host::new().unwrap();
-        let (jc, answer) = join(host.offer_code()).unwrap();
-        let hc = host.accept(&answer).unwrap();
+        let invite = host.invite().unwrap();
+        let (jc, answer) = join(&invite.code).unwrap();
+        let hc = host.accept(invite.id, &answer).unwrap();
         let cfg = Config::default();
         let (mut hm, mut jm) = (Match::host("Host", &cfg, 9, crate::protocol::Passthrough::Full), Match::join("Joiner", &cfg));
         let until = Instant::now() + Duration::from_secs(20);
