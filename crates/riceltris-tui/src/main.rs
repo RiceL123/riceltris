@@ -198,8 +198,8 @@ impl App {
     }
 
     pub fn opponent(&self) -> Option<&Game> {
-        if let Some(o) = self.online.as_ref().filter(|o| o.started()) {
-            return o.m.opponent();
+        if let Some(o) = &self.online {
+            return o.duel_opponent().and_then(|p| o.room.board(p));
         }
         match &self.replay {
             Some(r) => r.pb.opponent.as_ref(),
@@ -208,42 +208,34 @@ impl App {
     }
 
     pub fn game(&self) -> &Game {
-        self.online.as_ref().and_then(|o| o.game()).unwrap_or(&self.game)
+        self.online.as_ref().and_then(|o| o.focus().and_then(|p| o.room.board(p))).unwrap_or(&self.game)
     }
 
     pub fn playing_online(&self) -> bool {
-        self.online.as_ref().is_some_and(|o| o.started())
+        self.online.as_ref().is_some_and(|o| o.focus().is_some())
     }
 
     fn push(&mut self, ev: ActionEvent) {
         self.inputs.insert(ev.action, (ev.pressed, Instant::now()));
         match &mut self.online {
-            Some(o) if o.started() => {
-                if ev.action == GameAction::Restart {
-                    if ev.pressed {
-                        o.m.request_rematch();
-                    }
-                } else {
-                    o.m.push_input(ev);
-                }
-            }
-            _ => self.game.push_input(ev),
+            Some(o) => o.room.push_input(ev),
+            None => self.game.push_input(ev),
         }
     }
 
     fn resume_hold(&mut self, action: GameAction, source_id: u8, held_ms: f64) {
         self.inputs.insert(action, (true, Instant::now()));
         match &mut self.online {
-            Some(o) if o.started() => o.m.resume_hold(action, source_id, held_ms),
-            _ => self.game.resume_hold(action, source_id, held_ms),
+            Some(o) => o.room.resume_hold(action, source_id, held_ms),
+            None => self.game.resume_hold(action, source_id, held_ms),
         }
     }
 
     fn release_all(&mut self) {
         self.inputs.clear();
         match &mut self.online {
-            Some(o) if o.started() => o.m.release_all(),
-            _ => self.game.release_all(),
+            Some(o) => o.room.release_all(),
+            None => self.game.release_all(),
         }
     }
 
@@ -265,27 +257,15 @@ impl App {
     fn step_online(&mut self, dt: f64) {
         let Some(o) = &mut self.online else { return };
         o.step(dt);
-        self.bot_flashes = o.flashes.clone();
-        if let Some(c) = o.callout.take() {
+        let opp = o.duel_opponent();
+        self.bot_flashes = opp.and_then(|p| o.flashes.get(&p).cloned()).unwrap_or_default();
+        if let Some(c) = opp.and_then(|p| o.callouts.remove(&p)) {
             self.bot_callout = Some(c);
-        }
-        let started = o.started();
-        let closed = o.closed();
-        if let Some(lobby) = &mut self.lobby {
-            if started {
-                self.lobby = None;
-                self.menu = None;
-                self.flashes.clear();
-                self.callout = None;
-            } else if let Some(reason) = closed {
-                *lobby = online::Lobby::new();
-                lobby.error = Some(reason);
-                self.online = None;
-            }
         }
     }
 
     fn lobby_key(&mut self, ev: KeyEvent) {
+        let name = self.player_name();
         let Some(lobby) = &mut self.lobby else { return };
         if !matches!(ev.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
             return;
@@ -296,9 +276,6 @@ impl App {
                 if !lobby.back() {
                     self.lobby = None;
                     self.open_menu();
-                }
-                if self.online.as_ref().is_some_and(|o| !o.started()) {
-                    self.online = None;
                 }
             }
             KeyCode::Up | KeyCode::Down => {
@@ -333,26 +310,95 @@ impl App {
                 self.save();
             }
             KeyCode::Enter => {
-                if let online::Stage::Choose(_) = lobby.stage {
-                    lobby.choose(self.settings.host_options());
-                } else {
-                    let config = self.settings.config();
-                    let name = self.player_name();
-                    let passthrough = self.settings.passthrough;
-                    if let Some(lobby) = &mut self.lobby
-                        && let Some(o) = lobby.submit(&name, &config, seed(), passthrough)
-                    {
-                        self.online = Some(o);
+                let config = self.settings.config();
+                let opened = match lobby.stage {
+                    online::Stage::Choose(_) => {
+                        lobby.choose(&name, &config, seed(), self.settings.passthrough, self.settings.host_options())
                     }
+                    online::Stage::Join => lobby.submit(&name, &config),
+                };
+                if let Some(o) = opened {
+                    self.enter_room(o);
                 }
             }
-            KeyCode::Tab => lobby.copy(),
             KeyCode::Backspace if ctrl => lobby.input.clear(),
             KeyCode::Backspace => {
                 lobby.input.pop();
             }
             KeyCode::Char('u') if ctrl => lobby.input.clear(),
             KeyCode::Char(c) if !ctrl => lobby.type_text(&c.to_string()),
+            _ => {}
+        }
+    }
+
+    fn enter_room(&mut self, o: online::Online) {
+        self.release_all();
+        self.emu.clear();
+        self.lobby = None;
+        self.menu = None;
+        self.online = Some(o);
+        self.flashes.clear();
+        self.bot_flashes.clear();
+        self.callout = None;
+        self.bot_callout = None;
+    }
+
+    fn online_wants(&self, ev: &KeyEvent) -> bool {
+        let Some(o) = &self.online else { return false };
+        if o.typing.is_some() {
+            return true;
+        }
+        let down = matches!(ev.kind, KeyEventKind::Press | KeyEventKind::Repeat);
+        if o.panel() {
+            return down && ev.code != KeyCode::Esc;
+        }
+        down && ev.code == KeyCode::Enter
+    }
+
+    fn online_key(&mut self, ev: KeyEvent) {
+        let Some(o) = &mut self.online else { return };
+        if !matches!(ev.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            return;
+        }
+        let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+        if o.typing.is_some() {
+            match ev.code {
+                KeyCode::Esc => o.cancel_typing(),
+                KeyCode::Enter => o.submit(),
+                KeyCode::Tab => o.copy(),
+                KeyCode::Backspace if ctrl => o.input.clear(),
+                KeyCode::Char('u') if ctrl => o.input.clear(),
+                KeyCode::Backspace => {
+                    o.input.pop();
+                }
+                KeyCode::Char(c) if !ctrl => o.type_text(&c.to_string()),
+                _ => {}
+            }
+            return;
+        }
+        if o.room.closed().is_some() {
+            if ev.code == KeyCode::Enter {
+                self.leave_online();
+            }
+            return;
+        }
+        if !o.panel() {
+            if ev.code == KeyCode::Enter {
+                o.begin_chat();
+                self.inputs.clear();
+                self.emu.clear();
+            }
+            return;
+        }
+        match ev.code {
+            KeyCode::Up => o.nav(-1),
+            KeyCode::Down => o.nav(1),
+            KeyCode::Left => o.adjust(-1),
+            KeyCode::Right => o.adjust(1),
+            KeyCode::Enter => o.activate(),
+            KeyCode::Delete | KeyCode::Backspace => o.kick_selected(),
+            KeyCode::Tab => o.copy(),
+            KeyCode::Char('t' | '/') => o.begin_chat(),
             _ => {}
         }
     }
@@ -478,8 +524,8 @@ impl App {
     }
 
     fn save_replay(&mut self) {
-        let result = match self.online.as_ref().filter(|o| o.started()) {
-            Some(o) => replays::save(self.game(), o.m.opponent()),
+        let result = match self.online.as_ref().filter(|o| o.game().is_some()) {
+            Some(o) => replays::save(self.game(), o.duel_opponent().and_then(|p| o.room.board(p))),
             None => replays::save(&self.game, self.bot.as_ref().map(|b| &b.game)),
         };
         if let Err(e) = result {
@@ -524,6 +570,7 @@ impl App {
         self.emu.expire(Instant::now(), &mut out);
         for (name, o) in out {
             if self.menu.is_none()
+                && self.online.as_ref().is_none_or(|o| o.typing.is_none())
                 && let Some(action) = self.settings.key_action(&name)
             {
                 self.emulated(format!("k:{name}"), action, o);
@@ -691,7 +738,7 @@ impl App {
         self.settings.apply_handling(self.game.config_mut());
         let config = self.settings.config();
         if let Some(o) = &mut self.online {
-            o.m.set_handling(&config);
+            o.room.set_handling(&config);
         }
         self.save();
     }
@@ -824,17 +871,14 @@ impl App {
             }
             return;
         }
+        if self.online_wants(&ev) {
+            self.online_key(ev);
+            return;
+        }
         if ev.code == KeyCode::Esc {
             if ev.kind == KeyEventKind::Press {
                 self.open_menu();
             }
-            return;
-        }
-        if ev.code == KeyCode::Enter
-            && ev.kind == KeyEventKind::Press
-            && self.online.as_ref().is_some_and(|o| o.closed().is_some())
-        {
-            self.leave_online();
             return;
         }
         let Some(name) = key_name(ev.code) else { return };
@@ -894,6 +938,8 @@ impl App {
     fn on_paste(&mut self, text: &str) {
         if let Some(lobby) = &mut self.lobby {
             lobby.type_text(text);
+        } else if let Some(o) = &mut self.online {
+            o.type_text(text);
         }
     }
 
@@ -901,8 +947,8 @@ impl App {
         let now = Instant::now();
         self.flashes.retain(|(_, t)| now - *t < ui::FLASH_TIME);
         let mut restarted = false;
-        let events: Vec<GameEvent> = match self.online.as_mut().filter(|o| o.started()) {
-            Some(o) => o.m.drain_events(),
+        let events: Vec<GameEvent> = match self.online.as_mut() {
+            Some(o) => o.room.drain_game_events(),
             None => self.game.drain_events().collect(),
         };
         self.audio.new_frame();
