@@ -35,22 +35,39 @@ export class RoomFeed {
     this.r = room;
   }
 
+  watched() {
+    if (this.r.has_game()) return -1;
+    const info = this.app.net.info;
+    return (info?.pair ?? info?.participants ?? [])[0] ?? -1;
+  }
+
   push(action, pressed, source) { this.r.push_input(action, pressed, source); }
   releaseAll() { this.r.release_all(); }
-  board() { return this.r.board(-1); }
-  stats() { return JSON.parse(this.r.stats(-1)); }
-  events() { return JSON.parse(this.r.events()); }
-  history() { return this.r.history(-1); }
+  board() { return this.r.board(this.watched()); }
+  stats() { return JSON.parse(this.r.stats(this.watched())); }
+  events() {
+    const w = this.watched();
+    return JSON.parse(w < 0 ? this.r.events() : this.r.mirror_events(w));
+  }
+  history() { return this.r.history(this.watched()); }
   inReplay() { return false; }
   replayInfo() { return {}; }
-  title() { return this.app.net.info?.mode_name ?? "LAN"; }
+
+  title() {
+    const info = this.app.net.info;
+    const w = this.watched();
+    if (w >= 0) return `watching ${info?.players.find((p) => p.id === w)?.name ?? ""}`;
+    return info?.mode_name ?? "LAN";
+  }
 
   opponents() {
     const info = this.app.net.info;
     if (!info) return [];
     const me = info.me;
-    let ids = info.participants.filter((p) => p !== me);
+    const w = this.watched();
+    let ids = info.participants.filter((p) => p !== me && p !== w);
     if (info.pair && info.pair.includes(me)) ids = info.pair.filter((p) => p !== me);
+    else if (info.pair) ids = info.pair.filter((p) => p !== w);
     return ids.map((id) => {
       const p = info.players.find((x) => x.id === id) || { name: `#${id}`, team: 0, alive: true };
       return {

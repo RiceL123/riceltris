@@ -138,8 +138,16 @@ export class Pages {
   refresh(page) {
     if (this.current === page && !this.app.playing) {
       const y = window.scrollY;
+      const active = document.activeElement;
+      const key = active?.dataset?.key;
+      const caret = key ? [active.selectionStart, active.selectionEnd] : null;
       this.root.replaceChildren(...this.build(page));
       window.scrollTo(0, y);
+      const again = key && this.root.querySelector(`[data-key="${CSS.escape(key)}"]`);
+      if (again) {
+        again.focus({ preventScroll: true });
+        again.setSelectionRange(...caret);
+      }
     }
   }
 

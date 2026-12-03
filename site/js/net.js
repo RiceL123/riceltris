@@ -193,7 +193,6 @@ export class Net {
     this.refreshQueued = true;
     requestAnimationFrame(() => {
       this.refreshQueued = false;
-      if (document.activeElement?.tagName === "INPUT" && document.activeElement.closest("#page")) return;
       this.app.pages.refresh("lan");
     });
   }
@@ -257,11 +256,14 @@ export class Net {
     const s = this.app.settings;
     const out = [el("h1", {}, "lan"), el("p", { class: "lede" }, "Play friends on the same network, a VPN (WireGuard, Tailscale) or through a forwarded port. No server: the host sends each player an invite code and pastes back the code they reply with. Up to 8 players.")];
     if (this.lastClosed && !this.room) out.push(el("p", { class: "bad" }, `room closed: ${this.lastClosed}`));
-    const field = (value, placeholder, onchange, attrs = {}) => el("input", { type: "text", value, placeholder, onchange: (e) => onchange(e.target.value), ...attrs });
+    const field = (value, placeholder, onchange, attrs = {}) => el("input", {
+      type: "text", value, placeholder, "data-key": attrs.key || placeholder,
+      oninput: (e) => onchange(e.target.value), ...attrs,
+    });
     if (!this.room) {
       out.push(box("you",
-        row("Name", field(s.name, "Player", (v) => this.app.set("name", v.trim()))),
-        row("Your address", field(s.address, "optional", (v) => this.app.set("address", v.trim())), "your VPN IP if browsers can't find each other"),
+        row("Name", field(s.name, "Player", (v) => this.app.set("name", v.trim()), { key: "name" })),
+        row("Your address", field(s.address, "optional", (v) => this.app.set("address", v.trim()), { key: "address" }), "your VPN IP if browsers can't find each other"),
         row("Passthrough", seg(["Full", "Zero"], s.passthrough, (i) => { this.app.set("passthrough", i); this.refresh(); }), "Full: attacks fired together both land")));
       const code = field(this.joinCode, "RT1-…", (v) => { this.joinCode = v; }, { style: "width:100%" });
       out.push(el("div", { class: "grid" },
@@ -290,7 +292,7 @@ export class Net {
         el("tr", {}, el("th", {}, "player"), el("th", {}, teams ? "team" : ""), el("th", {}, "ready"), el("th", {}, "score"), el("th", {}, "")),
         players.map((p) => el("tr", {},
           el("td", {}, p.id === info.me ? el("b", {}, `${p.name} (you)`) : p.name, p.connected ? "" : el("span", { class: "bad" }, "  offline"), p.alive || info.phase !== "playing" ? "" : el("span", { class: "bad" }, "  K.O.")),
-          el("td", {}, teams ? (host ? seg(Array.from({ length: teams }, (_, i) => `T${i + 1}`), p.team - 1, (i) => { this.room.set_team(p.id, i + 1); }) : `T${p.team}`) : ""),
+          el("td", {}, teams ? (host ? seg(Array.from({ length: teams }, (_, i) => `T${i + 1}`), p.team, (i) => { this.room.set_team(p.id, i); }) : `T${p.team + 1}`) : ""),
           el("td", {}, p.ready ? el("span", { class: "good" }, "ready") : el("span", { class: "muted" }, "…")),
           el("td", { class: "n" }, String(p.score)),
           el("td", { style: "text-align:right" }, host && p.id !== info.me ? btn("kick", () => this.room.kick(p.id), "danger") : null)))),
@@ -315,7 +317,7 @@ export class Net {
       out.push(box("invites",
         el("p", { class: "muted", style: "margin:0 0 8px" }, "One invite per player: send the code, paste their reply."),
         ...this.invites.filter((i) => !i.connected).map((inv) => {
-          const ans = field(inv.answer, "their reply code (RT1-…)", (v) => { inv.answer = v; }, { style: "width:100%" });
+          const ans = field(inv.answer, "their reply code (RT1-…)", (v) => { inv.answer = v; }, { style: "width:100%", key: `answer${inv.link}` });
           return el("div", { style: "margin:10px 0 16px" },
             el("p", { style: "margin:0 0 4px" }, `invite #${inv.link}  1  send this code:`),
             inv.code ? el("code", { class: "code" }, inv.code) : el("p", { class: "muted" }, "preparing…"),

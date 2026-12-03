@@ -341,7 +341,7 @@ export class GameScreen {
     const hRows = ((H - above) * cell) / ch;
     this.box(col, row, W + 2, Math.ceil(hRows) + 2, null);
     const dead = o.stats.state === "top_out" || o.alive === false;
-    const teamMark = o.team ? `T${o.team} ` : "";
+    const teamMark = o.team !== undefined && this.app.net.info?.mode?.kind === "teams" ? `T${o.team + 1} ` : "";
     this.text(col + 1, row, ` ${teamMark}${o.name}`.slice(0, W), dead ? C.bad : C.accent, { bold: true, bg: C.bg });
     if (dead) this.text(col + 1 + W / 2, row + hRows / 2 + 0.5, "K.O.", C.bad, { align: "center", bold: true });
     if (o.stats.pending) {
