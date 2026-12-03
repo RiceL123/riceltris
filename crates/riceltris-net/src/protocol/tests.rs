@@ -825,3 +825,30 @@ fn malformed_frames_and_host_only_messages_drop_the_sender() {
     lan.host.push_input(ActionEvent { action: GameAction::Restart, pressed: true, source_id: 0 });
     assert!(lan.host.game().unwrap().log().iter().all(|e| !matches!(e.op, Op::Input(ActionEvent { action: GameAction::Restart, .. }))));
 }
+
+#[test]
+fn early_pings_and_slow_hellos_do_not_cost_the_joiner_its_seat() {
+    for seed in 0..40 {
+        let mut r = Rng::new(seed + 100);
+        let mut lan = Lan { host: Room::host("Host", &Config::default(), seed, Passthrough::Full), joiners: Vec::new(), up: Vec::new(), down: Vec::new(), cut: BTreeSet::new(), log: Vec::new() };
+        for i in 0..3 {
+            lan.joiners.push(Room::join(&format!("J{i}"), &Config::default()));
+            lan.up.push(VecDeque::new());
+            lan.down.push(VecDeque::new());
+            lan.host.connect(link(i));
+        }
+        for i in 0..3 {
+            lan.joiners[i].receive(HOST_LINK, &Message::Ping.to_json());
+            lan.host.receive(link(i), &Message::Ping.to_json());
+        }
+        for _ in 0..400 {
+            lan.tick(0.05);
+            lan.collect();
+            lan.deliver(Some(&mut r));
+        }
+        lan.pump();
+        assert_eq!(lan.host.players().len(), 4, "seed {seed}: {:?}", lan.host.chat_log().collect::<Vec<_>>());
+        assert!(lan.joiners.iter().all(|j| j.welcomed() && j.closed().is_none()), "seed {seed}");
+        lan.assert_same_rosters();
+    }
+}
