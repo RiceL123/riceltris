@@ -2542,7 +2542,7 @@ dependencies = [
 
 [[package]]
 name = "riceltris-bot"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "cold-clear-2",
  "enumset",
@@ -2554,7 +2554,7 @@ dependencies = [
 
 [[package]]
 name = "riceltris-cc-worker"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "cold-clear-2",
  "serde_json",
@@ -2562,11 +2562,11 @@ dependencies = [
 
 [[package]]
 name = "riceltris-core"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "riceltris-godot"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "godot",
  "riceltris-bot",
@@ -2576,7 +2576,7 @@ dependencies = [
 
 [[package]]
 name = "riceltris-net"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "if-addrs",
  "riceltris-core",
@@ -2587,7 +2587,7 @@ dependencies = [
 
 [[package]]
 name = "riceltris-tui"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "crossterm",
  "evdev",
