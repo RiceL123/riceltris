@@ -5,6 +5,7 @@ import { Input } from "./input.js";
 import { GameScreen, ACTION_COLORS } from "./game.js";
 import { Pages, MODES } from "./pages.js";
 import { Net } from "./net.js";
+import { SessionFeed } from "./feeds.js";
 
 const URL_MODES = ["sprint", "cheese10", "cheese18", "cheese100", "zen", "versus"];
 const TOUCH_LAYOUT = [
@@ -17,6 +18,8 @@ class App {
     this.wasm = wasm;
     this.settings = loadSettings();
     this.session = new wasm.Session();
+    this.solo = new SessionFeed(this);
+    this.feed = this.solo;
     this.playing = false;
     this.played = false;
     this.touchOn = matchMedia("(pointer: coarse)").matches;
@@ -97,12 +100,8 @@ class App {
     this.screen.dirty = true;
   }
 
-  modeTitle(s) {
-    if (this.net.status?.active) return "LAN Match";
-    return s.mode;
-  }
-
   start(i) {
+    this.net.leave();
     const m = MODES[i];
     this.set("mode", i);
     this.session.reset(Math.random() * 2 ** 52, m.mode, m.goal, this.settings.randomizer);
@@ -133,7 +132,7 @@ class App {
   }
 
   canResume() {
-    if (this.net.status?.active) return true;
+    if (this.net.room) return this.net.playing();
     if (this.session.in_replay()) return true;
     const st = this.screen.stats.state;
     return this.played && (st === "countdown" || st === "playing");
@@ -141,7 +140,7 @@ class App {
 
   resumeSummary() {
     const s = this.screen.stats;
-    return `${s.mode} · ${Math.floor(s.time_ms / 1000)}s in`;
+    return `${this.feed.title(s)} · ${Math.floor(s.time_ms / 1000)}s in`;
   }
 
   resume() {
@@ -149,7 +148,11 @@ class App {
   }
 
   async roundOver() {
-    if (this.session.in_replay()) return;
+    if (this.feed.inReplay()) return;
+    if (this.net.room) {
+      this.net.saveReplay();
+      return;
+    }
     const now = Math.floor(Date.now() / 1000);
     const key = `${now}-${URL_MODES[this.settings.mode] || "lan"}`;
     try {
@@ -185,8 +188,9 @@ class App {
         return;
       }
       if (e.code === "Escape") {
-        if (this.session.in_replay()) this.session.stop_replay();
-        this.openMenu(this.session.in_replay() ? "replays" : undefined);
+        const watching = this.session.in_replay();
+        if (watching) this.session.stop_replay();
+        this.openMenu(watching ? "replays" : this.net.room ? "lan" : undefined);
         e.preventDefault();
         return;
       }
@@ -195,6 +199,7 @@ class App {
         if (cmd) { this.session.replay_control(cmd); this.screen.dirty = true; e.preventDefault(); }
         return;
       }
+      if (this.net.room && this.net.chatKey(e)) return;
       if (this.input.keydown(e)) e.preventDefault();
     });
     addEventListener("keyup", (e) => {
@@ -292,11 +297,10 @@ class App {
     this.last = t;
     if (document.hidden) return;
     this.input.pollPads(this.playing);
-    this.net.frame();
-    if (this.playing || this.net.status?.active) {
+    if (this.net.room) this.net.tick(dt);
+    else if (this.playing) {
       this.session.tick(dt);
       for (const msg of JSON.parse(this.session.bot_take_messages())) this.worker.postMessage(msg);
-      this.net.afterTick();
     }
     if (this.playing) this.screen.update(t);
   }

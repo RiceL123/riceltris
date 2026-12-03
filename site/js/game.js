@@ -46,17 +46,16 @@ export class GameScreen {
     this.dirty = true;
     this.drawnAt = 0;
     this.flashes = [];
-    this.botFlashes = [];
     this.callout = { lines: [], at: -1e9 };
-    this.botCallout = { lines: [], at: -1e9 };
     this.finesseAt = -1e9;
     this.goAt = -1e9;
     this.board = new Uint8Array();
-    this.botBoard = new Uint8Array();
     this.stats = {};
-    this.botStats = {};
     this.history = new Float32Array();
-    this.botHistory = new Float32Array();
+    this.oppHistory = new Float32Array();
+    this.opp = {};
+    this.opps = [];
+    this.oppCount = 0;
     this.touchRects = [];
     this.W = app.wasm.board_width();
     this.H = app.wasm.board_height();
@@ -91,8 +90,9 @@ export class GameScreen {
 
   update(now) {
     const app = this.app;
+    const feed = app.feed;
     const heard = new Set();
-    for (const ev of JSON.parse(app.session.events())) {
+    for (const ev of feed.events()) {
       if (ev.cue && !heard.has(ev.cue + ev.variant)) {
         heard.add(ev.cue + ev.variant);
         app.audio.play(ev.cue, ev.variant);
@@ -106,35 +106,39 @@ export class GameScreen {
       }
       this.dirty = true;
     }
-    for (const ev of JSON.parse(app.session.bot_events())) {
-      if (ev.type === "clear") this.botCallout = { lines: this.callouts(ev), at: now };
-      if (ev.type === "lines_cleared") this.botFlashes.push([ev.rows, now]);
-      this.dirty = true;
+    const opps = feed.opponents();
+    const seen = new Set();
+    for (const o of opps) {
+      seen.add(o.id);
+      const st = (this.opp[o.id] ??= { board: new Uint8Array(), flashes: [], callout: { lines: [], at: -1e9 } });
+      for (const ev of o.events()) {
+        if (ev.type === "clear") st.callout = { lines: this.callouts(ev), at: now };
+        if (ev.type === "lines_cleared") st.flashes.push([ev.rows, now]);
+        this.dirty = true;
+      }
+      const b = o.board();
+      if (!sameBytes(b, st.board)) { st.board = b; this.dirty = true; }
+      st.flashes = st.flashes.filter((f) => now - f[1] < FLASH_MS);
+      st.info = o;
     }
-    const board = app.session.board();
+    for (const id of Object.keys(this.opp)) if (!seen.has(isNaN(id) ? id : Number(id))) delete this.opp[id];
+    if (opps.length !== this.oppCount) { this.oppCount = opps.length; this.dirty = true; }
+    this.opps = opps;
+    const board = feed.board();
     if (!sameBytes(board, this.board)) { this.board = board; this.dirty = true; }
-    this.versus = app.session.versus();
-    if (this.versus) {
-      const bb = app.session.bot_board();
-      if (!sameBytes(bb, this.botBoard)) { this.botBoard = bb; this.dirty = true; }
-    }
-    const due = now - this.drawnAt >= IDLE_REDRAW_MS;
-    if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state) {
-      this.stats = JSON.parse(app.session.stats());
-      if (this.versus) this.botStats = JSON.parse(app.session.bot_stats());
-    }
     this.flashes = this.flashes.filter((f) => now - f[1] < FLASH_MS);
-    this.botFlashes = this.botFlashes.filter((f) => now - f[1] < FLASH_MS);
-    const animating = this.flashes.length || this.botFlashes.length || now - this.callout.at < CALLOUT_MS
-      || now - this.botCallout.at < CALLOUT_MS || now - this.goAt < 600 || now - this.finesseAt < CALLOUT_MS
-      || this.stats.state === "countdown" || app.session.in_replay() || app.touchHeld();
+    const due = now - this.drawnAt >= IDLE_REDRAW_MS;
+    if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state) this.stats = feed.stats();
+    const animating = this.flashes.length || opps.some((o) => this.opp[o.id].flashes.length || now - this.opp[o.id].callout.at < CALLOUT_MS)
+      || now - this.callout.at < CALLOUT_MS || now - this.goAt < 600 || now - this.finesseAt < CALLOUT_MS
+      || this.stats.state === "countdown" || feed.inReplay() || app.touchHeld();
     if (this.dirty || animating) {
-      this.history = app.session.history();
-      this.botHistory = this.versus ? app.session.bot_history() : new Float32Array();
+      this.history = feed.history();
+      this.oppHistory = opps.length === 1 ? opps[0].history() : new Float32Array();
       this.render(now);
       this.dirty = false;
       this.drawnAt = now;
-    } else if (now - this.drawnAt >= IDLE_REDRAW_MS && this.statsArea) {
+    } else if (due && this.statsArea) {
       this.renderStats();
       this.drawnAt = now;
     }
@@ -143,13 +147,15 @@ export class GameScreen {
   layout() {
     const cssW = this.canvas.width / this.dpr;
     const cssH = this.canvas.height / this.dpr;
-    const portrait = cssH > cssW * 1.1 && !this.versus;
+    const n = this.opps.length;
+    const portrait = cssH > cssW * 1.1 && n === 0;
     const touch = this.app.touchOn;
     const reserve = touch ? (portrait ? 0.3 : 0) : 0;
     const sideL = touch && !portrait ? 0.17 : 0;
     const usableW = cssW * (1 - 2 * sideL);
     const usableH = cssH * (1 - reserve);
-    const cols = this.versus ? 99 : portrait ? 40 : 58;
+    const gridCols = n >= 2 ? Math.ceil(n / 2) : 0;
+    const cols = n === 1 ? 99 : n >= 2 ? 58 + gridCols * 13 : portrait ? 40 : 58;
     const rows = portrait ? 27 : 25;
     let cw = Math.floor(Math.min(usableW / cols, usableH / (rows * 2)) * this.dpr) / this.dpr;
     cw = Math.max(3, cw);
@@ -204,7 +210,7 @@ export class GameScreen {
     ctx.fillRect(0, 0, L.cssW, L.cssH);
     const s = this.stats;
     if (!s.state) return;
-    const replay = this.app.session.in_replay() ? JSON.parse(this.app.session.replay_info()) : null;
+    const replay = this.app.feed.inReplay() ? this.app.feed.replayInfo() : null;
     if (L.portrait) this.renderPortrait(now, s);
     else this.renderWide(now, s);
     if (replay) this.replayBar(replay);
@@ -218,20 +224,24 @@ export class GameScreen {
     this.holdBox(lcol, 1, 16, s);
     this.calloutText(lcol, 7, 16, this.callout, now);
     if (now - this.finesseAt < CALLOUT_MS) this.text(lcol + 8, 12, "finesse", C.bad, { align: "center", bold: true });
-    if (!this.versus && !this.app.session.in_replay()) this.overlay(lcol, 13, now);
+    if (!this.opps.length && !this.app.feed.inReplay()) this.overlay(lcol, 13, now);
     this.statsBlock(lcol, 16, s);
     const field = this.boardAt(bcol, 0, this.board, this.flashes, s, now);
     this.meter(bcol - 1, s.pending, field);
     this.nextBox(rcol, 1, 16, s.next);
     this.graphs(rcol, 14, 16);
     this.overlays(field, s, now, false);
-    if (this.versus) {
-      const b = this.botStats;
+    if (this.opps.length === 1) {
+      const o = this.opps[0];
+      const st = this.opp[o.id];
+      const b = o.stats;
       const bcol2 = 59;
-      const f2 = this.boardAt(bcol2, 0, this.botBoard, this.botFlashes, b, now, true);
+      const f2 = this.boardAt(bcol2, 0, st.board, st.flashes, b, now, o.name);
       this.meter(bcol2 - 1, b.pending, f2);
-      this.botPanel(82, 1, b, now);
+      this.botPanel(82, 1, b, now, st.callout, o);
       this.overlays(f2, b, now, true);
+    } else if (this.opps.length >= 2) {
+      this.opps.forEach((o, i) => this.miniBoard(58 + Math.floor(i / 2) * 13, (i % 2) * 12 + 0.5, o, now));
     }
   }
 
@@ -292,7 +302,7 @@ export class GameScreen {
     }
     const frameTop = row + above - 1;
     const wcols = W * 2 + 2;
-    const title = bot ? (s.name ?? "Cold Clear") : this.app.modeTitle(s);
+    const title = bot || this.app.feed.title(s);
     this.text(col, frameTop, "┌" + "─".repeat(wcols - 2) + "┐", C.line);
     for (let r = row + above; r < row + H; r++) {
       this.text(col, r, "│", C.line);
@@ -304,6 +314,41 @@ export class GameScreen {
     this.text(col, bottom, "└" + "─".repeat(wcols - 2) + "┘", C.line);
     this.text(col + 1 + left, bottom, label, bot ? C.accent : C.dim, { bold: true, bg: C.bg });
     return { col, row: row + above, w: wcols, h: H - above, x: x0, y: y0 + above * cell, cell };
+  }
+
+  miniBoard(col, row, o, now) {
+    const { cw, ch, ox, oy } = this.L;
+    const ctx = this.ctx;
+    const st = this.opp[o.id];
+    const W = this.W;
+    const H = this.H;
+    const above = this.above;
+    const cell = cw;
+    const x0 = ox + (col + 1) * cw;
+    const y0 = oy + (row + 1) * ch - above * cell;
+    ctx.fillStyle = C.field;
+    ctx.fillRect(x0, y0 + above * cell, W * cell, (H - above) * cell);
+    const bytes = st.board;
+    for (let i = above * W; i < bytes.length; i++) {
+      const c = bytes[i];
+      if (c && !(c & 0x40)) drawBlock(ctx, x0 + (i % W) * cell, y0 + Math.floor(i / W) * cell, cell, cell, c & 0x0f, this.app.skin);
+    }
+    for (const [rows, at] of st.flashes) {
+      const k = 1 - (now - at) / FLASH_MS;
+      ctx.fillStyle = `rgba(255,255,255,${k * k})`;
+      for (const r of rows) ctx.fillRect(x0, y0 + r * cell, W * cell, cell);
+    }
+    const hRows = ((H - above) * cell) / ch;
+    this.box(col, row, W + 2, Math.ceil(hRows) + 2, null);
+    const dead = o.stats.state === "top_out" || o.alive === false;
+    const teamMark = o.team ? `T${o.team} ` : "";
+    this.text(col + 1, row, ` ${teamMark}${o.name}`.slice(0, W), dead ? C.bad : C.accent, { bold: true, bg: C.bg });
+    if (dead) this.text(col + 1 + W / 2, row + hRows / 2 + 0.5, "K.O.", C.bad, { align: "center", bold: true });
+    if (o.stats.pending) {
+      const h = Math.min(o.stats.pending * cell, (H - above) * cell);
+      ctx.fillStyle = C.bad;
+      ctx.fillRect(x0 - cw * 0.6, y0 + H * cell - h, cw * 0.4, h);
+    }
   }
 
   meter(col, pending, f) {
@@ -364,7 +409,7 @@ export class GameScreen {
 
   graphs(col, row, w) {
     const h = this.history;
-    const b = this.botHistory;
+    const b = this.oppHistory;
     const cur = (hist, idx) => (hist.length >= 3 ? hist[hist.length - 3 + idx] : 0);
     this.text(col, row, `PPS ${cur(h, 1).toFixed(2)}`, C.dim, { bold: true });
     this.text(col, row + 1, spark(h, 1, w, 1), "#8fa8ff");
@@ -375,11 +420,11 @@ export class GameScreen {
     if (b.length) this.text(col, r + 2, spark(b, 2, w, 10), C.accent);
   }
 
-  botPanel(col, row, b, now) {
+  botPanel(col, row, b, now, callout, o) {
     this.holdBox(col, row, 16, b);
     this.nextBox(col, row + 6, 16, b.next.slice(0, 3));
     const lines = [["APM", b.apm.toFixed(1)], ["PPS", b.pps.toFixed(2)], ["ATTACK", String(b.attack)], ["LINES", String(b.lines)]];
-    if (!b.replay && b.nodes !== undefined && !b.online) {
+    if (o.bot && !b.replay && b.nodes !== undefined) {
       lines.push(["SEARCH", b.nodes >= 1e6 ? `${(b.nodes / 1e6).toFixed(1)}M` : `${Math.floor(b.nodes / 1000)}k`]);
       lines.push(["PACE", b.turn_based ? "turns" : `${b.bot_pps.toFixed(1)}/s`]);
     }
@@ -387,7 +432,7 @@ export class GameScreen {
       this.text(col, row + 15 + i, k, C.dim);
       this.text(col + 16, row + 15 + i, v, C.text, { align: "right", bold: true });
     });
-    this.calloutText(col, row + 22, 16, this.botCallout, now);
+    this.calloutText(col, row + 22, 16, callout, now);
   }
 
   center(f, row, s, color, scale = 1) {
@@ -397,22 +442,22 @@ export class GameScreen {
   overlays(f, s, now, bot) {
     const mid = Math.floor(f.h / 2);
     const retry = this.app.touchOn ? "tap to retry" : "R to retry";
-    const net = this.app.net?.status;
+    const net = this.app.net?.room;
     if (s.state === "countdown") this.center(f, mid - 1, String(s.countdown), C.text, 4);
     else if (s.state === "playing" && now - this.goAt < 500) this.center(f, mid - 1, "GO", C.accent, 3);
     else if (bot) {
       if (s.state === "top_out") this.center(f, mid, "K.O.", C.bad, 2);
     } else if (s.state === "finished") {
-      if (this.versus) this.center(f, mid - 1, "YOU WIN", C.accent, 2);
+      if (this.opps.length) this.center(f, mid - 1, "YOU WIN", C.accent, 2);
       else {
         this.center(f, mid - 2, "CLEAR", C.good, 2);
         this.center(f, mid, fmtTime(s.time_ms), C.text, 1.4);
         if (s.cheese) this.center(f, mid + 1.5, `${s.pieces} blocks`, C.accent);
       }
-      this.center(f, mid + 3, net ? "R for a rematch" : retry, C.dim);
+      this.center(f, mid + 3, net ? "waiting for the next round" : retry, C.dim);
     } else if (s.state === "top_out") {
-      this.center(f, mid - 1, this.versus ? "K.O." : "TOP OUT", C.bad, 2);
-      this.center(f, mid + 1, net ? "R for a rematch" : retry, C.dim);
+      this.center(f, mid - 1, this.opps.length ? "K.O." : "TOP OUT", C.bad, 2);
+      this.center(f, mid + 1, net ? "waiting for the next round" : retry, C.dim);
     }
   }
 

@@ -239,3 +239,9 @@ table.t td.n.zero { color: var(--faint); }
   .row { grid-template-columns: 12ch minmax(0, auto); }
   .row > .hint { grid-column: 1 / -1; }
 }
+
+.chatlog { max-height: 220px; overflow-y: auto; }
+#chat { position: absolute; left: 12px; bottom: 12px; width: min(420px, 60vw); pointer-events: none; font-size: 13px; }
+#chat .log div { background: rgba(11, 13, 18, 0.75); padding: 0 6px; width: fit-content; max-width: 100%; }
+#chat .log .sys { color: var(--dim); }
+#chat input { pointer-events: auto; width: 100%; margin-top: 4px; }

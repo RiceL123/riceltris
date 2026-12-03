@@ -28,7 +28,7 @@ export class Input {
   }
 
   push(action, pressed, source) {
-    this.app.session.push_input(ACTION_IDS[action], pressed, source);
+    this.app.feed.push(ACTION_IDS[action], pressed, source);
     this.held[action] = pressed;
     if (pressed) this.pressedAt[action] = performance.now();
     this.app.screen.dirty = true;
@@ -36,7 +36,7 @@ export class Input {
 
   releaseAll() {
     this.held = {};
-    this.app.session.release_all();
+    this.app.feed.releaseAll();
   }
 
   keydown(e) {
