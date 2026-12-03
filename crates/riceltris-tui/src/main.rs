@@ -45,6 +45,7 @@ pub enum Item {
     Bind(GameAction),
     ResetBindings,
     Replays,
+    Scoring,
     About,
     Update,
     Quit,
@@ -59,7 +60,7 @@ pub fn menu_items() -> Vec<Item> {
     v.extend(CC_FIELDS.map(Item::Cc));
     v.push(Item::ResetCc);
     v.extend(GameAction::ALL.map(Item::Bind));
-    v.extend([Item::ResetBindings, Item::Replays, Item::About, Item::Update, Item::Quit]);
+    v.extend([Item::ResetBindings, Item::Replays, Item::Scoring, Item::About, Item::Update, Item::Quit]);
     v
 }
 
@@ -99,6 +100,8 @@ pub struct App {
     pub replay: Option<ReplayView>,
     pub replay_list: Option<ReplayList>,
     pub about: Option<u16>,
+    pub scoring: bool,
+    pub inputs: HashMap<GameAction, (bool, Instant)>,
     pub lobby: Option<online::Lobby>,
     pub online: Option<online::Online>,
     sources: HashMap<String, u8>,
@@ -167,6 +170,8 @@ impl App {
             replay: None,
             replay_list: None,
             about: None,
+            scoring: false,
+            inputs: HashMap::new(),
             lobby: None,
             online: None,
             settings,
@@ -211,6 +216,7 @@ impl App {
     }
 
     fn push(&mut self, ev: ActionEvent) {
+        self.inputs.insert(ev.action, (ev.pressed, Instant::now()));
         match &mut self.online {
             Some(o) if o.started() => {
                 if ev.action == GameAction::Restart {
@@ -226,6 +232,7 @@ impl App {
     }
 
     fn resume_hold(&mut self, action: GameAction, source_id: u8, held_ms: f64) {
+        self.inputs.insert(action, (true, Instant::now()));
         match &mut self.online {
             Some(o) if o.started() => o.m.resume_hold(action, source_id, held_ms),
             _ => self.game.resume_hold(action, source_id, held_ms),
@@ -233,6 +240,7 @@ impl App {
     }
 
     fn release_all(&mut self) {
+        self.inputs.clear();
         match &mut self.online {
             Some(o) if o.started() => o.m.release_all(),
             _ => self.game.release_all(),
@@ -707,6 +715,7 @@ impl App {
             }
             Some(Item::Replays) => self.open_replays(),
             Some(Item::About) => self.about = Some(0),
+            Some(Item::Scoring) => self.scoring = true,
             Some(Item::Update) => match self.updater.status {
                 update::Status::Available(_) => self.updater.install(),
                 update::Status::Installed(_) => {
@@ -736,6 +745,12 @@ impl App {
         let down = matches!(ev.kind, KeyEventKind::Press | KeyEventKind::Repeat);
         if self.lobby.is_some() {
             self.lobby_key(ev);
+            return;
+        }
+        if self.scoring {
+            if down && matches!(ev.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+                self.scoring = false;
+            }
             return;
         }
         if let Some(scroll) = &mut self.about {

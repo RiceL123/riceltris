@@ -168,8 +168,14 @@ pub fn draw(f: &mut Frame, app: &App) {
     .flex(Flex::Center)
     .areas(area);
     let mini_rows = sz.mini as u16;
-    let [hold, callout, stats] =
-        Layout::vertical([Constraint::Length(mini_rows + 3), Constraint::Length(7), Constraint::Min(0)]).areas(left);
+    let overlay_h = if opp.is_none() { 4 } else { 0 };
+    let [hold, callout, overlay, stats] = Layout::vertical([
+        Constraint::Length(mini_rows + 3),
+        Constraint::Length(7),
+        Constraint::Length(overlay_h),
+        Constraint::Min(0),
+    ])
+    .areas(left);
     let [next, graphs, info] = Layout::vertical([
         Constraint::Length(5 * (mini_rows + 1) + 2),
         Constraint::Min(0),
@@ -219,11 +225,17 @@ pub fn draw(f: &mut Frame, app: &App) {
     draw_next(f, app.game(), 5, next, sz.mini);
     draw_graphs(f, app, graphs);
     draw_info(f, app, info);
+    if overlay_h > 0 && app.replay.is_none() {
+        draw_input_overlay(f, app, overlay);
+    }
     if let Some(r) = &app.replay {
         draw_replay_bar(f, r, area);
     }
     if app.menu.is_some() {
         draw_menu(f, app);
+    }
+    if app.scoring {
+        draw_scoring(f);
     }
     if let Some(scroll) = app.about {
         draw_about(f, scroll);
@@ -377,7 +389,6 @@ fn draw_lobby(f: &mut Frame, app: &App, lobby: &crate::online::Lobby) {
     f.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
-                .border_type(ratatui::widgets::BorderType::Rounded)
                 .border_style(Style::new().fg(Color::Rgb(90, 90, 120)))
                 .padding(ratatui::widgets::Padding::horizontal(1))
                 .title(Span::styled(" MULTIPLAYER ", Style::new().fg(accent).bold())),
@@ -451,7 +462,6 @@ fn draw_about(f: &mut Frame, scroll: u16) {
     f.render_widget(
         Paragraph::new(lines).scroll((scroll.min(max_scroll), 0)).block(
             Block::bordered()
-                .border_type(ratatui::widgets::BorderType::Rounded)
                 .border_style(Style::new().fg(Color::Rgb(90, 90, 120)))
                 .title(Span::styled(" ABOUT ", Style::new().fg(accent).bold()))
                 .title_bottom(Line::from(" ↑↓ scroll  ·  Esc back ").centered().fg(DIM)),
@@ -493,7 +503,6 @@ fn draw_replay_list(f: &mut Frame, list: &crate::ReplayList) {
     f.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
-                .border_type(ratatui::widgets::BorderType::Rounded)
                 .border_style(Style::new().fg(Color::Rgb(90, 90, 120)))
                 .title(Span::styled(" REPLAYS ", Style::new().fg(accent).bold())),
         ),
@@ -852,7 +861,9 @@ fn draw_stats(f: &mut Frame, app: &App, area: Rect) {
     lines.push(stat("KPP", format!("{:.2}", s.kpp())));
     let fin = stat("Finesse", s.finesse_faults.to_string());
     lines.push(if s.finesse_faults > 0 { fin.fg(RED) } else { fin });
-    lines.push(stat("Pieces", s.pieces.to_string()));
+    let cheese = matches!(g.config().mode, GameMode::Cheese { .. });
+    let pieces = stat(if cheese { "Blocks" } else { "Pieces" }, s.pieces.to_string());
+    lines.push(if cheese { pieces.bold() } else { pieces });
     lines.push(stat("Attack", s.attack.to_string()));
     if s.b2b >= 1 {
         lines.push(stat("B2B", format!("×{}", s.b2b)).fg(GOLD));
@@ -861,6 +872,93 @@ fn draw_stats(f: &mut Frame, app: &App, area: Rect) {
         lines.push(stat("Combo", s.combo.to_string()).fg(ORANGE));
     }
     f.render_widget(Paragraph::new(lines).block(Block::bordered().border_style(Style::new().fg(DIM))), area);
+}
+
+const OVERLAY: [[(riceltris_core::GameAction, &str); 4]; 2] = {
+    use riceltris_core::GameAction::*;
+    [[(RotateCcw, "↺"), (RotateCw, "↻"), (Rotate180, "180"), (Hold, "H")], [(MoveLeft, "←"), (SoftDrop, "↓"), (MoveRight, "→"), (HardDrop, "⤓")]]
+};
+const OVERLAY_FLASH: Duration = Duration::from_millis(120);
+
+fn action_color(a: riceltris_core::GameAction) -> Color {
+    use riceltris_core::GameAction::*;
+    match a {
+        MoveLeft => Color::Rgb(79, 214, 227),
+        MoveRight => Color::Rgb(79, 140, 240),
+        SoftDrop => Color::Rgb(98, 212, 104),
+        HardDrop => Color::Rgb(239, 79, 98),
+        RotateCcw => Color::Rgb(245, 155, 61),
+        RotateCw => Color::Rgb(242, 208, 75),
+        Rotate180 => Color::Rgb(176, 93, 224),
+        Hold => Color::Rgb(255, 122, 200),
+        Restart => Color::Rgb(170, 179, 197),
+    }
+}
+
+fn draw_input_overlay(f: &mut Frame, app: &App, area: Rect) {
+    let mut lines = vec![Line::raw("")];
+    for row in OVERLAY {
+        let mut spans = vec![Span::raw(" ")];
+        for (action, glyph) in row {
+            let lit = app.inputs.get(&action).is_some_and(|(held, at)| *held || at.elapsed() < OVERLAY_FLASH);
+            let style = if lit {
+                Style::new().fg(Color::Black).bg(action_color(action)).bold()
+            } else {
+                Style::new().fg(DIM).bg(Color::Rgb(28, 32, 42))
+            };
+            spans.push(Span::styled(format!("{glyph:^4}"), style));
+            spans.push(Span::raw(" "));
+        }
+        lines.push(Line::from(spans));
+        lines.push(Line::raw(""));
+    }
+    lines.pop();
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_scoring(f: &mut Frame) {
+    let gold = Color::Rgb(255, 181, 71);
+    let mut lines = vec![Line::raw(""), Line::from("  CLEARS").fg(DIM).bold()];
+    for (name, n) in riceltris_core::attack_table() {
+        let color = if name.starts_with("T-Spin") { Color::Rgb(176, 93, 224) } else if name == "Quad" { Color::Rgb(79, 214, 227) } else { Color::White };
+        lines.push(Line::from(vec![
+            Span::styled(format!("  {name:<22}"), Style::new().fg(color)),
+            Span::styled(format!("{n:>3}"), Style::new().fg(if n > 0 { gold } else { DIM }).bold()),
+        ]));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from("  BONUSES").fg(DIM).bold());
+    lines.push(Line::from(vec![Span::raw(format!("  {:<22}", "Back-to-back")), Span::styled(format!("{:>3}", format!("+{}", riceltris_core::B2B_BONUS)), Style::new().fg(gold).bold())]));
+    lines.push(Line::from(vec![Span::raw(format!("  {:<22}", "All clear")), Span::styled(format!("{:>3}", format!("+{}", riceltris_core::ALL_CLEAR_BONUS)), Style::new().fg(gold).bold())]));
+    lines.push(Line::raw(""));
+    lines.push(Line::from("  COMBO BONUS (combo count: bonus)").fg(DIM).bold());
+    let table = riceltris_core::COMBO_BONUS;
+    let cells: Vec<Span> = table
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let last = i == table.len() - 1;
+            Span::styled(format!(" {}{}:+{} ", i, if last { "+" } else { "" }, v), Style::new().fg(if *v > 0 { gold } else { DIM }))
+        })
+        .collect();
+    lines.push(Line::from([vec![Span::raw(" ")], cells[..6].to_vec()].concat()));
+    lines.push(Line::from([vec![Span::raw(" ")], cells[6..].to_vec()].concat()));
+    lines.push(Line::raw(""));
+    lines.push(Line::from("  Attacks cancel your incoming garbage first; the rest is sent.").fg(DIM));
+    let area = f.area();
+    let w = 70.min(area.width);
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let r = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
+    f.render_widget(Clear, r);
+    f.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_style(Style::new().fg(Color::Rgb(90, 90, 120)))
+                .title(Span::styled(" SCORING ", Style::new().fg(gold).bold()))
+                .title_bottom(Line::from(" Esc back ").centered().fg(DIM)),
+        ),
+        r,
+    );
 }
 
 fn draw_info(f: &mut Frame, app: &App, area: Rect) {
@@ -999,6 +1097,7 @@ fn draw_menu(f: &mut Frame, app: &App) {
             Item::ResetBindings => ("Reset controls to defaults".into(), String::new(), String::new()),
             Item::Replays => ("Replays".into(), String::new(), "watch saved rounds".into()),
             Item::About => ("About".into(), String::new(), "credits and licenses".into()),
+            Item::Scoring => ("Scoring".into(), String::new(), "attack and combo tables".into()),
             Item::Update => {
                 use crate::update::{Status, VERSION};
                 match &app.updater.status {
@@ -1019,9 +1118,9 @@ fn draw_menu(f: &mut Frame, app: &App) {
         let marker = if selected { Span::styled(" ▶ ", Style::new().fg(accent).bold()) } else { Span::raw("   ") };
         let base = if selected { Style::new().fg(Color::White).bold() } else { Style::new().fg(Color::Rgb(200, 200, 210)) };
         let top_level =
-            matches!(item, Item::Resume | Item::Quit | Item::ResetBindings | Item::ResetCc | Item::Update | Item::Replays | Item::About | Item::Multiplayer);
+            matches!(item, Item::Resume | Item::Quit | Item::ResetBindings | Item::ResetCc | Item::Update | Item::Replays | Item::About | Item::Scoring | Item::Multiplayer);
         let indent = if top_level { "" } else { "  " };
-        let label_w = if top_level && !matches!(item, Item::Update | Item::Replays | Item::About | Item::Multiplayer) || matches!(item, Item::Mode(_)) {
+        let label_w = if top_level && !matches!(item, Item::Update | Item::Replays | Item::About | Item::Scoring | Item::Multiplayer) || matches!(item, Item::Mode(_)) {
             40
         } else {
             20
@@ -1071,7 +1170,6 @@ fn draw_menu(f: &mut Frame, app: &App) {
     f.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
-                .border_type(ratatui::widgets::BorderType::Rounded)
                 .border_style(Style::new().fg(Color::Rgb(90, 90, 120)))
                 .title(Span::styled(" MENU ", Style::new().fg(accent).bold())),
         ),

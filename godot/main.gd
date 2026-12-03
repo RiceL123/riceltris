@@ -50,7 +50,7 @@ const BOT_PARAMS := [
 var game := RiceltrisGame.new()
 var cfg := {
 	"mode": 5, "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0,
-	"skin": "", "sound_pack": "", "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
+	"skin": "", "sound_pack": "", "name": "", "passthrough": 0, "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
 }
 var bot_params := {}
 var pages: Pages
@@ -93,6 +93,12 @@ var skin_style := "glossy"
 var skin_colors: Array = Style.PIECES.duplicate()
 var voice := "Classic"
 var web_import_kind := ""
+var net := {}
+var net_code := ""
+var net_error := ""
+var net_role := ""
+var net_relay := false
+var net_seen_phase := ""
 
 
 func _ready() -> void:
@@ -534,6 +540,119 @@ func _poll_web_import() -> void:
 
 
 
+func player_name() -> String:
+	return cfg.name if str(cfg.name).strip_edges() != "" else "Player"
+
+
+func _rtc() -> JavaScriptObject:
+	return JavaScriptBridge.get_interface("riceltrisRtc")
+
+
+func net_host() -> void:
+	net_error = ""
+	net_code = ""
+	net_role = "host"
+	if RiceltrisGame.net_native():
+		var d: Dictionary = game.net_host(player_name(), int(cfg.passthrough))
+		net_code = d.get("code", "")
+		net_error = d.get("error", "")
+	else:
+		net_relay = false
+		_rtc().host()
+
+
+func net_join(code: String) -> void:
+	net_error = ""
+	net_code = ""
+	net_role = "join"
+	if RiceltrisGame.net_native():
+		var d: Dictionary = game.net_join(player_name(), code)
+		net_code = d.get("code", "")
+		net_error = d.get("error", "")
+		return
+	var sdp: Dictionary = RiceltrisGame.net_code_to_sdp(code)
+	if sdp.has("error"):
+		net_error = sdp.error
+		return
+	net_relay = false
+	_rtc().join(sdp.sdp)
+
+
+func net_accept(code: String) -> void:
+	net_error = ""
+	if RiceltrisGame.net_native():
+		net_error = game.net_accept(code)
+		return
+	var sdp: Dictionary = RiceltrisGame.net_code_to_sdp(code)
+	if sdp.has("error"):
+		net_error = sdp.error
+		return
+	_rtc().accept(sdp.sdp)
+
+
+func net_leave() -> void:
+	game.net_leave()
+	if not RiceltrisGame.net_native():
+		_rtc().close()
+	net_role = ""
+	net_code = ""
+	net_error = ""
+	net_relay = false
+	net_seen_phase = ""
+	_new_game()
+
+
+func _net_web_receive() -> void:
+	if net_role == "" or RiceltrisGame.net_native():
+		return
+	var rtc := _rtc()
+	if net_code == "" and str(rtc.localSdp) != "":
+		var d: Dictionary = RiceltrisGame.net_sdp_to_code(str(rtc.localSdp))
+		net_code = d.get("code", "")
+		net_error = d.get("error", "")
+		pages.refresh("lan")
+	var state := str(rtc.state)
+	if not net_relay and state == "open":
+		game.net_relay_start(player_name(), net_role == "host", int(cfg.passthrough))
+		net_relay = true
+	if net_relay:
+		while true:
+			var m = rtc.poll()
+			if m == null:
+				break
+			game.net_deliver(str(m))
+	if state == "closed":
+		if net_relay:
+			game.net_disconnected(str(rtc.error))
+			net_relay = false
+		elif net_error == "" and str(rtc.error) != "":
+			net_error = str(rtc.error)
+			pages.refresh("lan")
+
+
+func _net_web_send() -> void:
+	if not net_relay:
+		return
+	var rtc := _rtc()
+	for msg in game.net_take_outgoing():
+		rtc.send(msg)
+
+
+func _net_follow() -> void:
+	net = game.net_status()
+	var phase: String = net.get("phase", "")
+	if phase == net_seen_phase:
+		return
+	net_seen_phase = phase
+	if phase == "playing" and pages.visible:
+		played = true
+		callout = []
+		bot_callout = []
+		resume()
+	elif pages.visible:
+		pages.refresh("lan")
+
+
 func _replay_files() -> PackedStringArray:
 	var out := PackedStringArray()
 	if not DirAccess.dir_exists_absolute(REPLAY_DIR):
@@ -746,8 +865,11 @@ func _touch_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	if not pages.visible:
+	_net_web_receive()
+	if not pages.visible or net.get("active", false):
 		game.tick(delta)
+	_net_web_send()
+	_net_follow()
 	_poll_web_import()
 	var now := Time.get_ticks_msec() / 1000.0
 	var heard := {}
@@ -1052,7 +1174,12 @@ func _draw() -> void:
 		bot_field = _board(bot_board, bot_pos, cell, bot_flashes)
 		_meter(bot_field, bot_stats.pending, cell)
 		var px := bot_pos.x + w * cell + cell * 0.7
-		_text(Vector2(px, top + fs), "COLD CLEAR", int(fs * 0.9), Style.ACCENT, 700)
+		_text(Vector2(px, top + fs), str(bot_stats.get("name", "Cold Clear")).to_upper(), int(fs * 0.9), Style.ACCENT, 700, pw * 1.8)
+		if net.get("active", false):
+			var line := "Round %d   %d - %d" % [net.round, net.score_you, net.score_them]
+			if net.rematch_them and not net.rematch_you:
+				line += "   rematch?"
+			_text(Vector2(px, top + fs * 1.8), line, int(fs * 0.7), Style.MUTED, 600, pw * 1.8)
 		var qy := top + fs * 2.4
 		var qx := px + pw - 4 * mini
 		_text(Vector2(px, qy), "HOLD", int(fs * 0.7), Style.MUTED, 700, 4 * mini, HORIZONTAL_ALIGNMENT_CENTER)
@@ -1068,7 +1195,7 @@ func _draw() -> void:
 			["APM", "%.1f" % bot_stats.apm], ["PPS", "%.2f" % bot_stats.pps],
 			["Attack", str(bot_stats.attack)], ["Lines", str(bot_stats.lines)],
 		]
-		if not bot_stats.replay:
+		if not bot_stats.replay and not bot_stats.get("online", false):
 			bot_blocks.append(["Search", ("%.1fM" % (n / 1e6)) if n >= 1000000 else ("%dk" % (n / 1000))])
 			bot_blocks.append(["Pace", "turns" if bot_stats.turn_based else "%.1f/s" % bot_stats.bot_pps])
 		for i in bot_blocks.size():
@@ -1102,5 +1229,9 @@ func _draw() -> void:
 		"top_out":
 			_center(field, "K.O." if versus else "TOP OUT", int(fs * 1.7), Style.BAD)
 			_center(field, retry.replace("retry", "rematch") if versus else retry, int(fs * 0.8), Style.MUTED, fs * 1.6, 500)
+	if net.get("phase", "") == "closed":
+		_center(field, "DISCONNECTED", int(fs * 1.4), Style.BAD, -fs)
+		_center(field, str(net.reason), int(fs * 0.75), Style.MUTED, fs * 0.6, 500)
+		_center(field, "Esc for the menu", int(fs * 0.75), Style.MUTED, fs * 1.8, 500)
 	if versus and bot_stats.state == "top_out":
 		_center(bot_field, "K.O.", int(fs * 1.7), Style.BAD)

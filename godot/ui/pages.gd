@@ -32,6 +32,7 @@ var _scroll: ScrollContainer
 var _page: VBoxContainer
 var _bind_buttons := {}
 var _diagrams: Array = []
+var _lan_input := ""
 var _bot_steppers := {}
 
 
@@ -152,7 +153,7 @@ func open(page := "") -> void:
 
 func show_page(page: String) -> void:
 	current = page
-	(_nav[page] as Button).button_pressed = true
+	(_nav[page if _nav.has(page) else "play"] as Button).button_pressed = true
 	_resume.visible = app.has_game_to_resume()
 	_build()
 	_focus_first.call_deferred()
@@ -166,7 +167,9 @@ func back() -> void:
 	if capture_action != "":
 		capture_action = ""
 		_refresh_binds()
-	elif current != "play":
+	elif current == "lan" and not app.net.get("active", false):
+		show_page("play")
+	elif current != "play" and current != "lan":
 		show_page("play")
 	elif app.has_game_to_resume():
 		app.resume()
@@ -194,6 +197,7 @@ func _build() -> void:
 		"replays": _build_replays()
 		"settings": _build_settings()
 		"scoring": _build_scoring()
+		"lan": _build_lan()
 		"about": _build_about()
 	_scroll.scroll_vertical = 0
 
@@ -242,9 +246,140 @@ func _build_play() -> void:
 	for i in MODE_CARDS.size():
 		var m: Array = MODE_CARDS[i]
 		grid.add_child(_card(m[0], m[1], Style.PIECES[m[2]], func(): app.start_mode(i), int(app.cfg.mode) == i))
+	_section("Against a friend")
+	var lan := GridContainer.new()
+	lan.columns = 1 if narrow() else 3
+	_page.add_child(lan)
+	var live: bool = app.net.get("active", false)
+	lan.add_child(_card("LAN Match", "Back to your match" if live else "Same network, no server: swap two codes", Style.ACCENT, func(): show_page("lan"), live))
 	_section("Pieces")
 	_page.add_child(_segmented(RANDOMIZERS, int(app.cfg.randomizer), func(i):
 		app.set_setting("randomizer", i)))
+
+
+func refresh(page: String) -> void:
+	if visible and current == page:
+		_build()
+
+
+func _code_box(code: String) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var field := LineEdit.new()
+	field.text = code
+	field.editable = false
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.add_theme_font_override("font", Style.font(600))
+	field.add_theme_stylebox_override("read_only", Style.box(Style.FIELD, Style.ACCENT, 1, Vector2(12, 10)))
+	field.add_theme_color_override("font_uneditable_color", Style.ACCENT)
+	field.focus_entered.connect(func(): field.select_all())
+	row.add_child(field)
+	var copy := Button.new()
+	copy.text = "Copy"
+	copy.pressed.connect(func():
+		DisplayServer.clipboard_set(code)
+		copy.text = "Copied")
+	row.add_child(copy)
+	return row
+
+
+func _paste_row(placeholder: String, action: String, on_submit: Callable) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var field := LineEdit.new()
+	field.placeholder_text = placeholder
+	field.text = _lan_input
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.add_theme_stylebox_override("normal", Style.box(Style.FIELD, Style.LINE, 1, Vector2(12, 10)))
+	field.add_theme_stylebox_override("focus", Style.box(Style.FIELD, Style.ACCENT, 1, Vector2(12, 10)))
+	field.text_changed.connect(func(t): _lan_input = t)
+	row.add_child(field)
+	var go := Button.new()
+	go.text = action
+	go.add_theme_stylebox_override("normal", Style.box(Style.ACCENT))
+	go.add_theme_stylebox_override("hover", Style.box(Style.ACCENT.lightened(0.15)))
+	go.add_theme_color_override("font_color", Style.ACCENT_TEXT)
+	go.add_theme_color_override("font_hover_color", Style.ACCENT_TEXT)
+	var submit := func():
+		var code := field.text.strip_edges()
+		if code != "":
+			on_submit.call(code)
+			_lan_input = ""
+			_build()
+	go.pressed.connect(submit)
+	field.text_submitted.connect(func(_t): submit.call())
+	row.add_child(go)
+	return row
+
+
+func _step(n: int, text: String) -> Label:
+	return Style.label("%d   %s" % [n, text], 16, Style.TEXT, 600)
+
+
+func _build_lan() -> void:
+	_heading("LAN Match", "Play a friend on the same network. Nothing goes through a server: one of you hosts, you swap two codes, done.")
+	var st: Dictionary = app.net
+	var active: bool = st.get("active", false)
+	var panel := PanelContainer.new()
+	_page.add_child(panel)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 12)
+	panel.add_child(body)
+	if not active and app.net_role == "":
+		var g := _grid(body)
+		var name := LineEdit.new()
+		name.text = app.cfg.name
+		name.placeholder_text = "Player"
+		name.custom_minimum_size.x = 200
+		name.add_theme_stylebox_override("normal", Style.box(Style.FIELD, Style.LINE, 1, Vector2(12, 8)))
+		name.add_theme_stylebox_override("focus", Style.box(Style.FIELD, Style.ACCENT, 1, Vector2(12, 8)))
+		name.text_changed.connect(func(t): app.set_setting("name", t))
+		_row(g, "Your name", name, "shown to your opponent")
+		_row(g, "Passthrough", _segmented(["Full", "Zero"], int(app.cfg.passthrough), func(i): app.set_setting("passthrough", i)),
+			"Full: attacks fired together both land")
+		var choose := HBoxContainer.new()
+		choose.add_theme_constant_override("separation", 12)
+		body.add_child(choose)
+		choose.add_child(_card("Host", "Get a code to send to your friend", Style.PIECES[1], func():
+			app.net_host()
+			_build()))
+		choose.add_child(_card("Join", "Paste the code your friend sent", Style.PIECES[3], func():
+			app.net_role = "join"
+			app.net_code = ""
+			_build()))
+	elif app.net_role == "host" and st.get("phase", "connecting") == "connecting" or app.net_role == "host" and not active:
+		body.add_child(_step(1, "Send this code to your friend"))
+		body.add_child(_code_box(app.net_code) if app.net_code != "" else Style.label("Preparing a code…", 15, Style.MUTED, 500))
+		body.add_child(_step(2, "Paste the code they send back"))
+		body.add_child(_paste_row("RT1-…", "Connect", func(c): app.net_accept(c)))
+	elif app.net_role == "join" and not active and app.net_code == "":
+		body.add_child(_step(1, "Paste the code from the host"))
+		body.add_child(_paste_row("RT1-…", "Join", func(c): app.net_join(c)))
+	elif app.net_role == "join" and st.get("phase", "connecting") == "connecting":
+		body.add_child(_step(2, "Send this code back to the host"))
+		body.add_child(_code_box(app.net_code) if app.net_code != "" else Style.label("Preparing a code…", 15, Style.MUTED, 500))
+		body.add_child(Style.label("Waiting for the host to connect…", 15, Style.MUTED, 500))
+	else:
+		var phase: String = st.get("phase", "")
+		var text: String = {"waiting": "Connected to %s. Starting…" % st.get("peer_name", ""), "playing": "Playing %s" % st.get("peer_name", ""),
+			"round_over": "Round over: %s. Press Retry for a rematch." % st.get("outcome", ""), "closed": "Disconnected: %s" % st.get("reason", "")}.get(phase, phase)
+		body.add_child(Style.label(text, 17, Style.TEXT, 600))
+		if active:
+			body.add_child(Style.label("Round %d   you %d - %d %s" % [st.round, st.score_you, st.score_them, st.peer_name], 15, Style.MUTED, 500))
+	if app.net_error != "":
+		var err := Style.label(app.net_error, 15, Style.BAD, 500)
+		err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.add_child(err)
+	if active or app.net_role != "":
+		var leave := Button.new()
+		leave.text = "Leave match" if active else "Cancel"
+		leave.add_theme_color_override("font_color", Style.BAD)
+		leave.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		leave.pressed.connect(func():
+			app.net_leave()
+			_lan_input = ""
+			_build())
+		body.add_child(leave)
 
 
 func _card(title: String, sub: String, tint: Color, on_press: Callable, highlight := false) -> Button:
