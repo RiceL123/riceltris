@@ -615,6 +615,8 @@ func _net_web_receive() -> void:
 	var rtc := _rtc()
 	if net_code == "" and str(rtc.localSdp) != "":
 		var d: Dictionary = RiceltrisGame.net_sdp_to_code(str(rtc.localSdp))
+		if d.has("code") and str(cfg.public_ip).strip_edges() != "":
+			d = RiceltrisGame.net_code_add_address(d.code, str(cfg.public_ip))
 		net_code = d.get("code", "")
 		net_error = d.get("error", "")
 		pages.refresh("lan")

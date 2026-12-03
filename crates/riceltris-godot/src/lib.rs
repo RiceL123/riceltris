@@ -826,6 +826,18 @@ impl RiceltrisGame {
     }
 
     #[func]
+    fn net_code_add_address(code: GString, ip: GString) -> VarDictionary {
+        let ip = ip.to_string();
+        let Ok(addr) = ip.trim().parse() else {
+            return vdict! { "error" => format!("{} is not an IP address", ip.trim()).as_str() };
+        };
+        match riceltris_net::code::add_address(&code.to_string(), addr) {
+            Ok(c) => vdict! { "code" => c.as_str() },
+            Err(e) => vdict! { "error" => e.to_string().as_str() },
+        }
+    }
+
+    #[func]
     fn net_code_to_sdp(code: GString) -> VarDictionary {
         match code::Description::from_code(&code.to_string()) {
             Ok(d) => vdict! { "sdp" => d.to_sdp().as_str(), "offer" => d.is_offer() },

@@ -345,8 +345,10 @@ func _build_lan() -> void:
 			_row(g, "Host port", _text_field(str(app.cfg.host_port) if int(app.cfg.host_port) > 0 else "", "random", func(t):
 				app.set_setting("host_port", clampi(int(t), 0, 65535) if t.is_valid_int() else 0)), "forward this UDP port to play over the internet")
 			_row(g, "Public IP", _text_field(app.cfg.public_ip, "LAN only", func(t): app.set_setting("public_ip", t.strip_edges())),
-				"your router's internet address")
+				"your router's internet address; VPN addresses are added automatically")
 		else:
+			_row(g, "Your address", _text_field(app.cfg.public_ip, "optional", func(t): app.set_setting("public_ip", t.strip_edges())),
+				"your VPN IP (WireGuard, Tailscale) when both players are in browsers")
 			var note := Style.label("Over the internet, a desktop or terminal player with a forwarded port has to host; browsers can join them.", 14, Style.MUTED, 400)
 			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			body.add_child(note)

@@ -10,6 +10,14 @@ fn main() {
             std::io::stdin().read_to_string(&mut sdp).unwrap_or_default();
             code::sdp_code(&sdp)
         }
+        (Some("add-address"), Some(ip)) => match (ip.parse(), args.get(2)) {
+            (Ok(ip), Some(c)) => code::add_address(c, ip),
+            _ => Err(code::CodeError::Encoding),
+        },
+        (Some("drop-names"), Some(c)) => code::Description::from_code(c).map(|mut d| {
+            d.candidates.retain(|c| matches!(c.address, code::Address::Ip(_)));
+            d.to_code()
+        }),
         (Some("offer-sdp"), Some(c)) => code::offer_sdp(c),
         (Some("answer-sdp"), Some(c)) => code::answer_sdp(c),
         _ => {

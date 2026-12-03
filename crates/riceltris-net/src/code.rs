@@ -118,6 +118,20 @@ pub fn sdp_code(sdp: &str) -> Result<String, CodeError> {
     Ok(Description::from_sdp(sdp)?.to_code())
 }
 
+pub fn add_address(code: &str, ip: IpAddr) -> Result<String, CodeError> {
+    let mut d = Description::from_code(code)?;
+    let mut ports: Vec<u16> = d.candidates.iter().map(|c| c.port).collect();
+    ports.dedup();
+    let mut candidates: Vec<Candidate> = ports.into_iter().map(|port| Candidate { address: Address::Ip(ip), port }).collect();
+    for c in std::mem::take(&mut d.candidates) {
+        if !candidates.contains(&c) {
+            candidates.push(c);
+        }
+    }
+    d.candidates = candidates;
+    Ok(d.to_code())
+}
+
 impl Description {
     pub fn is_offer(&self) -> bool {
         self.setup == Setup::ActPass
@@ -518,5 +532,25 @@ a=max-message-size:262144\r\n";
             let data: Vec<u8> = (0..n).map(|i| i.wrapping_mul(37) ^ 0x5a).collect();
             assert_eq!(unbase64url(&base64url(&data)).unwrap(), data);
         }
+    }
+
+    #[test]
+    fn added_address_pairs_with_every_port_and_comes_first() {
+        let d = Description {
+            ufrag: "abcd".into(),
+            pwd: "0123456789abcdefghijkl".into(),
+            fingerprint: [7; FINGERPRINT_LEN],
+            setup: Setup::ActPass,
+            candidates: vec![
+                Candidate { address: Address::Name("1f2e3d4c-0000-4000-8000-000000000000.local".into()), port: 50000 },
+                Candidate { address: Address::Name("2f2e3d4c-0000-4000-8000-000000000000.local".into()), port: 50002 },
+            ],
+        };
+        let vpn: IpAddr = "10.6.0.2".parse().unwrap();
+        let out = Description::from_code(&add_address(&d.to_code(), vpn).unwrap()).unwrap();
+        assert_eq!(out.candidates[0], Candidate { address: Address::Ip(vpn), port: 50000 });
+        assert_eq!(out.candidates[1], Candidate { address: Address::Ip(vpn), port: 50002 });
+        assert_eq!(out.candidates.len(), 4);
+        assert_eq!((out.ufrag, out.setup), (d.ufrag, d.setup));
     }
 }
