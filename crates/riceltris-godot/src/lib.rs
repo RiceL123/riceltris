@@ -750,11 +750,20 @@ impl RiceltrisGame {
     }
 
     #[func]
-    fn net_host(&mut self, name: GString, passthrough: i32) -> VarDictionary {
+    fn net_host(&mut self, name: GString, passthrough: i32, port: i32, public_ip: GString) -> VarDictionary {
         #[cfg(not(target_os = "emscripten"))]
         {
             self.net_leave();
-            match riceltris_net::native::Host::new() {
+            let ip = public_ip.to_string();
+            let public_ip = match ip.trim() {
+                "" => None,
+                text => match text.parse() {
+                    Ok(addr) => Some(addr),
+                    Err(_) => return vdict! { "error" => format!("{text} is not an IP address").as_str() },
+                },
+            };
+            let port = u16::try_from(port).unwrap_or(0);
+            match riceltris_net::native::Host::with_options(riceltris_net::native::HostOptions { port, public_ip }) {
                 Ok(h) => {
                     let code = h.offer_code().to_string();
                     self.hosting = Some((h, name.to_string(), passthrough_from(passthrough)));
@@ -765,7 +774,7 @@ impl RiceltrisGame {
         }
         #[cfg(target_os = "emscripten")]
         {
-            let _ = (name, passthrough);
+            let _ = (name, passthrough, port, public_ip);
             vdict! { "error" => "use the browser connection (net_relay_start) on the web" }
         }
     }

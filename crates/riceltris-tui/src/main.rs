@@ -303,8 +303,26 @@ impl App {
             }
             KeyCode::Up | KeyCode::Down => {
                 if let online::Stage::Choose(sel) = &mut lobby.stage {
-                    *sel = 1 - *sel;
+                    let d = if ev.code == KeyCode::Up { online::CHOICES - 1 } else { 1 };
+                    *sel = (*sel + d) % online::CHOICES;
                 }
+            }
+            KeyCode::Backspace if lobby.editing_field().is_some() => {
+                if lobby.editing_field() == Some(online::PORT_ROW) {
+                    self.settings.host_port /= 10;
+                } else {
+                    self.settings.public_ip.pop();
+                }
+                self.save();
+            }
+            KeyCode::Char(c) if lobby.editing_field() == Some(online::PORT_ROW) && c.is_ascii_digit() => {
+                let port = self.settings.host_port as u32 * 10 + c.to_digit(10).unwrap_or(0);
+                self.settings.host_port = u16::try_from(port).unwrap_or(self.settings.host_port);
+                self.save();
+            }
+            KeyCode::Char(c) if lobby.editing_field() == Some(online::PUBLIC_ROW) && (c.is_ascii_hexdigit() || c == '.' || c == ':') => {
+                self.settings.public_ip.push(c);
+                self.save();
             }
             KeyCode::Left | KeyCode::Right if matches!(lobby.stage, online::Stage::Choose(_)) => {
                 use riceltris_net::protocol::Passthrough;
@@ -316,7 +334,7 @@ impl App {
             }
             KeyCode::Enter => {
                 if let online::Stage::Choose(_) = lobby.stage {
-                    lobby.choose();
+                    lobby.choose(self.settings.host_options());
                 } else {
                     let config = self.settings.config();
                     let name = self.player_name();

@@ -41,6 +41,8 @@ pub const MODES: &[(&str, GameMode)] = &[
 pub struct Settings {
     pub name: String,
     pub passthrough: riceltris_net::protocol::Passthrough,
+    pub host_port: u16,
+    pub public_ip: String,
     pub mode: String,
     pub randomizer: String,
     pub das_ms: f64,
@@ -95,6 +97,8 @@ impl Default for Settings {
         Self {
             name: String::new(),
             passthrough: Default::default(),
+            host_port: 0,
+            public_ip: String::new(),
             mode: "versus".into(),
             randomizer: Randomizer::SevenBag.id().into(),
             das_ms: 100.0,
@@ -306,6 +310,16 @@ impl Settings {
         let all = Randomizer::ALL;
         let i = all.iter().position(|&r| r == self.randomizer()).unwrap_or(0) as i32;
         self.randomizer = all[(i + dir).rem_euclid(all.len() as i32) as usize].id().into();
+    }
+
+    pub fn host_options(&self) -> Result<riceltris_net::native::HostOptions, String> {
+        let ip = self.public_ip.trim();
+        let public_ip = if ip.is_empty() {
+            None
+        } else {
+            Some(ip.parse().map_err(|_| format!("public IP {ip:?} is not an IP address"))?)
+        };
+        Ok(riceltris_net::native::HostOptions { port: self.host_port, public_ip })
     }
 
     pub fn config(&self) -> Config {

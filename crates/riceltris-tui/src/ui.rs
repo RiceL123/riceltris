@@ -323,14 +323,23 @@ fn draw_lobby(f: &mut Frame, app: &App, lobby: &crate::online::Lobby) {
             lines.push(Line::from("Play someone on the same network. No server is involved:").fg(DIM));
             lines.push(Line::from("the host shows a code, the other player pastes it and sends a code back.").fg(DIM));
             lines.push(Line::raw(""));
-            for (i, (label, about)) in [("Host a match", "you get a code to send"), ("Join a match", "paste the host's code")]
-                .iter()
-                .enumerate()
-            {
+            let st = &app.settings;
+            let port = if st.host_port == 0 { "random".to_string() } else { st.host_port.to_string() };
+            let public = if st.public_ip.is_empty() { "none (LAN only)".to_string() } else { st.public_ip.clone() };
+            let rows = [
+                ("Host a match", "you get a code to send".to_string()),
+                ("Join a match", "paste the host's code".to_string()),
+                ("Host port", format!("{port}   type digits; forward this UDP port on your router to play over the internet")),
+                ("Public IP", format!("{public}   your router's internet address, added to the code")),
+            ];
+            for (i, (label, about)) in rows.iter().enumerate() {
                 let selected = i == *sel;
                 let marker = if selected { Span::styled(" ▶ ", Style::new().fg(accent).bold()) } else { Span::raw("   ") };
                 let style = if selected { Style::new().fg(Color::White).bold() } else { Style::new().fg(Color::Rgb(200, 200, 210)) };
-                lines.push(Line::from(vec![marker, Span::styled(format!("{label:<16}"), style), Span::styled(*about, Style::new().fg(DIM))]));
+                if i == crate::online::PORT_ROW {
+                    lines.push(Line::raw(""));
+                }
+                lines.push(Line::from(vec![marker, Span::styled(format!("{label:<16}"), style), Span::styled(about.clone(), Style::new().fg(DIM))]));
             }
             lines.push(Line::raw(""));
             let p = app.settings.passthrough;
@@ -340,7 +349,7 @@ fn draw_lobby(f: &mut Frame, app: &App, lobby: &crate::online::Lobby) {
                 Span::styled(format!("  {}", p.about()), Style::new().fg(DIM)),
             ]));
             lines.push(Line::from(format!("Your name: {}", app_name(app))).fg(DIM));
-            hint = "↑↓ choose  ·  ←→ passthrough  ·  Enter  ·  Esc back";
+            hint = "↑↓ choose  ·  ←→ passthrough  ·  type on Port / Public IP  ·  Enter  ·  Esc back";
         }
         Stage::Host(h) => {
             let p = app.settings.passthrough;

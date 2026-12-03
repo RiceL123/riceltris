@@ -50,7 +50,7 @@ const BOT_PARAMS := [
 var game := RiceltrisGame.new()
 var cfg := {
 	"mode": 5, "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0,
-	"skin": "", "sound_pack": "", "name": "", "passthrough": 0, "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
+	"skin": "", "sound_pack": "", "name": "", "passthrough": 0, "host_port": 0, "public_ip": "", "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
 }
 var bot_params := {}
 var pages: Pages
@@ -553,7 +553,7 @@ func net_host() -> void:
 	net_code = ""
 	net_role = "host"
 	if RiceltrisGame.net_native():
-		var d: Dictionary = game.net_host(player_name(), int(cfg.passthrough))
+		var d: Dictionary = game.net_host(player_name(), int(cfg.passthrough), int(cfg.host_port), str(cfg.public_ip))
 		net_code = d.get("code", "")
 		net_error = d.get("error", "")
 	else:
@@ -1159,7 +1159,8 @@ func _draw() -> void:
 	var half := pw / cols
 	var rows := ceili(blocks.size() / float(cols))
 	y = field.end.y - rows * STAT_ROW * fs - fs * 1.6
-	_text(Vector2(left_x, y), stats.mode_name, int(fs * 0.9), Style.ACCENT, 700)
+	var mode_name: String = "LAN Match" if net.get("active", false) else stats.mode_name
+	_text(Vector2(left_x, y), mode_name, int(fs * 0.9), Style.ACCENT, 700)
 	y += fs * 1.0
 	for i in blocks.size():
 		var bx := left_x + (i % cols) * half
@@ -1180,7 +1181,7 @@ func _draw() -> void:
 			if net.rematch_them and not net.rematch_you:
 				line += "   rematch?"
 			_text(Vector2(px, top + fs * 1.8), line, int(fs * 0.7), Style.MUTED, 600, pw * 1.8)
-		var qy := top + fs * 2.4
+		var qy := top + fs * (3.4 if net.get("active", false) else 2.4)
 		var qx := px + pw - 4 * mini
 		_text(Vector2(px, qy), "HOLD", int(fs * 0.7), Style.MUTED, 700, 4 * mini, HORIZONTAL_ALIGNMENT_CENTER)
 		_text(Vector2(qx, qy), "NEXT", int(fs * 0.7), Style.MUTED, 700, 4 * mini, HORIZONTAL_ALIGNMENT_CENTER)

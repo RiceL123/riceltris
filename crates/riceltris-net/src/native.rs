@@ -70,9 +70,22 @@ pub struct Host {
     offer: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostOptions {
+    pub port: u16,
+    pub public_ip: Option<IpAddr>,
+}
+
 impl Host {
     pub fn new() -> Result<Self, NetError> {
-        let mut peer = Peer::new(true)?;
+        Self::with_options(HostOptions::default())
+    }
+
+    pub fn with_options(options: HostOptions) -> Result<Self, NetError> {
+        let mut peer = Peer::new(true, options.port)?;
+        if let Some(ip) = options.public_ip {
+            peer.advertise(SocketAddr::new(ip, peer.port()?));
+        }
         let offer = peer.description(Setup::ActPass).to_code();
         Ok(Self { peer: Some(Box::new(peer)), offer })
     }
@@ -97,7 +110,7 @@ pub fn join(offer_code: &str) -> Result<(Conn, String), NetError> {
     if !offer.is_offer() {
         return Err(CodeError::NotOffer.into());
     }
-    let mut peer = Peer::new(false)?;
+    let mut peer = Peer::new(false, 0)?;
     peer.apply_remote(&offer)?;
     let answer = peer.description(Setup::Active).to_code();
     Ok((peer.start(true)?, answer))
@@ -119,23 +132,34 @@ struct Peer {
     rtc: Rtc,
     socket: UdpSocket,
     local: Vec<SocketAddr>,
+    advertised: Vec<SocketAddr>,
     controlling: bool,
 }
 
 impl Peer {
-    fn new(controlling: bool) -> Result<Self, NetError> {
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    fn new(controlling: bool, port: u16) -> Result<Self, NetError> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
         let port = socket.local_addr()?.port();
         let mut rtc = Rtc::new(Instant::now());
         let creds = IceCreds::new();
         rtc.direct_api()
             .set_local_ice_credentials(IceCreds { ufrag: creds.ufrag[..UFRAG_CHARS].to_string(), pass: creds.pass });
         rtc.direct_api().set_ice_controlling(controlling);
-        let mut peer = Self { rtc, socket, local: Vec::new(), controlling };
+        let mut peer = Self { rtc, socket, local: Vec::new(), advertised: Vec::new(), controlling };
         for ip in lan_ips() {
             peer.add_local(SocketAddr::new(ip, port))?;
         }
         Ok(peer)
+    }
+
+    fn port(&self) -> Result<u16, NetError> {
+        Ok(self.socket.local_addr()?.port())
+    }
+
+    fn advertise(&mut self, addr: SocketAddr) {
+        if !self.local.contains(&addr) && !self.advertised.contains(&addr) {
+            self.advertised.push(addr);
+        }
     }
 
     fn add_local(&mut self, addr: SocketAddr) -> Result<(), NetError> {
@@ -159,8 +183,9 @@ impl Peer {
             fingerprint,
             setup,
             candidates: self
-                .local
+                .advertised
                 .iter()
+                .chain(&self.local)
                 .map(|a| code::Candidate { address: Address::Ip(a.ip()), port: a.port() })
                 .collect(),
         }
@@ -483,6 +508,26 @@ mod tests {
         }
         drop(hosted);
         wait_for(&joined, State::Closed("the connection was closed".into()));
+    }
+
+    #[test]
+    #[ignore = "opens real UDP sockets"]
+    fn forwarded_port_and_public_address_go_into_the_code() {
+        let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let public: IpAddr = "203.0.113.7".parse().unwrap();
+        let mut host = Host::with_options(HostOptions { port, public_ip: Some(public) }).unwrap();
+        let offer = Description::from_code(host.offer_code()).unwrap();
+        let first = &offer.candidates[0];
+        assert_eq!((first.address.clone(), first.port), (Address::Ip(public), port));
+        assert!(offer.candidates.iter().all(|c| c.port == port));
+        let (joined, answer) = join(host.offer_code()).unwrap();
+        let hosted = host.accept(&answer).unwrap();
+        wait_for(&hosted, State::Connected);
+        wait_for(&joined, State::Connected);
+        hosted.send(b"through a fixed port");
+        assert_eq!(recv(&joined), b"through a fixed port");
     }
 
     #[test]

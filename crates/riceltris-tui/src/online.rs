@@ -2,10 +2,13 @@ use std::io::Write;
 use std::time::Instant;
 
 use riceltris_core::{ClearInfo, Config, Game, GameEvent};
-use riceltris_net::native::{self, Conn, Host, State};
+use riceltris_net::native::{self, Conn, Host, HostOptions, State};
 use riceltris_net::protocol::{Match, Passthrough, Phase};
 
 pub const CODE_MAX_CHARS: usize = 1024;
+pub const CHOICES: usize = 4;
+pub const PORT_ROW: usize = 2;
+pub const PUBLIC_ROW: usize = 3;
 
 pub enum Stage {
     Choose(usize),
@@ -45,6 +48,13 @@ impl Lobby {
         matches!(self.stage, Stage::Host(_) | Stage::Join)
     }
 
+    pub fn editing_field(&self) -> Option<usize> {
+        match self.stage {
+            Stage::Choose(sel @ (PORT_ROW | PUBLIC_ROW)) => Some(sel),
+            _ => None,
+        }
+    }
+
     pub fn type_text(&mut self, text: &str) {
         if !self.typing() {
             return;
@@ -64,15 +74,26 @@ impl Lobby {
         }
     }
 
-    pub fn choose(&mut self) {
+    pub fn choose(&mut self, options: Result<HostOptions, String>) {
         let Stage::Choose(sel) = self.stage else { return };
         self.error = None;
         self.input.clear();
-        if sel == 1 {
-            self.stage = Stage::Join;
-            return;
+        match sel {
+            1 => {
+                self.stage = Stage::Join;
+                return;
+            }
+            0 => {}
+            _ => return,
         }
-        match Host::new() {
+        let options = match options {
+            Ok(o) => o,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        match Host::with_options(options) {
             Ok(h) => {
                 self.copied = copy_to_clipboard(h.offer_code());
                 self.stage = Stage::Host(h);

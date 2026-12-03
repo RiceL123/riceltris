@@ -312,6 +312,17 @@ func _paste_row(placeholder: String, action: String, on_submit: Callable) -> Con
 	return row
 
 
+func _text_field(value: String, placeholder: String, on_change: Callable) -> LineEdit:
+	var field := LineEdit.new()
+	field.text = value
+	field.placeholder_text = placeholder
+	field.custom_minimum_size.x = 200
+	field.add_theme_stylebox_override("normal", Style.box(Style.FIELD, Style.LINE, 1, Vector2(12, 8)))
+	field.add_theme_stylebox_override("focus", Style.box(Style.FIELD, Style.ACCENT, 1, Vector2(12, 8)))
+	field.text_changed.connect(on_change)
+	return field
+
+
 func _step(n: int, text: String) -> Label:
 	return Style.label("%d   %s" % [n, text], 16, Style.TEXT, 600)
 
@@ -327,16 +338,18 @@ func _build_lan() -> void:
 	panel.add_child(body)
 	if not active and app.net_role == "":
 		var g := _grid(body)
-		var name := LineEdit.new()
-		name.text = app.cfg.name
-		name.placeholder_text = "Player"
-		name.custom_minimum_size.x = 200
-		name.add_theme_stylebox_override("normal", Style.box(Style.FIELD, Style.LINE, 1, Vector2(12, 8)))
-		name.add_theme_stylebox_override("focus", Style.box(Style.FIELD, Style.ACCENT, 1, Vector2(12, 8)))
-		name.text_changed.connect(func(t): app.set_setting("name", t))
-		_row(g, "Your name", name, "shown to your opponent")
+		_row(g, "Your name", _text_field(app.cfg.name, "Player", func(t): app.set_setting("name", t)), "shown to your opponent")
 		_row(g, "Passthrough", _segmented(["Full", "Zero"], int(app.cfg.passthrough), func(i): app.set_setting("passthrough", i)),
 			"Full: attacks fired together both land")
+		if RiceltrisGame.net_native():
+			_row(g, "Host port", _text_field(str(app.cfg.host_port) if int(app.cfg.host_port) > 0 else "", "random", func(t):
+				app.set_setting("host_port", clampi(int(t), 0, 65535) if t.is_valid_int() else 0)), "forward this UDP port to play over the internet")
+			_row(g, "Public IP", _text_field(app.cfg.public_ip, "LAN only", func(t): app.set_setting("public_ip", t.strip_edges())),
+				"your router's internet address")
+		else:
+			var note := Style.label("Over the internet, a desktop or terminal player with a forwarded port has to host; browsers can join them.", 14, Style.MUTED, 400)
+			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			body.add_child(note)
 		var choose := HBoxContainer.new()
 		choose.add_theme_constant_override("separation", 12)
 		body.add_child(choose)
