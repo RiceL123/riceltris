@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=target/site
+rm -rf "$out"
+mkdir -p "$out"
+cargo build --release -p riceltris-web --target wasm32-unknown-unknown
+wasm-bindgen --target web --no-typescript --out-dir "$out/pkg" target/wasm32-unknown-unknown/release/riceltris_web.wasm
+link() { printf -- "-C link-arg=%s " "$@"; }
+RUSTFLAGS="-C panic=abort $(link \
+  -sMODULARIZE=1 -sEXPORT_NAME=createColdClear -sENVIRONMENT=worker \
+  -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB \
+  -sEXPORTED_FUNCTIONS=_cc_send,_cc_work,_cc_poll,_malloc,_free \
+  -sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,lengthBytesUTF8)" \
+cargo +nightly build -Zbuild-std=std,panic_abort -p riceltris-cc-worker \
+  --target wasm32-unknown-emscripten --release --target-dir target/cc-worker
+cc=target/cc-worker/wasm32-unknown-emscripten/release
+cp -R site/. "$out/"
+cp "$cc/cold_clear.js" "$cc/cold_clear.wasm" web/cc-worker.js web/rtc.js "$out/"
+echo "Built $out (serve it: python3 -m http.server 8000 -d $out)"

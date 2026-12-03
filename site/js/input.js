@@ -1,0 +1,106 @@
+import { ACTION_IDS, ACTION_ORDER } from "./store.js";
+
+const PAD_SOURCE = 100;
+const TOUCH_SOURCE = 200;
+const AXIS_THRESHOLD = 0.5;
+
+export class Input {
+  constructor(app) {
+    this.app = app;
+    this.sources = new Map();
+    this.held = {};
+    this.pressedAt = {};
+    this.padState = new Map();
+    this.capture = null;
+  }
+
+  source(key) {
+    if (!this.sources.has(key)) this.sources.set(key, this.sources.size % PAD_SOURCE);
+    return this.sources.get(key);
+  }
+
+  actionForKey(code) {
+    return ACTION_ORDER.find((a) => (this.app.settings.keys[a] || []).includes(code));
+  }
+
+  actionsForPad(name) {
+    return ACTION_ORDER.filter((a) => (this.app.settings.pad[a] || []).includes(name));
+  }
+
+  push(action, pressed, source) {
+    this.app.session.push_input(ACTION_IDS[action], pressed, source);
+    this.held[action] = pressed;
+    if (pressed) this.pressedAt[action] = performance.now();
+    this.app.screen.dirty = true;
+  }
+
+  releaseAll() {
+    this.held = {};
+    this.app.session.release_all();
+  }
+
+  keydown(e) {
+    if (this.capture) {
+      e.preventDefault();
+      if (e.code !== "Escape" && this.capture.kind === "key") this.capture.done(e.code);
+      else this.capture.done(null);
+      return true;
+    }
+    if (e.repeat) return this.actionForKey(e.code) !== undefined;
+    const action = this.actionForKey(e.code);
+    if (action === undefined) return false;
+    this.push(action, true, this.source(`k${e.code}`));
+    return true;
+  }
+
+  keyup(e) {
+    const action = this.actionForKey(e.code);
+    if (action === undefined) return false;
+    this.push(action, false, this.source(`k${e.code}`));
+    return true;
+  }
+
+  pollPads(playing) {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const pad of pads) {
+      if (!pad) continue;
+      const names = [];
+      pad.buttons.forEach((b, i) => b.pressed && names.push(`b${i}`));
+      pad.axes.forEach((v, i) => {
+        if (v <= -AXIS_THRESHOLD) names.push(`a${i}-`);
+        if (v >= AXIS_THRESHOLD) names.push(`a${i}+`);
+      });
+      const prev = this.padState.get(pad.index) || new Set();
+      const now = new Set(names);
+      for (const n of now) if (!prev.has(n)) this.padEdge(pad.index, n, true, playing);
+      for (const n of prev) if (!now.has(n)) this.padEdge(pad.index, n, false, playing);
+      this.padState.set(pad.index, now);
+    }
+  }
+
+  padEdge(index, name, pressed, playing) {
+    if (this.capture && pressed) {
+      if (this.capture.kind === "pad") this.capture.done(name);
+      return;
+    }
+    if (name === "b9" && pressed) {
+      this.app.toggleMenu();
+      return;
+    }
+    if (!playing) {
+      if (pressed) this.app.pages.padNav(name);
+      return;
+    }
+    for (const action of this.actionsForPad(name)) {
+      this.push(action, pressed, PAD_SOURCE + ((index * 16 + name.length + name.charCodeAt(1)) % 90));
+    }
+  }
+
+  touch(action, pressed, finger) {
+    this.push(action, pressed, TOUCH_SOURCE + (finger % 50));
+  }
+
+  lit(action, now) {
+    return this.held[action] || now - (this.pressedAt[action] ?? -1e9) < 120;
+  }
+}

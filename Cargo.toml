@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/riceltris-core", "crates/riceltris-tui", "crates/riceltris-godot", "crates/riceltris-bot", "crates/riceltris-cc-worker", "crates/riceltris-net"]
+members = ["crates/riceltris-core", "crates/riceltris-tui", "crates/riceltris-godot", "crates/riceltris-bot", "crates/riceltris-cc-worker", "crates/riceltris-web", "crates/riceltris-net"]
 exclude = ["vendor"]
 
 [workspace.package]

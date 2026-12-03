@@ -1,0 +1,309 @@
+import init, * as wasm from "../pkg/riceltris_web.js";
+import { loadSettings, saveSettings, files, REPLAY_KEEP, SDF_INSTANT, ACTION_ORDER } from "./store.js";
+import { Audio } from "./audio.js";
+import { Input } from "./input.js";
+import { GameScreen, ACTION_COLORS } from "./game.js";
+import { Pages, MODES } from "./pages.js";
+import { Net } from "./net.js";
+
+const URL_MODES = ["sprint", "cheese10", "cheese18", "cheese100", "zen", "versus"];
+const TOUCH_LAYOUT = [
+  ["hard_drop", "⤓", 1, 0, "left"], ["move_left", "←", 0, 1, "left"], ["soft_drop", "↓", 1, 1, "left"], ["move_right", "→", 2, 1, "left"],
+  ["hold", "H", 0, 0, "right"], ["rotate_180", "⟲", 1, 0, "right"], ["rotate_ccw", "↺", 0, 1, "right"], ["rotate_cw", "↻", 1, 1, "right"],
+];
+
+class App {
+  constructor() {
+    this.wasm = wasm;
+    this.settings = loadSettings();
+    this.session = new wasm.Session();
+    this.playing = false;
+    this.played = false;
+    this.touchOn = matchMedia("(pointer: coarse)").matches;
+    this.audio = new Audio(wasm, this.settings);
+    this.input = new Input(this);
+    this.stage = document.getElementById("stage");
+    this.screen = new GameScreen(this, document.getElementById("screen"));
+    this.skin = { style: "flat", colors: [] };
+    this.net = new Net(this);
+    this.pages = new Pages(this);
+    this.touchButtons = new Map();
+    this.fingers = new Map();
+    this.last = performance.now();
+  }
+
+  async boot() {
+    for (const [k, v] of Object.entries(this.settings.bot_params)) this.session.set_bot_param(k, v);
+    this.apply();
+    await this.loadSkin();
+    this.audio.loadPack(this.settings.pack).catch((e) => console.warn(e));
+    this.startWorker();
+    this.bindKeys();
+    this.buildTouch();
+    document.getElementById("resume").onclick = () => this.resume();
+    document.getElementById("menu-button").onclick = () => this.openMenu();
+    const q = URL_MODES.indexOf(new URLSearchParams(location.search).get("mode") || "");
+    if (q >= 0) this.start(q);
+    else this.pages.show("play");
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  startWorker() {
+    this.worker = new Worker("cc-worker.js");
+    this.worker.onmessage = (e) => this.session.bot_deliver(e.data);
+    this.worker.onerror = () => {
+      this.worker.terminate();
+      this.startWorker();
+      this.session.bot_engine_restarted();
+    };
+  }
+
+  apply() {
+    const s = this.settings;
+    this.session.set_handling(s.das, s.arr, s.sdf, SDF_INSTANT);
+    this.session.set_bot(s.bot_turn_based, s.bot_pps, s.bot_think);
+  }
+
+  set(key, value) {
+    this.settings[key] = value;
+    this.apply();
+    this.save();
+  }
+
+  save() {
+    saveSettings(this.settings);
+  }
+
+  async skinChoices() {
+    const builtins = JSON.parse(wasm.builtin_skins()).map((b) => ({ id: b.name, name: b.name, load: async () => ({ style: b.style, colors: b.colors }) }));
+    const stored = await files.keys("skins");
+    return [...builtins, ...stored.map((name) => ({ id: `file:${name}`, name: name.replace(/\.[^.]+$/, ""), load: () => this.imageSkin(name) }))];
+  }
+
+  async imageSkin(name) {
+    const bytes = await files.get("skins", name);
+    if (!bytes) return null;
+    const image = await createImageBitmap(new Blob([bytes]));
+    const rects = JSON.parse(wasm.skin_rects(image.width, image.height, "", ""));
+    if (!rects) return null;
+    const base = JSON.parse(wasm.builtin_skins())[0];
+    return { style: base.style, colors: base.colors, image, rects };
+  }
+
+  async loadSkin() {
+    const choices = await this.skinChoices();
+    const pick = choices.find((c) => c.id === this.settings.skin) || choices[0];
+    this.skin = (await pick.load()) || (await choices[0].load());
+    this.screen.dirty = true;
+  }
+
+  modeTitle(s) {
+    if (this.net.status?.active) return "LAN Match";
+    return s.mode;
+  }
+
+  start(i) {
+    const m = MODES[i];
+    this.set("mode", i);
+    this.session.reset(Math.random() * 2 ** 52, m.mode, m.goal, this.settings.randomizer);
+    this.played = true;
+    this.show();
+  }
+
+  show() {
+    this.audio.unlock();
+    this.playing = true;
+    this.stage.hidden = false;
+    document.getElementById("touch").hidden = !this.touchOn;
+    this.screen.resize();
+    this.screen.dirty = true;
+    this.last = performance.now();
+  }
+
+  openMenu(page) {
+    this.input.releaseAll();
+    this.playing = false;
+    this.stage.hidden = true;
+    this.pages.show(page || this.pages.current);
+  }
+
+  toggleMenu() {
+    if (this.playing) this.openMenu();
+    else if (this.canResume()) this.resume();
+  }
+
+  canResume() {
+    if (this.net.status?.active) return true;
+    if (this.session.in_replay()) return true;
+    const st = this.screen.stats.state;
+    return this.played && (st === "countdown" || st === "playing");
+  }
+
+  resumeSummary() {
+    const s = this.screen.stats;
+    return `${s.mode} · ${Math.floor(s.time_ms / 1000)}s in`;
+  }
+
+  resume() {
+    this.show();
+  }
+
+  async roundOver() {
+    if (this.session.in_replay()) return;
+    const now = Math.floor(Date.now() / 1000);
+    const key = `${now}-${URL_MODES[this.settings.mode] || "lan"}`;
+    try {
+      await files.put("replays", key, this.session.replay_text(now));
+      const keys = (await files.keys("replays")).sort();
+      for (const k of keys.slice(0, Math.max(0, keys.length - REPLAY_KEEP))) await files.delete("replays", k);
+    } catch (e) {
+      console.warn("could not save replay", e);
+    }
+  }
+
+  watch(text) {
+    const err = this.session.start_replay(text);
+    if (err) {
+      alert(err);
+      return;
+    }
+    this.show();
+  }
+
+  bindKeys() {
+    addEventListener("keydown", (e) => {
+      this.audio.unlock();
+      if (this.input.capture) {
+        this.input.keydown(e);
+        return;
+      }
+      if (!this.playing) {
+        if (e.target.tagName === "INPUT") return;
+        if (e.code === "Escape") { this.pages.back(); e.preventDefault(); return; }
+        const n = Number(e.key);
+        if (this.pages.current === "play" && n >= 1 && n <= MODES.length) this.start(n - 1);
+        return;
+      }
+      if (e.code === "Escape") {
+        if (this.session.in_replay()) this.session.stop_replay();
+        this.openMenu(this.session.in_replay() ? "replays" : undefined);
+        e.preventDefault();
+        return;
+      }
+      if (this.session.in_replay()) {
+        const cmd = { Space: "pause", ArrowLeft: "back", ArrowRight: "forward", ArrowUp: "faster", ArrowDown: "slower", KeyR: "restart" }[e.code];
+        if (cmd) { this.session.replay_control(cmd); this.screen.dirty = true; e.preventDefault(); }
+        return;
+      }
+      if (this.input.keydown(e)) e.preventDefault();
+    });
+    addEventListener("keyup", (e) => {
+      if (this.playing && !this.session.in_replay() && this.input.keyup(e)) e.preventDefault();
+    });
+    addEventListener("blur", () => this.input.releaseAll());
+  }
+
+  buildTouch() {
+    const layer = document.getElementById("touch");
+    for (const [action, glyph] of TOUCH_LAYOUT) {
+      const b = document.createElement("button");
+      b.textContent = glyph;
+      b.style.color = ACTION_COLORS[action];
+      layer.append(b);
+      this.touchButtons.set(action, b);
+    }
+    const stage = this.stage;
+    const hit = (x, y) => {
+      for (const [action, b] of this.touchButtons) {
+        const r = b.getBoundingClientRect();
+        if (x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6) return action;
+      }
+      return null;
+    };
+    const press = (id, action) => {
+      this.fingers.set(id, action);
+      if (action) {
+        this.touchButtons.get(action).classList.add("held");
+        if (this.session.in_replay()) {
+          const cmd = { move_left: "back", move_right: "forward", hard_drop: "pause", soft_drop: "pause", rotate_cw: "faster", rotate_ccw: "slower" }[action];
+          if (cmd) this.session.replay_control(cmd);
+        } else this.input.touch(action, true, id);
+      }
+    };
+    const release = (id) => {
+      const action = this.fingers.get(id);
+      this.fingers.delete(id);
+      if (action) {
+        this.touchButtons.get(action).classList.remove("held");
+        if (!this.session.in_replay()) this.input.touch(action, false, id);
+      }
+    };
+    stage.addEventListener("touchstart", (e) => {
+      this.touchOn = true;
+      document.getElementById("touch").hidden = false;
+      this.audio.unlock();
+      for (const t of e.changedTouches) {
+        const action = hit(t.clientX, t.clientY);
+        if (!action && t.target.id === "menu-button") continue;
+        if (!action && ["finished", "top_out"].includes(this.screen.stats.state) && !this.session.in_replay()) {
+          this.input.touch("restart", true, t.identifier);
+          this.input.touch("restart", false, t.identifier);
+        }
+        press(t.identifier, action);
+      }
+      e.preventDefault();
+    }, { passive: false });
+    stage.addEventListener("touchmove", (e) => {
+      for (const t of e.changedTouches) {
+        const action = hit(t.clientX, t.clientY);
+        if (action !== this.fingers.get(t.identifier)) {
+          release(t.identifier);
+          press(t.identifier, action);
+        }
+      }
+      e.preventDefault();
+    }, { passive: false });
+    const end = (e) => { for (const t of e.changedTouches) release(t.identifier); };
+    stage.addEventListener("touchend", end);
+    stage.addEventListener("touchcancel", end);
+  }
+
+  touchHeld() {
+    return this.fingers.size > 0;
+  }
+
+  layoutTouch(L) {
+    const size = Math.max(48, Math.min(92, Math.min(L.cssW, L.cssH) * 0.14));
+    const gap = size * 0.14;
+    const bottom = L.cssH - gap * 2;
+    for (const [action, , cx, cy, side] of TOUCH_LAYOUT) {
+      const b = this.touchButtons.get(action);
+      const width = side === "left" ? 3 : 2;
+      const x0 = side === "left" ? gap * 2 : L.cssW - gap * 2 - width * size - (width - 1) * gap;
+      b.style.left = `${x0 + cx * (size + gap)}px`;
+      b.style.top = `${bottom - (2 - cy) * size - (1 - cy) * gap}px`;
+      b.style.width = b.style.height = `${size}px`;
+    }
+  }
+
+  frame(t) {
+    requestAnimationFrame((n) => this.frame(n));
+    const dt = Math.min(0.25, (t - this.last) / 1000);
+    this.last = t;
+    if (document.hidden) return;
+    this.input.pollPads(this.playing);
+    this.net.frame();
+    if (this.playing || this.net.status?.active) {
+      this.session.tick(dt);
+      for (const msg of JSON.parse(this.session.bot_take_messages())) this.worker.postMessage(msg);
+      this.net.afterTick();
+    }
+    if (this.playing) this.screen.update(t);
+  }
+}
+
+await init();
+const app = new App();
+window.riceltris = app;
+await app.boot();
+export { ACTION_ORDER };

@@ -209,17 +209,17 @@ pub struct BotPlayer {
     seq: Vec<PieceKind>,
     synced: bool,
     waiting: bool,
-    waiting_since: std::time::Instant,
+    waiting_for: f64,
     timer: f64,
     pub last_nodes: u64,
     pub resyncs: u32,
-    search_started: std::time::Instant,
+    search_age: f64,
 }
 
-const MIN_FRESH_SEARCH: std::time::Duration = std::time::Duration::from_millis(60);
+const MIN_FRESH_SEARCH_SECS: f64 = 0.06;
 const MIN_FRESH_NODES: u64 = 20_000;
 
-const REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const REPLY_TIMEOUT_SECS: f64 = 3.0;
 
 impl BotPlayer {
     pub fn new(game: Game, pps: f64, config: BotConfig) -> Self {
@@ -241,11 +241,11 @@ impl BotPlayer {
             seq: Vec::new(),
             synced: false,
             waiting: false,
-            waiting_since: std::time::Instant::now(),
+            waiting_for: 0.0,
             timer: 0.0,
             last_nodes: 0,
             resyncs: 0,
-            search_started: std::time::Instant::now(),
+            search_age: 0.0,
         };
         bot.reset_sequence();
         bot
@@ -312,7 +312,7 @@ impl BotPlayer {
         self.engine.send(FrontendMessage::Stop);
         self.engine.send(FrontendMessage::Start(start));
         self.resyncs += 1;
-        self.search_started = std::time::Instant::now();
+        self.search_age = 0.0;
         self.synced = true;
         self.waiting = false;
     }
@@ -326,6 +326,8 @@ impl BotPlayer {
         if !self.synced {
             self.resync();
         }
+        self.search_age += dt;
+        self.waiting_for += dt;
         let interval = 1.0 / self.pps.max(MIN_PPS);
         if self.turn_based {
             if self.turns == 0 {
@@ -345,10 +347,10 @@ impl BotPlayer {
         if !self.waiting {
             self.engine.send(FrontendMessage::Suggest);
             self.waiting = true;
-            self.waiting_since = std::time::Instant::now();
+            self.waiting_for = 0.0;
         }
         let reply = self.engine.recv();
-        if reply.is_none() && self.waiting_since.elapsed() > REPLY_TIMEOUT {
+        if reply.is_none() && self.waiting_for > REPLY_TIMEOUT_SECS {
             self.engine.forget_outstanding();
             self.synced = false;
             self.waiting = false;
@@ -356,7 +358,7 @@ impl BotPlayer {
         }
         if let Some(Reply { moves, nodes }) = reply {
             self.waiting = false;
-            let fresh = self.search_started.elapsed() < MIN_FRESH_SEARCH && nodes < MIN_FRESH_NODES;
+            let fresh = self.search_age < MIN_FRESH_SEARCH_SECS && nodes < MIN_FRESH_NODES;
             let Some(mv) = moves.first().copied().filter(|_| !fresh) else {
                 return events;
             };
@@ -373,7 +375,7 @@ impl BotPlayer {
                 self.timer -= interval;
             }
             self.engine.send(FrontendMessage::Play { mv });
-            self.search_started = std::time::Instant::now();
+            self.search_age = 0.0;
             for k in self.reveal() {
                 self.engine.send(FrontendMessage::NewPiece { piece: to_cc(k) });
             }

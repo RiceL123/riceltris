@@ -16,9 +16,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The GDExtension side module must be built with an emsdk compatible with Godot's web export templates.
-  GODOT_VERSION: 4.7.2
   EMSDK_VERSION: 4.0.11
+  WASM_BINDGEN_VERSION: 0.2.130
 
 jobs:
   build:
@@ -31,35 +30,27 @@ jobs:
           components: rust-src
           targets: wasm32-unknown-emscripten
 
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
       - uses: Swatinem/rust-cache@v2
+
+      - name: Install wasm-bindgen
+        run: cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
 
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ env.EMSDK_VERSION }}
 
-      - name: Install Godot and web export templates
-        run: |
-          base=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
-          curl -fsSLo godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
-          unzip -q godot.zip
-          sudo mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
-          curl -fsSLo templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
-          unzip -q templates.tpz
-          dir="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
-          mkdir -p "$dir"
-          mv templates/* "$dir/"
-
-      - name: Import Godot project
-        run: godot --headless --path godot --import || true
-
       - name: Build
-        run: scripts/build-web.sh
+        run: scripts/build-site.sh
 
-      - run: touch godot/export/.nojekyll
+      - run: touch target/site/.nojekyll
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: godot/export
+          path: target/site
 
   deploy:
     needs: build
