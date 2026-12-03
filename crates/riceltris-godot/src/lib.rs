@@ -29,7 +29,7 @@ pub struct RiceltrisGame {
     replay: Option<ReplayState>,
     net: Option<Net>,
     #[cfg(not(target_os = "emscripten"))]
-    hosting: Option<(riceltris_net::native::Host, String, Passthrough)>,
+    hosting: Option<(riceltris_net::native::Host, riceltris_net::native::InviteId, String, Passthrough)>,
     base: Base<RefCounted>,
 }
 
@@ -764,11 +764,13 @@ impl RiceltrisGame {
             };
             let port = u16::try_from(port).unwrap_or(0);
             match riceltris_net::native::Host::with_options(riceltris_net::native::HostOptions { port, public_ip }) {
-                Ok(h) => {
-                    let code = h.offer_code().to_string();
-                    self.hosting = Some((h, name.to_string(), passthrough_from(passthrough)));
-                    vdict! { "code" => code.as_str() }
-                }
+                Ok(mut h) => match h.invite() {
+                    Ok(invite) => {
+                        self.hosting = Some((h, invite.id, name.to_string(), passthrough_from(passthrough)));
+                        vdict! { "code" => invite.code.as_str() }
+                    }
+                    Err(e) => vdict! { "error" => e.to_string().as_str() },
+                },
                 Err(e) => vdict! { "error" => e.to_string().as_str() },
             }
         }
@@ -784,10 +786,10 @@ impl RiceltrisGame {
         #[cfg(not(target_os = "emscripten"))]
         {
             let config = self.net_config();
-            let Some((host, name, passthrough)) = &mut self.hosting else {
+            let Some((host, invite, name, passthrough)) = &mut self.hosting else {
                 return "host a match first".into();
             };
-            match host.accept(&answer_code.to_string()) {
+            match host.accept(*invite, &answer_code.to_string()) {
                 Ok(conn) => {
                     let m = Match::host(name, &config, now_seed(), *passthrough);
                     self.hosting = None;
