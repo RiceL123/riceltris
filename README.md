@@ -12,8 +12,14 @@ from the [latest release](https://github.com/RiceL123/riceltris/releases/latest)
 Play → LAN Match (Esc → Multiplayer in the terminal). The host's game shows a
 code; the other player pastes it and sends back the code their game shows. No
 server or account is involved, and any pairing of browser, desktop and terminal
-works. To play over the internet, the host (desktop or terminal) forwards a UDP
-port on their router and enters that port and their public IP before hosting.
+works over a LAN, a VPN such as WireGuard or Tailscale, or the internet: for the
+internet, the host (desktop or terminal) forwards one UDP port on their router
+and enters that port and their public IP before hosting.
+
+In the terminal the host runs a room for up to eight players: Invite makes a
+fresh code for each player, all through the same port. Rooms play free for all
+(you attack whoever attacked you last), teams, or a knockout bracket of 1v1
+matches the others watch, and have a chat (Enter to type while playing).
 
 ## Desktop version
 
