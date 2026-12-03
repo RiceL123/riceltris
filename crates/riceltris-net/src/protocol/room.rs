@@ -587,7 +587,7 @@ impl Room {
             }
         }
         self.ping_ms += ms;
-        if self.ping_ms >= PING_INTERVAL_MS {
+        if self.ping_ms >= PING_INTERVAL_MS && self.me.is_some() {
             self.ping_ms = 0.0;
             self.broadcast(None, &Message::Ping);
         }
@@ -754,6 +754,7 @@ impl Room {
         let Some(p) = player else {
             return match msg {
                 Message::Hello { protocol, game, name } => self.admit(link, protocol, game, name),
+                Message::Ping => {}
                 Message::Bye { .. } => {
                     self.links.remove(&link);
                     self.dropped.push(link);
@@ -1078,6 +1079,9 @@ impl Room {
             Err(e) => return self.fail(format!("unreadable message from the host ({e})")),
         };
         let greeted = self.links.get(&HOST_LINK).is_some_and(|l| l.player.is_some());
+        if !greeted && matches!(msg, Message::Ping) {
+            return;
+        }
         if !greeted && !matches!(msg, Message::Hello { .. } | Message::Bye { .. }) {
             return self.fail("the host did not introduce itself".into());
         }
