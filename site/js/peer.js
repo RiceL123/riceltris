@@ -7,8 +7,14 @@ export class Peer {
     this.state = "connecting";
     this.error = "";
     this.inbox = [];
+    this.outbox = [];
     this.opened = false;
-    this.dc.onopen = () => { this.opened = true; this.state = "open"; };
+    this.dc.onopen = () => {
+      this.opened = true;
+      this.state = "open";
+      for (const text of this.outbox) this.dc.send(text);
+      this.outbox = [];
+    };
     this.dc.onclose = () => this.close("the connection was closed");
     this.dc.onmessage = (e) => this.inbox.push(String(e.data));
     this.pc.onconnectionstatechange = () => {
@@ -44,6 +50,7 @@ export class Peer {
 
   send(text) {
     if (this.dc.readyState === "open") this.dc.send(text);
+    else if (this.state !== "closed") this.outbox.push(text);
   }
 
   take() {

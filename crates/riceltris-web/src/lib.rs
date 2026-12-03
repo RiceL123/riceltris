@@ -8,6 +8,8 @@ use riceltris_core::{
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
+mod room;
+
 const PREVIEW: usize = 5;
 
 fn mode_from(mode: u8, goal: u32) -> GameMode {

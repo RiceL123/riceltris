@@ -72,10 +72,10 @@ impl WebRoom {
     }
 
     pub fn take_events(&mut self) -> String {
+        let events = self.room.take_events();
         let room = &self.room;
         Value::Array(
-            self.room
-                .take_events()
+            events
                 .into_iter()
                 .map(|e| match e {
                     RoomEvent::Welcomed => json!({ "type": "welcomed" }),

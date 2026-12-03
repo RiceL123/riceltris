@@ -2619,6 +2619,7 @@ dependencies = [
  "instant",
  "riceltris-bot",
  "riceltris-core",
+ "riceltris-net",
  "serde_json",
  "wasm-bindgen",
 ]
