@@ -1,10 +1,10 @@
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 use riceltris_net::native::{self, Conn, Host, HostOptions, State};
 
 fn usage() -> ! {
-    eprintln!("usage: peer host [JOINERS [PORT]] | peer join OFFER_CODE");
+    eprintln!("usage: peer host [JOINERS [PORT]] | peer join CODE_OR_IP:PORT");
     std::process::exit(2);
 }
 
@@ -12,12 +12,6 @@ fn line(text: &str) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{text}");
     let _ = out.flush();
-}
-
-fn read_code() -> String {
-    let mut s = String::new();
-    std::io::stdin().lock().read_line(&mut s).unwrap_or_default();
-    s.trim().to_string()
 }
 
 fn main() {
@@ -28,18 +22,25 @@ fn main() {
             let port: u16 = args.get(2).map_or(Ok(0), |n| n.parse()).unwrap_or_else(|_| usage());
             let mut host = Host::with_options(HostOptions { port, public_ip: None }).unwrap_or_else(|e| panic!("{e}"));
             line(&format!("PORT {}", host.port()));
+            line(&format!("CODE {}", host.code()));
             let mut conns = Vec::new();
-            for k in 0..joiners {
-                let invite = host.invite().unwrap_or_else(|e| panic!("{e}"));
-                line(&format!("OFFER {k} {}", invite.code));
-                conns.push(host.accept(invite.id, &read_code()).unwrap_or_else(|e| panic!("{e}")));
+            while conns.len() < joiners {
+                match host.poll_joined() {
+                    Some(c) => {
+                        line(&format!("JOINED {}", conns.len()));
+                        conns.push(c);
+                    }
+                    None => std::thread::sleep(Duration::from_millis(5)),
+                }
             }
             conns
         }
         Some("join") => {
             let offer = args.get(1).cloned().unwrap_or_else(|| usage());
             let (conn, answer) = native::join(&offer).unwrap_or_else(|e| panic!("{e}"));
-            line(&format!("ANSWER {answer}"));
+            if let Some(answer) = answer {
+                line(&format!("ANSWER {answer}"));
+            }
             vec![conn]
         }
         _ => usage(),

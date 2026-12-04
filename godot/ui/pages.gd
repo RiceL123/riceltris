@@ -363,13 +363,24 @@ func _build_lan() -> void:
 			app.net_code = ""
 			_build()))
 	elif app.net_role == "host" and st.get("phase", "connecting") == "connecting" or app.net_role == "host" and not active:
-		body.add_child(_step(1, "Send this code to your friend"))
-		body.add_child(_code_box(app.net_code) if app.net_code != "" else Style.label("Preparing a code…", 15, Style.MUTED, 500))
-		body.add_child(_step(2, "Paste the code they send back"))
-		body.add_child(_paste_row("RT1-…", "Connect", func(c): app.net_accept(c)))
-	elif app.net_role == "join" and not active and app.net_code == "":
+		if RiceltrisGame.net_native():
+			body.add_child(_step(1, "Send this code to your friend; they paste it and are in"))
+			body.add_child(_code_box(app.net_code) if app.net_code != "" else Style.label("Preparing a code…", 15, Style.MUTED, 500))
+			if app.net_addresses != "":
+				var by_address := Style.label("Desktop and terminal players can also type an address: %s" % app.net_addresses, 14, Style.MUTED, 400)
+				by_address.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				body.add_child(by_address)
+			body.add_child(Style.label("Waiting for your friend to join…", 15, Style.MUTED, 500))
+		else:
+			body.add_child(_step(1, "Send this code to your friend"))
+			body.add_child(_code_box(app.net_code) if app.net_code != "" else Style.label("Preparing a code…", 15, Style.MUTED, 500))
+			body.add_child(_step(2, "Paste the code they send back"))
+			body.add_child(_paste_row("RT1-…", "Connect", func(c): app.net_accept(c)))
+	elif app.net_role == "join" and not active and app.net_code == "" and not app.net_lite:
 		body.add_child(_step(1, "Paste the code from the host"))
-		body.add_child(_paste_row("RT1-…", "Join", func(c): app.net_join(c)))
+		body.add_child(_paste_row("RT1-… or IP:port" if RiceltrisGame.net_native() else "RT1-…", "Join", func(c): app.net_join(c)))
+	elif app.net_role == "join" and app.net_lite and st.get("phase", "connecting") == "connecting":
+		body.add_child(Style.label("Connecting to the host…", 15, Style.MUTED, 500))
 	elif app.net_role == "join" and st.get("phase", "connecting") == "connecting":
 		body.add_child(_step(2, "Send this code back to the host"))
 		body.add_child(_code_box(app.net_code) if app.net_code != "" else Style.label("Preparing a code…", 15, Style.MUTED, 500))

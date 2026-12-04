@@ -298,15 +298,15 @@ fn draw_lobby(f: &mut Frame, app: &App, lobby: &crate::online::Lobby) {
     let mut lines: Vec<Line> = vec![Line::raw("")];
     let hint: &str = match &lobby.stage {
         Stage::Choose(sel) => {
-            lines.push(Line::from("Play over a LAN, a VPN or a forwarded port. No server is involved: the host").fg(DIM));
-            lines.push(Line::from("makes a code for each player, who pastes it and sends a code back. Up to 8 players.").fg(DIM));
+            lines.push(Line::from("Play over a LAN, a VPN or a forwarded port. No server is involved: the host gets one").fg(DIM));
+            lines.push(Line::from("room code, and everyone who pastes it (terminal, desktop or browser) is in. Up to 8 players.").fg(DIM));
             lines.push(Line::raw(""));
             let st = &app.settings;
             let port = if st.host_port == 0 { "random".to_string() } else { st.host_port.to_string() };
             let public = if st.public_ip.is_empty() { "none (LAN / VPN only)".to_string() } else { st.public_ip.clone() };
             let rows = [
-                ("Host a room", "invite players one code at a time".to_string()),
-                ("Join a room", "paste the host's code".to_string()),
+                ("Host a room", "get one room code for everyone".to_string()),
+                ("Join a room", "paste the host's room code, or type its address".to_string()),
                 ("Host port", format!("{port}   type digits; forward this one UDP port to play over the internet")),
                 ("Public IP", format!("{public}   your router's internet address, added to every code")),
             ];
@@ -330,7 +330,8 @@ fn draw_lobby(f: &mut Frame, app: &App, lobby: &crate::online::Lobby) {
             "↑↓ choose  ·  ←→ passthrough  ·  type on Port / Public IP  ·  Enter  ·  Esc back"
         }
         Stage::Join => {
-            lines.extend(input_lines("Paste the host's code, then Enter:"));
+            lines.extend(input_lines("Paste the host's room code, or type its address (IP:port), then Enter:"));
+            lines.push(Line::from("A code also checks that you reach the right host; a bare address does not.").fg(DIM));
             "Enter  ·  Ctrl+U clear  ·  Esc back"
         }
     };

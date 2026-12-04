@@ -2,9 +2,11 @@
 //!
 //! | bytes      | field                                                              |
 //! |------------|--------------------------------------------------------------------|
-//! | 1          | DTLS setup: 0 actpass (offer), 1 active, 2 passive                 |
-//! | 1 + n      | ICE ufrag: char count, then the chars as 6-bit base64 indices      |
-//! | 1 + n      | ICE pwd, same packing                                              |
+//! | 1          | DTLS setup: 0 actpass (offer), 1 active, 2 passive, 3 room (an     |
+//! |            | ICE-lite actpass offer anyone can answer; no reply is needed)      |
+//! | 1 + n      | ICE ufrag: char count, then the chars as 6-bit base64 indices;     |
+//! |            | absent in room codes, which use ROOM_UFRAG                         |
+//! | 1 + n      | ICE pwd, same packing; absent in room codes (ROOM_PWD)             |
 //! | 32         | SHA-256 DTLS certificate fingerprint                               |
 //! | repeated   | candidate: kind (4 IPv4, 6 IPv6, 1 UUID mDNS name, 2 other name    |
 //! |            | with a length byte), address, UDP port (big endian)                |
@@ -13,6 +15,8 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 pub const PREFIX: &str = "RT1-";
+pub const ROOM_UFRAG: &str = "rtroom";
+pub const ROOM_PWD: &str = "riceltris+room+v1+open+udp";
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const ICE_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const FINGERPRINT_LEN: usize = 32;
@@ -20,6 +24,7 @@ const KIND_V4: u8 = 4;
 const KIND_V6: u8 = 6;
 const KIND_UUID: u8 = 1;
 const KIND_NAME: u8 = 2;
+const ROLE_ROOM: u8 = 3;
 const MAX_MESSAGE_SIZE: u32 = 262_144;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,7 +100,12 @@ pub struct Description {
     pub pwd: String,
     pub fingerprint: [u8; FINGERPRINT_LEN],
     pub setup: Setup,
+    pub lite: bool,
     pub candidates: Vec<Candidate>,
+}
+
+pub fn is_code(text: &str) -> bool {
+    text.contains(PREFIX)
 }
 
 pub fn offer_sdp(code: &str) -> Result<String, CodeError> {
@@ -133,18 +143,30 @@ pub fn add_address(code: &str, ip: IpAddr) -> Result<String, CodeError> {
 }
 
 impl Description {
+    pub fn room(fingerprint: [u8; FINGERPRINT_LEN], candidates: Vec<Candidate>) -> Self {
+        Self { ufrag: ROOM_UFRAG.into(), pwd: ROOM_PWD.into(), fingerprint, setup: Setup::ActPass, lite: true, candidates }
+    }
+
     pub fn is_offer(&self) -> bool {
         self.setup == Setup::ActPass
     }
 
+    pub fn is_room(&self) -> bool {
+        self.lite && self.setup == Setup::ActPass && self.ufrag == ROOM_UFRAG && self.pwd == ROOM_PWD
+    }
+
     pub fn to_code(&self) -> String {
+        let room = self.is_room();
         let mut b = vec![match self.setup {
+            _ if room => ROLE_ROOM,
             Setup::ActPass => 0,
             Setup::Active => 1,
             Setup::Passive => 2,
         }];
-        pack_ice(&mut b, &self.ufrag);
-        pack_ice(&mut b, &self.pwd);
+        if !room {
+            pack_ice(&mut b, &self.ufrag);
+            pack_ice(&mut b, &self.pwd);
+        }
         b.extend_from_slice(&self.fingerprint);
         for c in &self.candidates {
             match &c.address {
@@ -178,14 +200,16 @@ impl Description {
         let body = code.strip_prefix(PREFIX).ok_or(CodeError::Prefix)?;
         let bytes = unbase64url(body).ok_or(CodeError::Encoding)?;
         let mut r = Reader(&bytes);
-        let setup = match r.byte()? {
-            0 => Setup::ActPass,
+        let role = r.byte()?;
+        let setup = match role {
+            0 | ROLE_ROOM => Setup::ActPass,
             1 => Setup::Active,
             2 => Setup::Passive,
             _ => return Err(CodeError::Field("role")),
         };
-        let ufrag = unpack_ice(&mut r)?;
-        let pwd = unpack_ice(&mut r)?;
+        let lite = role == ROLE_ROOM;
+        let (ufrag, pwd) =
+            if lite { (ROOM_UFRAG.to_string(), ROOM_PWD.to_string()) } else { (unpack_ice(&mut r)?, unpack_ice(&mut r)?) };
         let fingerprint: [u8; FINGERPRINT_LEN] = r.take(FINGERPRINT_LEN)?.try_into().map_err(|_| CodeError::Truncated)?;
         let mut candidates = Vec::new();
         while !r.0.is_empty() {
@@ -215,14 +239,15 @@ impl Description {
         if candidates.is_empty() {
             return Err(CodeError::NoCandidates);
         }
-        Ok(Self { ufrag, pwd, fingerprint, setup, candidates })
+        Ok(Self { ufrag, pwd, fingerprint, setup, lite, candidates })
     }
 
     pub fn to_sdp(&self) -> String {
         let session = u64::from_be_bytes(self.fingerprint[..8].try_into().unwrap_or_default()) >> 2;
         let fingerprint: Vec<String> = self.fingerprint.iter().map(|b| format!("{b:02X}")).collect();
+        let lite = if self.lite { "a=ice-lite\r\n" } else { "" };
         let mut s = format!(
-            "v=0\r\no=- {session} 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\n\
+            "v=0\r\no=- {session} 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n{lite}a=group:BUNDLE 0\r\n\
              m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\n\
              a=ice-ufrag:{}\r\na=ice-pwd:{}\r\na=fingerprint:sha-256 {}\r\na=setup:{}\r\na=mid:0\r\n\
              a=sctp-port:5000\r\na=max-message-size:{MAX_MESSAGE_SIZE}\r\n",
@@ -240,7 +265,7 @@ impl Description {
     }
 
     pub fn from_sdp(sdp: &str) -> Result<Self, CodeError> {
-        let (mut ufrag, mut pwd, mut fingerprint, mut setup) = (None, None, None, None);
+        let (mut ufrag, mut pwd, mut fingerprint, mut setup, mut lite) = (None, None, None, None, false);
         let mut candidates: Vec<Candidate> = Vec::new();
         for line in sdp.lines().map(str::trim) {
             let Some(attr) = line.strip_prefix("a=") else { continue };
@@ -248,6 +273,7 @@ impl Description {
             match key {
                 "ice-ufrag" if ufrag.is_none() => ufrag = Some(value.to_string()),
                 "ice-pwd" if pwd.is_none() => pwd = Some(value.to_string()),
+                "ice-lite" => lite = true,
                 "fingerprint" if fingerprint.is_none() => fingerprint = parse_fingerprint(value),
                 "setup" if setup.is_none() => {
                     setup = Some(match value {
@@ -276,6 +302,7 @@ impl Description {
             pwd: ice(pwd, "ICE password")?,
             fingerprint: fingerprint.ok_or(CodeError::Missing("sha-256 fingerprint"))?,
             setup: setup.ok_or(CodeError::Missing("DTLS setup"))?,
+            lite,
             candidates,
         })
     }
@@ -444,6 +471,7 @@ a=max-message-size:262144\r\n";
             pwd: "0123456789abcdefghijkl".into(),
             fingerprint: std::array::from_fn(|i| i as u8 * 7),
             setup: Setup::Passive,
+            lite: false,
             candidates: vec![
                 Candidate { address: Address::Ip("192.168.1.20".parse().unwrap()), port: 40000 },
                 Candidate { address: Address::Ip("fd00::1:2".parse().unwrap()), port: 1 },
@@ -507,6 +535,7 @@ a=max-message-size:262144\r\n";
             pwd: "Hk3lPq9ZrT7mWx2YbN4vC8".into(),
             fingerprint: [0xAB; 32],
             setup: Setup::ActPass,
+            lite: false,
             candidates: vec![
                 Candidate { address: Address::Ip("192.168.0.31".parse().unwrap()), port: 51000 },
                 Candidate { address: Address::Ip("10.8.0.2".parse().unwrap()), port: 51000 },
@@ -541,6 +570,7 @@ a=max-message-size:262144\r\n";
             pwd: "0123456789abcdefghijkl".into(),
             fingerprint: [7; FINGERPRINT_LEN],
             setup: Setup::ActPass,
+            lite: false,
             candidates: vec![
                 Candidate { address: Address::Name("1f2e3d4c-0000-4000-8000-000000000000.local".into()), port: 50000 },
                 Candidate { address: Address::Name("2f2e3d4c-0000-4000-8000-000000000000.local".into()), port: 50002 },
@@ -552,5 +582,47 @@ a=max-message-size:262144\r\n";
         assert_eq!(out.candidates[1], Candidate { address: Address::Ip(vpn), port: 50002 });
         assert_eq!(out.candidates.len(), 4);
         assert_eq!((out.ufrag, out.setup), (d.ufrag, d.setup));
+    }
+
+    #[test]
+    fn room_codes_are_short_and_make_ice_lite_offers() {
+        let d = Description::room(
+            std::array::from_fn(|i| 255 - i as u8),
+            vec![
+                Candidate { address: Address::Ip("203.0.113.7".parse().unwrap()), port: 7777 },
+                Candidate { address: Address::Ip("192.168.0.31".parse().unwrap()), port: 7777 },
+            ],
+        );
+        assert!(d.is_room() && d.is_offer());
+        let code = d.to_code();
+        assert!(code.len() <= 80, "{} chars: {code}", code.len());
+        let back = Description::from_code(&code).unwrap();
+        assert_eq!(back, d);
+        let sdp = offer_sdp(&code).unwrap();
+        let (session, media) = sdp.split_once("m=application").unwrap();
+        assert!(session.contains("a=ice-lite\r\n"), "{sdp}");
+        for needle in [&format!("a=ice-ufrag:{ROOM_UFRAG}"), &format!("a=ice-pwd:{ROOM_PWD}"), "a=setup:actpass", "203.0.113.7 7777 typ host"] {
+            assert!(media.contains(needle), "missing {needle:?} in\n{sdp}");
+        }
+        assert_eq!(Description::from_sdp(&sdp).unwrap(), d);
+        assert_eq!(answer_sdp(&code), Err(CodeError::NotAnswer));
+        let vpn: IpAddr = "10.6.0.2".parse().unwrap();
+        let more = Description::from_code(&add_address(&code, vpn).unwrap()).unwrap();
+        assert!(more.is_room());
+        assert_eq!(more.candidates[0], Candidate { address: Address::Ip(vpn), port: 7777 });
+    }
+
+    #[test]
+    fn two_way_codes_are_unchanged() {
+        let old = "RT1-AAarxmvZYBYeTeU-r1mtPuZbHZhs3i8LwDxOmgEi_xCrze8AESIzRFVmd4iZqrvM3e7_ASNFZ4mrBMCoAB_HOAQKCAACxzg";
+        let d = Description::from_code(old).unwrap();
+        assert!(!d.lite && !d.is_room() && d.is_offer());
+        assert_eq!(d.to_code(), old);
+        assert!(!offer_sdp(old).unwrap().contains("ice-lite"));
+        let mut sample = sample();
+        sample.lite = true;
+        assert!(!sample.is_room());
+        assert_eq!(Description::from_code(&sample.to_code()).unwrap(), Description { lite: false, ..sample });
+        assert!(is_code(&format!("  {old}\n")) && !is_code("192.168.1.4:7777"));
     }
 }

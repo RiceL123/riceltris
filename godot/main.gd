@@ -99,6 +99,8 @@ var voice := "Classic"
 var web_import_kind := ""
 var net := {}
 var net_code := ""
+var net_addresses := ""
+var net_lite := false
 var net_error := ""
 var net_role := ""
 var net_relay := false
@@ -562,6 +564,7 @@ func net_host() -> void:
 	if RiceltrisGame.net_native():
 		var d: Dictionary = game.net_host(player_name(), int(cfg.passthrough), int(cfg.host_port), str(cfg.public_ip))
 		net_code = d.get("code", "")
+		net_addresses = d.get("addresses", "")
 		net_error = d.get("error", "")
 	else:
 		net_relay = false
@@ -575,21 +578,20 @@ func net_join(code: String) -> void:
 	if RiceltrisGame.net_native():
 		var d: Dictionary = game.net_join(player_name(), code)
 		net_code = d.get("code", "")
+		net_lite = d.get("lite", false)
 		net_error = d.get("error", "")
 		return
 	var sdp: Dictionary = RiceltrisGame.net_code_to_sdp(code)
 	if sdp.has("error"):
 		net_error = sdp.error
 		return
+	net_lite = sdp.get("lite", false)
 	net_relay = false
 	_rtc().join(sdp.sdp)
 
 
 func net_accept(code: String) -> void:
 	net_error = ""
-	if RiceltrisGame.net_native():
-		net_error = game.net_accept(code)
-		return
 	var sdp: Dictionary = RiceltrisGame.net_code_to_sdp(code)
 	if sdp.has("error"):
 		net_error = sdp.error
@@ -603,6 +605,8 @@ func net_leave() -> void:
 		_rtc().close()
 	net_role = ""
 	net_code = ""
+	net_addresses = ""
+	net_lite = false
 	net_error = ""
 	net_relay = false
 	net_seen_phase = ""
@@ -613,7 +617,7 @@ func _net_web_receive() -> void:
 	if net_role == "" or RiceltrisGame.net_native():
 		return
 	var rtc := _rtc()
-	if net_code == "" and str(rtc.localSdp) != "":
+	if net_code == "" and not net_lite and str(rtc.localSdp) != "":
 		var d: Dictionary = RiceltrisGame.net_sdp_to_code(str(rtc.localSdp))
 		if d.has("code") and str(cfg.public_ip).strip_edges() != "":
 			d = RiceltrisGame.net_code_add_address(d.code, str(cfg.public_ip))
@@ -876,6 +880,8 @@ func _touch_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_net_web_receive()
+	if net_role == "host" and RiceltrisGame.net_native() and game.net_poll_host():
+		pages.refresh("lan")
 	if not pages.visible or net.get("active", false):
 		game.tick(delta)
 	_net_web_send()

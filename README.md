@@ -9,17 +9,20 @@ from the [latest release](https://github.com/RiceL123/riceltris/releases/latest)
 
 ## Playing a friend
 
-Play → LAN Match (Esc → Multiplayer in the terminal). The host's game shows a
-code; the other player pastes it and sends back the code their game shows. No
-server or account is involved, and any pairing of browser, desktop and terminal
-works over a LAN, a VPN such as WireGuard or Tailscale, or the internet: for the
-internet, the host (desktop or terminal) forwards one UDP port on their router
-and enters that port and their public IP before hosting.
+Play → LAN Match (Esc → Multiplayer in the terminal). When the desktop or
+terminal game hosts, it shows one room code: everyone who pastes it joins, with
+nothing to send back, and a desktop or terminal player can also join by typing
+the host's address (`IP:port`, not checked like a code is). When a browser
+hosts, each player pastes the host's code and sends back the code their game
+shows. No server or account is involved, and any pairing of browser, desktop and
+terminal works over a LAN, a VPN such as WireGuard or Tailscale, or the
+internet: for the internet, the host (desktop or terminal) forwards one UDP port
+on their router and enters that port and their public IP before hosting.
 
-In the terminal the host runs a room for up to eight players: Invite makes a
-fresh code for each player, all through the same port. Rooms play free for all
-(you attack whoever attacked you last), teams, or a knockout bracket of 1v1
-matches the others watch, and have a chat (Enter to type while playing).
+In the terminal the host runs a room for up to eight players, all through the
+same port. Rooms play free for all (you attack whoever attacked you last),
+teams, or a knockout bracket of 1v1 matches the others watch, and have a chat
+(Enter to type while playing).
 
 ## Desktop version
 

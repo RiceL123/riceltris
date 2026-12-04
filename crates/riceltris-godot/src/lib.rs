@@ -29,7 +29,7 @@ pub struct RiceltrisGame {
     replay: Option<ReplayState>,
     net: Option<Net>,
     #[cfg(not(target_os = "emscripten"))]
-    hosting: Option<(riceltris_net::native::Host, riceltris_net::native::InviteId, String, Passthrough)>,
+    hosting: Option<(riceltris_net::native::Host, String, Passthrough)>,
     base: Base<RefCounted>,
 }
 
@@ -741,7 +741,8 @@ impl RiceltrisGame {
     #[constant]
     const PASSTHROUGH_ZERO: i32 = 1;
 
-    /// True on desktop builds, where net_host / net_join / net_accept open the connection themselves.
+    /// True on desktop builds, where net_host / net_join open the connection themselves: the host shows one room
+    /// code and the first player to paste it (or to type the host's IP:port) is connected, with no reply code.
     /// On the web it is false: the page's RTCPeerConnection (web/rtc.js) carries the data and GDScript relays it
     /// with net_relay_start / net_deliver / net_take_outgoing, converting codes with net_code_to_sdp / net_sdp_to_code.
     #[func]
@@ -764,13 +765,12 @@ impl RiceltrisGame {
             };
             let port = u16::try_from(port).unwrap_or(0);
             match riceltris_net::native::Host::with_options(riceltris_net::native::HostOptions { port, public_ip }) {
-                Ok(mut h) => match h.invite() {
-                    Ok(invite) => {
-                        self.hosting = Some((h, invite.id, name.to_string(), passthrough_from(passthrough)));
-                        vdict! { "code" => invite.code.as_str() }
-                    }
-                    Err(e) => vdict! { "error" => e.to_string().as_str() },
-                },
+                Ok(h) => {
+                    let code = h.code().to_string();
+                    let addresses: Vec<String> = h.addresses().iter().map(|a| a.to_string()).collect();
+                    self.hosting = Some((h, name.to_string(), passthrough_from(passthrough)));
+                    vdict! { "code" => code.as_str(), "addresses" => addresses.join("  ").as_str() }
+                }
                 Err(e) => vdict! { "error" => e.to_string().as_str() },
             }
         }
@@ -781,29 +781,18 @@ impl RiceltrisGame {
         }
     }
 
+    /// Desktop host: starts the match once a player has joined with the room code; true when that happened.
     #[func]
-    fn net_accept(&mut self, answer_code: GString) -> GString {
+    fn net_poll_host(&mut self) -> bool {
         #[cfg(not(target_os = "emscripten"))]
+        if let Some(conn) = self.hosting.as_mut().and_then(|(h, _, _)| h.poll_joined())
+            && let Some((_, name, passthrough)) = self.hosting.take()
         {
-            let config = self.net_config();
-            let Some((host, invite, name, passthrough)) = &mut self.hosting else {
-                return "host a match first".into();
-            };
-            match host.accept(*invite, &answer_code.to_string()) {
-                Ok(conn) => {
-                    let m = Match::host(name, &config, now_seed(), *passthrough);
-                    self.hosting = None;
-                    self.begin_net(m, Link::Native(conn));
-                    GString::new()
-                }
-                Err(e) => e.to_string().as_str().into(),
-            }
+            let m = Match::host(&name, &self.net_config(), now_seed(), passthrough);
+            self.begin_net(m, Link::Native(conn));
+            return true;
         }
-        #[cfg(target_os = "emscripten")]
-        {
-            let _ = answer_code;
-            "use the browser connection (net_relay_start) on the web".into()
-        }
+        false
     }
 
     #[func]
@@ -815,7 +804,7 @@ impl RiceltrisGame {
                 Ok((conn, answer)) => {
                     let m = Match::join(&name.to_string(), &self.net_config());
                     self.begin_net(m, Link::Native(conn));
-                    vdict! { "code" => answer.as_str() }
+                    vdict! { "code" => answer.as_deref().unwrap_or(""), "lite" => answer.is_none() }
                 }
                 Err(e) => vdict! { "error" => e.to_string().as_str() },
             }
@@ -842,7 +831,7 @@ impl RiceltrisGame {
     #[func]
     fn net_code_to_sdp(code: GString) -> VarDictionary {
         match code::Description::from_code(&code.to_string()) {
-            Ok(d) => vdict! { "sdp" => d.to_sdp().as_str(), "offer" => d.is_offer() },
+            Ok(d) => vdict! { "sdp" => d.to_sdp().as_str(), "offer" => d.is_offer(), "lite" => d.lite },
             Err(e) => vdict! { "error" => e.to_string().as_str() },
         }
     }
