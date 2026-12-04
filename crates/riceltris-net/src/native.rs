@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, ErrorKind};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -9,23 +10,31 @@ use std::time::{Duration, Instant};
 
 use str0m::channel::{ChannelConfig, ChannelId};
 use str0m::config::Fingerprint;
+use str0m::crypto::dtls::DtlsCert;
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, IceCreds, Input, Output, Rtc};
 
-use crate::code::{self, Address, CodeError, Description, Setup};
+use crate::code::{self, Address, CodeError, Description, ROOM_PWD, ROOM_UFRAG, Setup};
 use crate::protocol::{LinkId, Match, Room};
 
 pub const CHANNEL_LABEL: &str = "riceltris";
 pub const CHANNEL_ID: u16 = 0;
 const UFRAG_CHARS: usize = 6;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const JOIN_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_PENDING: usize = 16;
+const MAX_PENDING_PER_IP: usize = 4;
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 const MAX_WAIT: Duration = Duration::from_millis(250);
 const RECV_BUFFER: usize = 2048;
+const STUN_BINDING_REQUEST: [u8; 2] = [0, 1];
+const STUN_MAGIC_COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
+const STUN_USERNAME: u16 = 6;
 
 #[derive(Debug)]
 pub enum NetError {
     Code(CodeError),
+    Address(String),
     Io(io::Error),
     Rtc(String),
 }
@@ -34,6 +43,9 @@ impl fmt::Display for NetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             NetError::Code(e) => write!(f, "{e}"),
+            NetError::Address(text) => {
+                write!(f, "\"{text}\" is neither a riceltris code nor a host address like 192.168.1.20:7777")
+            }
             NetError::Io(e) => write!(f, "network error: {e}"),
             NetError::Rtc(e) => write!(f, "connection setup failed: {e}"),
         }
@@ -71,19 +83,11 @@ pub struct HostOptions {
     pub public_ip: Option<IpAddr>,
 }
 
-pub type InviteId = u32;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Invite {
-    pub id: InviteId,
-    pub code: String,
-}
-
 pub struct Host {
     endpoint: Endpoint,
-    public_ip: Option<IpAddr>,
-    invites: HashMap<InviteId, Peer>,
-    next_invite: InviteId,
+    code: String,
+    addresses: Vec<SocketAddr>,
+    joined: Receiver<Joined>,
 }
 
 impl Host {
@@ -92,54 +96,83 @@ impl Host {
     }
 
     pub fn with_options(options: HostOptions) -> Result<Self, NetError> {
-        let endpoint = Endpoint::bind(options.port)?;
-        Ok(Self { endpoint, public_ip: options.public_ip, invites: HashMap::new(), next_invite: 1 })
+        let cert = str0m::crypto::from_feature_flags()
+            .dtls_provider
+            .generate_certificate()
+            .ok_or_else(|| NetError::Rtc("could not make a DTLS certificate".into()))?;
+        let mut fingerprint = [0u8; 32];
+        let mut probe = Rtc::builder().set_dtls_cert(cert.clone()).build(Instant::now());
+        let fp = probe.direct_api().local_dtls_fingerprint().bytes.clone();
+        let n = fp.len().min(32);
+        fingerprint[..n].copy_from_slice(&fp[..n]);
+        let (tx, joined) = mpsc::channel();
+        let endpoint = Endpoint::bind(options.port, Some(Listener { cert, joined: tx }))?;
+        let mut addresses: Vec<SocketAddr> = options.public_ip.map(|ip| SocketAddr::new(ip, endpoint.port)).into_iter().collect();
+        for a in &endpoint.local {
+            if !addresses.contains(a) {
+                addresses.push(*a);
+            }
+        }
+        let candidates = addresses.iter().map(|a| code::Candidate { address: Address::Ip(a.ip()), port: a.port() }).collect();
+        let code = Description::room(fingerprint, candidates).to_code();
+        Ok(Self { endpoint, code, addresses, joined })
     }
 
     pub fn port(&self) -> u16 {
         self.endpoint.port
     }
 
-    pub fn invite(&mut self) -> Result<Invite, NetError> {
-        let mut peer = Peer::new(true, &self.endpoint.local)?;
-        if let Some(ip) = self.public_ip {
-            peer.advertise(SocketAddr::new(ip, self.endpoint.port));
-        }
-        let code = peer.description(Setup::ActPass).to_code();
-        let id = self.next_invite;
-        self.next_invite += 1;
-        self.invites.insert(id, peer);
-        Ok(Invite { id, code })
+    pub fn code(&self) -> &str {
+        &self.code
     }
 
-    pub fn cancel(&mut self, invite: InviteId) {
-        self.invites.remove(&invite);
+    pub fn addresses(&self) -> &[SocketAddr] {
+        &self.addresses
     }
 
-    pub fn accept(&mut self, invite: InviteId, answer_code: &str) -> Result<Conn, NetError> {
-        let answer = Description::from_code(answer_code)?;
-        if answer.is_offer() {
-            return Err(CodeError::NotAnswer.into());
-        }
-        let mut peer = self.invites.remove(&invite).ok_or_else(|| NetError::Rtc("this invite was already used".into()))?;
-        if let Err(e) = peer.apply_remote(&answer) {
-            self.invites.insert(invite, peer);
-            return Err(e);
-        }
-        self.endpoint.start(peer, answer.setup == Setup::Passive)
+    pub fn poll_joined(&mut self) -> Option<Conn> {
+        let j = self.joined.try_recv().ok()?;
+        Some(Conn { id: j.id, cmd_tx: self.endpoint.cmd_tx.clone(), in_rx: j.in_rx, state: j.state, wake: self.endpoint.wake.clone() })
     }
 }
 
-pub fn join(offer_code: &str) -> Result<(Conn, String), NetError> {
-    let offer = Description::from_code(offer_code)?;
-    if !offer.is_offer() {
-        return Err(CodeError::NotOffer.into());
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = self.endpoint.cmd_tx.send(Cmd::Unlisten);
+        let _ = self.endpoint.wake.send(&[]);
     }
-    let endpoint = Endpoint::bind(0)?;
-    let mut peer = Peer::new(false, &endpoint.local)?;
-    peer.apply_remote(&offer)?;
-    let answer = peer.description(Setup::Active).to_code();
-    Ok((endpoint.start(peer, true)?, answer))
+}
+
+pub fn join(target: &str) -> Result<(Conn, Option<String>), NetError> {
+    if code::is_code(target) {
+        let offer = Description::from_code(target)?;
+        if !offer.is_offer() {
+            return Err(CodeError::NotOffer.into());
+        }
+        return join_offer(&offer, true);
+    }
+    let text = target.trim();
+    let addr = text
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.find(SocketAddr::is_ipv4))
+        .ok_or_else(|| NetError::Address(text.to_string()))?;
+    let room = Description::room([0; 32], vec![code::Candidate { address: Address::Ip(addr.ip()), port: addr.port() }]);
+    join_offer(&room, false)
+}
+
+fn join_offer(offer: &Description, verify: bool) -> Result<(Conn, Option<String>), NetError> {
+    let endpoint = Endpoint::bind(0, None)?;
+    let creds = IceCreds::new();
+    let rtc = Rtc::builder()
+        .set_local_ice_credentials(IceCreds { ufrag: creds.ufrag[..UFRAG_CHARS].to_string(), pass: creds.pass })
+        .set_fingerprint_verification(verify)
+        .build(Instant::now());
+    let mut peer = Peer::new(rtc, offer.lite, &endpoint.local)?;
+    peer.apply_remote(offer)?;
+    let answer = (!offer.lite).then(|| peer.description(Setup::Active).to_code());
+    let deadline = offer.lite.then_some(CONNECT_TIMEOUT);
+    Ok((endpoint.start(peer, true, deadline)?, answer))
 }
 
 pub fn pump(conn: &Conn, m: &mut Match) {
@@ -181,62 +214,53 @@ pub fn pump_room(conns: &mut BTreeMap<LinkId, Conn>, room: &mut Room) {
     }
 }
 
+struct Listener {
+    cert: DtlsCert,
+    joined: Sender<Joined>,
+}
+
+struct Joined {
+    id: u32,
+    in_rx: Receiver<Vec<u8>>,
+    state: Arc<Mutex<State>>,
+}
+
 struct Endpoint {
     cmd_tx: Sender<Cmd>,
     wake: Arc<UdpSocket>,
     port: u16,
     local: Vec<SocketAddr>,
-    next_slot: Arc<Mutex<u32>>,
+    next_slot: Arc<AtomicU32>,
 }
 
 impl Endpoint {
-    fn bind(port: u16) -> Result<Self, NetError> {
+    fn bind(port: u16, listener: Option<Listener>) -> Result<Self, NetError> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
         let port = socket.local_addr()?.port();
         let wake = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
         wake.connect((Ipv4Addr::LOCALHOST, port))?;
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let local: Vec<SocketAddr> = lan_ips().into_iter().map(|ip| SocketAddr::new(ip, port)).collect();
+        let next_slot = Arc::new(AtomicU32::new(1));
         let worker = Worker {
             socket,
             port,
+            local: local.clone(),
             wake_addr: wake.local_addr()?,
             slots: Vec::new(),
             cmd_rx,
             routes: HashMap::new(),
             orphaned: false,
+            listener,
+            next_slot: next_slot.clone(),
         };
         thread::Builder::new().name("riceltris-net".into()).spawn(move || worker.run())?;
-        Ok(Self { cmd_tx, wake: Arc::new(wake), port, local, next_slot: Arc::new(Mutex::new(0)) })
+        Ok(Self { cmd_tx, wake: Arc::new(wake), port, local, next_slot })
     }
 
-    fn start(&self, mut peer: Peer, dtls_active: bool) -> Result<Conn, NetError> {
-        let channel = peer.rtc.direct_api().create_data_channel(ChannelConfig {
-            label: CHANNEL_LABEL.into(),
-            negotiated: Some(CHANNEL_ID),
-            ..ChannelConfig::default()
-        });
-        let id = {
-            let mut n = self.next_slot.lock().map_err(|_| NetError::Rtc("network thread stopped".into()))?;
-            *n += 1;
-            *n
-        };
-        let (in_tx, in_rx) = mpsc::channel();
-        let state = Arc::new(Mutex::new(State::Connecting));
-        let deadline = peer.controlling.then(|| Instant::now() + CONNECT_TIMEOUT);
-        let slot = Slot {
-            id,
-            peer,
-            channel,
-            open: false,
-            in_tx,
-            state: state.clone(),
-            outbox: VecDeque::new(),
-            deadline,
-            closing: None,
-            dtls_pending: Some(dtls_active),
-            next_timeout: Instant::now(),
-        };
+    fn start(&self, peer: Peer, dtls_active: bool, timeout: Option<Duration>) -> Result<Conn, NetError> {
+        let id = self.next_slot.fetch_add(1, Ordering::Relaxed);
+        let (slot, in_rx, state) = Slot::new(id, peer, dtls_active, timeout);
         self.cmd_tx.send(Cmd::Add(Box::new(slot))).map_err(|_| NetError::Rtc("network thread stopped".into()))?;
         let _ = self.wake.send(&[]);
         Ok(Conn { id, cmd_tx: self.cmd_tx.clone(), in_rx, state, wake: self.wake.clone() })
@@ -246,28 +270,16 @@ impl Endpoint {
 struct Peer {
     rtc: Rtc,
     local: Vec<SocketAddr>,
-    advertised: Vec<SocketAddr>,
-    controlling: bool,
 }
 
 impl Peer {
-    fn new(controlling: bool, local: &[SocketAddr]) -> Result<Self, NetError> {
-        let mut rtc = Rtc::new(Instant::now());
-        let creds = IceCreds::new();
-        rtc.direct_api()
-            .set_local_ice_credentials(IceCreds { ufrag: creds.ufrag[..UFRAG_CHARS].to_string(), pass: creds.pass });
+    fn new(mut rtc: Rtc, controlling: bool, local: &[SocketAddr]) -> Result<Self, NetError> {
         rtc.direct_api().set_ice_controlling(controlling);
-        let mut peer = Self { rtc, local: Vec::new(), advertised: Vec::new(), controlling };
+        let mut peer = Self { rtc, local: Vec::new() };
         for &addr in local {
             peer.add_local(addr)?;
         }
         Ok(peer)
-    }
-
-    fn advertise(&mut self, addr: SocketAddr) {
-        if !self.local.contains(&addr) && !self.advertised.contains(&addr) {
-            self.advertised.push(addr);
-        }
     }
 
     fn add_local(&mut self, addr: SocketAddr) -> Result<(), NetError> {
@@ -290,12 +302,8 @@ impl Peer {
             pwd: creds.pass,
             fingerprint,
             setup,
-            candidates: self
-                .advertised
-                .iter()
-                .chain(&self.local)
-                .map(|a| code::Candidate { address: Address::Ip(a.ip()), port: a.port() })
-                .collect(),
+            lite: false,
+            candidates: self.local.iter().map(|a| code::Candidate { address: Address::Ip(a.ip()), port: a.port() }).collect(),
         }
     }
 
@@ -343,10 +351,29 @@ fn route_to(ip: IpAddr) -> Option<IpAddr> {
     Some(probe.local_addr().ok()?.ip())
 }
 
+fn room_binding_from(data: &[u8]) -> Option<String> {
+    if data.len() < 20 || data[..2] != STUN_BINDING_REQUEST || data[4..8] != STUN_MAGIC_COOKIE {
+        return None;
+    }
+    let mut rest = &data[20..];
+    while rest.len() >= 4 {
+        let kind = u16::from_be_bytes([rest[0], rest[1]]);
+        let len = u16::from_be_bytes([rest[2], rest[3]]) as usize;
+        let value = rest.get(4..4 + len)?;
+        if kind == STUN_USERNAME {
+            let (local, remote) = std::str::from_utf8(value).ok()?.split_once(':')?;
+            return (local == ROOM_UFRAG && !remote.is_empty()).then(|| remote.to_string());
+        }
+        rest = rest.get((4 + len).next_multiple_of(4)..)?;
+    }
+    None
+}
+
 enum Cmd {
     Add(Box<Slot>),
     Send(u32, Vec<u8>),
     Close(u32),
+    Unlisten,
 }
 
 pub struct Conn {
@@ -392,9 +419,36 @@ struct Slot {
     closing: Option<Instant>,
     dtls_pending: Option<bool>,
     next_timeout: Instant,
+    unannounced: Option<(IpAddr, Receiver<Vec<u8>>)>,
 }
 
 impl Slot {
+    fn new(id: u32, mut peer: Peer, dtls_active: bool, timeout: Option<Duration>) -> (Self, Receiver<Vec<u8>>, Arc<Mutex<State>>) {
+        let channel = peer.rtc.direct_api().create_data_channel(ChannelConfig {
+            label: CHANNEL_LABEL.into(),
+            negotiated: Some(CHANNEL_ID),
+            ..ChannelConfig::default()
+        });
+        let (in_tx, in_rx) = mpsc::channel();
+        let state = Arc::new(Mutex::new(State::Connecting));
+        let now = Instant::now();
+        let slot = Slot {
+            id,
+            peer,
+            channel,
+            open: false,
+            in_tx,
+            state: state.clone(),
+            outbox: VecDeque::new(),
+            deadline: timeout.map(|t| now + t),
+            closing: None,
+            dtls_pending: Some(dtls_active),
+            next_timeout: now,
+            unannounced: None,
+        };
+        (slot, in_rx, state)
+    }
+
     fn drain(&mut self, socket: &UdpSocket) -> Result<(), NetError> {
         loop {
             match self.peer.rtc.poll_output().map_err(rtc_err)? {
@@ -497,11 +551,14 @@ impl Slot {
 struct Worker {
     socket: UdpSocket,
     port: u16,
+    local: Vec<SocketAddr>,
     wake_addr: SocketAddr,
     slots: Vec<Slot>,
     cmd_rx: Receiver<Cmd>,
     routes: HashMap<IpAddr, IpAddr>,
     orphaned: bool,
+    listener: Option<Listener>,
+    next_slot: Arc<AtomicU32>,
 }
 
 impl Worker {
@@ -519,6 +576,14 @@ impl Worker {
                 }
                 if let Err(e) = slot.flush_outbox(&self.socket) {
                     slot.close(format!("connection failed: {e}"));
+                }
+                if slot.open
+                    && let Some((_, in_rx)) = slot.unannounced.take()
+                {
+                    let joined = Joined { id: slot.id, in_rx, state: slot.state.clone() };
+                    if self.listener.as_ref().is_none_or(|l| l.joined.send(joined).is_err()) {
+                        slot.begin_close(&self.socket);
+                    }
                 }
             }
             self.slots.retain(|s| !s.finished());
@@ -559,30 +624,73 @@ impl Worker {
                         s.begin_close(&self.socket);
                     }
                 }
+                Ok(Cmd::Unlisten) => self.unlisten(),
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
                     self.orphaned = true;
+                    self.unlisten();
                     return;
                 }
             }
         }
     }
 
+    fn unlisten(&mut self) {
+        self.listener = None;
+        for s in self.slots.iter_mut().filter(|s| s.unannounced.is_some()) {
+            s.begin_close(&self.socket);
+        }
+    }
+
     fn packet(&mut self, source: SocketAddr, data: &[u8]) {
-        let fallback = self.slots.first().and_then(|s| s.peer.local.first()).map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |a| a.ip());
+        let fallback = self.local.first().map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |a| a.ip());
         let ip = *self.routes.entry(source.ip()).or_insert_with(|| route_to(source.ip()).unwrap_or(fallback));
         let destination = SocketAddr::new(ip, self.port);
         let Ok(contents) = data.try_into() else { return };
         let input = Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination, contents });
-        let Some(slot) = self.slots.iter_mut().find(|s| s.closing.is_none() && s.peer.rtc.accepts(&input)) else {
-            return;
+        let index = match self.slots.iter().position(|s| s.closing.is_none() && s.peer.rtc.accepts(&input)) {
+            Some(i) => i,
+            None => match self.admit(source, data, &input) {
+                Some(slot) => {
+                    self.slots.push(slot);
+                    self.slots.len() - 1
+                }
+                None => return,
+            },
         };
+        let slot = &mut self.slots[index];
         if !slot.peer.local.contains(&destination) && slot.peer.add_local(destination).is_ok() {
             let _ = slot.drain(&self.socket);
         }
         if let Err(e) = slot.peer.rtc.handle_input(input) {
             slot.close(format!("connection failed: {e}"));
         }
+    }
+
+    fn admit(&self, source: SocketAddr, data: &[u8], input: &Input) -> Option<Slot> {
+        let listener = self.listener.as_ref()?;
+        let remote_ufrag = room_binding_from(data)?;
+        let pending: Vec<IpAddr> = self.slots.iter().filter_map(|s| s.unannounced.as_ref().map(|(ip, _)| *ip)).collect();
+        if pending.len() >= MAX_PENDING || pending.iter().filter(|&&ip| ip == source.ip()).count() >= MAX_PENDING_PER_IP {
+            return None;
+        }
+        let rtc = Rtc::builder()
+            .set_ice_lite(true)
+            .set_fingerprint_verification(false)
+            .set_dtls_cert(listener.cert.clone())
+            .set_local_ice_credentials(IceCreds { ufrag: ROOM_UFRAG.into(), pass: ROOM_PWD.into() })
+            .build(Instant::now());
+        if !rtc.accepts(input) {
+            return None;
+        }
+        let mut peer = Peer::new(rtc, false, &self.local).ok()?;
+        let mut api = peer.rtc.direct_api();
+        api.set_remote_ice_credentials(IceCreds { ufrag: remote_ufrag, pass: String::new() });
+        api.set_remote_fingerprint(Fingerprint { hash_func: "sha-256".into(), bytes: vec![0; 32] });
+        let id = self.next_slot.fetch_add(1, Ordering::Relaxed);
+        let (mut slot, in_rx, _) = Slot::new(id, peer, false, Some(JOIN_TIMEOUT));
+        slot.unannounced = Some((source.ip(), in_rx));
+        Some(slot)
     }
 
     fn fail(&mut self, reason: &str) {
@@ -619,30 +727,126 @@ mod tests {
         UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap().local_addr().unwrap().port()
     }
 
+    fn joined(host: &mut Host, n: usize) -> Vec<Conn> {
+        let until = Instant::now() + Duration::from_secs(15);
+        let mut out = Vec::new();
+        while out.len() < n {
+            assert!(Instant::now() < until, "only {} of {n} players joined", out.len());
+            match host.poll_joined() {
+                Some(c) => out.push(c),
+                None => thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        out
+    }
+
+    fn stun_request(username: &str) -> Vec<u8> {
+        let mut m = vec![0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42];
+        m.extend_from_slice(&[7; 12]);
+        m.extend_from_slice(&[0x80, 0x2A, 0, 8]);
+        m.extend_from_slice(&[1; 8]);
+        m.extend_from_slice(&STUN_USERNAME.to_be_bytes());
+        m.extend_from_slice(&(username.len() as u16).to_be_bytes());
+        m.extend_from_slice(username.as_bytes());
+        m.resize(m.len().next_multiple_of(4), 0);
+        let len = (m.len() - 20) as u16;
+        m[2..4].copy_from_slice(&len.to_be_bytes());
+        m
+    }
+
+    #[test]
+    fn only_binding_requests_for_the_room_are_admitted() {
+        assert_eq!(room_binding_from(&stun_request(&format!("{ROOM_UFRAG}:Ab12+/"))), Some("Ab12+/".into()));
+        assert_eq!(room_binding_from(&stun_request("other:Ab12")), None);
+        assert_eq!(room_binding_from(&stun_request(&format!("{ROOM_UFRAG}:"))), None);
+        let mut response = stun_request(&format!("{ROOM_UFRAG}:x"));
+        response[1] = 0x01;
+        response[0] = 0x01;
+        assert_eq!(room_binding_from(&response), None);
+        assert_eq!(room_binding_from(&[0; 12]), None);
+    }
+
+    #[test]
+    fn bare_text_that_is_no_address_is_rejected() {
+        for bad in ["", "hello", "192.168.1.20", "RT1-!!"] {
+            assert!(join(bad).is_err(), "{bad:?}");
+        }
+    }
+
     #[test]
     #[ignore = "opens real UDP sockets"]
-    fn two_native_peers_connect_through_codes() {
-        let mut host = Host::new().unwrap();
-        let invite = host.invite().unwrap();
-        assert!(invite.code.len() < 150, "{}", invite.code);
-        let (joined, answer) = join(&invite.code).unwrap();
-        assert!(answer.len() < 150, "{answer}");
-        let hosted = host.accept(invite.id, &answer).unwrap();
-        assert!(host.accept(invite.id, &answer).is_err());
-        wait_for(&hosted, State::Connected);
-        wait_for(&joined, State::Connected);
-        hosted.send(b"hello from host");
-        joined.send("hello from joiner".as_bytes());
-        assert_eq!(recv(&joined), b"hello from host");
-        assert_eq!(recv(&hosted), b"hello from joiner");
-        for i in 0..200u32 {
-            hosted.send(format!("{i}").as_bytes());
+    fn one_room_code_serves_three_joiners_on_one_port() {
+        let port = free_port();
+        let mut host = Host::with_options(HostOptions { port, public_ip: None }).unwrap();
+        let room = Description::from_code(host.code()).unwrap();
+        assert!(room.is_room() && room.candidates.iter().all(|c| c.port == port));
+        assert!(host.code().len() <= 110, "{}", host.code());
+        let joiners: Vec<Conn> = (0..3)
+            .map(|_| {
+                let (conn, answer) = join(host.code()).unwrap();
+                assert_eq!(answer, None);
+                conn
+            })
+            .collect();
+        for j in &joiners {
+            wait_for(j, State::Connected);
         }
-        for i in 0..200u32 {
-            assert_eq!(recv(&joined), format!("{i}").into_bytes());
+        let mut hosted = joined(&mut host, 3);
+        assert!(host.poll_joined().is_none());
+        for h in &hosted {
+            assert_eq!(h.state(), State::Connected);
         }
-        drop(hosted);
-        wait_for(&joined, State::Closed("the connection was closed".into()));
+        for (k, j) in joiners.iter().enumerate() {
+            j.send(format!("I am {k}").as_bytes());
+        }
+        let order: Vec<usize> = hosted
+            .iter()
+            .map(|h| String::from_utf8(recv(h)).unwrap().trim_start_matches("I am ").parse().unwrap())
+            .collect();
+        let mut sorted = order.clone();
+        sorted.sort();
+        assert_eq!(sorted, vec![0, 1, 2]);
+        for round in 0..50u32 {
+            for (h, &k) in hosted.iter().zip(&order) {
+                h.send(format!("to {k} #{round}").as_bytes());
+                joiners[k].send(format!("from {k} #{round}").as_bytes());
+            }
+        }
+        for round in 0..50u32 {
+            for (h, &k) in hosted.iter().zip(&order) {
+                assert_eq!(recv(&joiners[k]), format!("to {k} #{round}").into_bytes());
+                assert_eq!(recv(h), format!("from {k} #{round}").into_bytes());
+            }
+        }
+        let gone = order[1];
+        drop(hosted.remove(1));
+        wait_for(&joiners[gone], State::Closed("the connection was closed".into()));
+        drop(host);
+        hosted[0].send(b"after the host object is gone");
+        assert_eq!(recv(&joiners[order[0]]), b"after the host object is gone");
+        let (late, _) = join(&Description::from_code(&room.to_code()).unwrap().to_code()).unwrap();
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(late.state(), State::Connecting);
+    }
+
+    #[test]
+    #[ignore = "opens real UDP sockets"]
+    fn players_can_join_by_address_alone() {
+        let port = free_port();
+        let mut host = Host::with_options(HostOptions { port, public_ip: None }).unwrap();
+        let targets = [host.addresses()[0].to_string(), format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+        let mut joiners = Vec::new();
+        for t in &targets {
+            let (conn, answer) = join(t).unwrap();
+            assert_eq!(answer, None);
+            wait_for(&conn, State::Connected);
+            joiners.push(conn);
+        }
+        let hosted = joined(&mut host, targets.len());
+        for (i, (h, j)) in hosted.iter().zip(&joiners).enumerate() {
+            h.send(format!("welcome {i}").as_bytes());
+            assert_eq!(recv(j), format!("welcome {i}").into_bytes());
+        }
     }
 
     #[test]
@@ -651,56 +855,31 @@ mod tests {
         let port = free_port();
         let public: IpAddr = "203.0.113.7".parse().unwrap();
         let mut host = Host::with_options(HostOptions { port, public_ip: Some(public) }).unwrap();
-        let invite = host.invite().unwrap();
-        let offer = Description::from_code(&invite.code).unwrap();
+        let offer = Description::from_code(host.code()).unwrap();
         let first = &offer.candidates[0];
         assert_eq!((first.address.clone(), first.port), (Address::Ip(public), port));
+        assert_eq!(host.addresses()[0], SocketAddr::new(public, port));
         assert!(offer.candidates.iter().all(|c| c.port == port));
-        let (joined, answer) = join(&invite.code).unwrap();
-        let hosted = host.accept(invite.id, &answer).unwrap();
-        wait_for(&hosted, State::Connected);
-        wait_for(&joined, State::Connected);
+        let (joiner, _) = join(host.code()).unwrap();
+        let hosted = joined(&mut host, 1).remove(0);
+        wait_for(&joiner, State::Connected);
         hosted.send(b"through a fixed port");
-        assert_eq!(recv(&joined), b"through a fixed port");
+        assert_eq!(recv(&joiner), b"through a fixed port");
     }
 
     #[test]
     #[ignore = "opens real UDP sockets"]
-    fn one_fixed_port_serves_three_joiners() {
-        let port = free_port();
-        let mut host = Host::with_options(HostOptions { port, public_ip: None }).unwrap();
-        let invites: Vec<Invite> = (0..3).map(|_| host.invite().unwrap()).collect();
-        let codes: Vec<Description> = invites.iter().map(|i| Description::from_code(&i.code).unwrap()).collect();
-        assert!(codes.iter().all(|d| d.candidates.iter().all(|c| c.port == port)));
-        assert!(codes[0].ufrag != codes[1].ufrag && codes[0].fingerprint != codes[1].fingerprint);
-        let joined: Vec<(Conn, String)> = invites.iter().map(|i| join(&i.code).unwrap()).collect();
-        let hosted: Vec<Conn> =
-            invites.iter().rev().zip(joined.iter().rev()).map(|(i, (_, answer))| host.accept(i.id, answer).unwrap()).collect();
-        let hosted: Vec<Conn> = hosted.into_iter().rev().collect();
-        for (h, (j, _)) in hosted.iter().zip(&joined) {
-            wait_for(h, State::Connected);
-            wait_for(j, State::Connected);
+    fn a_wrong_fingerprint_in_the_code_is_refused() {
+        let mut host = Host::new().unwrap();
+        let mut d = Description::from_code(host.code()).unwrap();
+        d.fingerprint[0] ^= 1;
+        let (joiner, _) = join(&d.to_code()).unwrap();
+        let until = Instant::now() + Duration::from_secs(15);
+        while !matches!(joiner.state(), State::Closed(_)) {
+            assert!(Instant::now() < until, "a forged host was accepted");
+            thread::sleep(Duration::from_millis(5));
         }
-        for round in 0..50u32 {
-            for (k, (h, (j, _))) in hosted.iter().zip(&joined).enumerate() {
-                h.send(format!("to {k} #{round}").as_bytes());
-                j.send(format!("from {k} #{round}").as_bytes());
-            }
-        }
-        for round in 0..50u32 {
-            for (k, (h, (j, _))) in hosted.iter().zip(&joined).enumerate() {
-                assert_eq!(recv(j), format!("to {k} #{round}").into_bytes());
-                assert_eq!(recv(h), format!("from {k} #{round}").into_bytes());
-            }
-        }
-        let mut hosted = hosted;
-        drop(hosted.remove(1));
-        wait_for(&joined[1].0, State::Closed("the connection was closed".into()));
-        hosted[1].send(b"still here");
-        assert_eq!(recv(&joined[2].0), b"still here");
-        drop(host);
-        hosted[0].send(b"after the host object is gone");
-        assert_eq!(recv(&joined[0].0), b"after the host object is gone");
+        assert!(host.poll_joined().is_none());
     }
 
     #[test]
@@ -715,14 +894,15 @@ mod tests {
         let mut links: BTreeMap<LinkId, Conn> = BTreeMap::new();
         let mut joiners = Vec::new();
         for k in 0..3u32 {
-            let invite = host.invite().unwrap();
-            let (conn, answer) = join(&invite.code).unwrap();
-            let link = k + 1;
-            links.insert(link, host.accept(invite.id, &answer).unwrap());
-            room.connect(link);
+            let (conn, _) = join(host.code()).unwrap();
             let mut conns = BTreeMap::new();
             conns.insert(HOST_LINK, conn);
             joiners.push((Room::join(&format!("J{k}"), &cfg), conns));
+        }
+        for (k, conn) in joined(&mut host, 3).into_iter().enumerate() {
+            let link = k as LinkId + 1;
+            links.insert(link, conn);
+            room.connect(link);
         }
         let step = |room: &mut Room, links: &mut BTreeMap<LinkId, Conn>, joiners: &mut Vec<(Room, BTreeMap<LinkId, Conn>)>, dt: f64| {
             room.tick(dt);
@@ -777,9 +957,8 @@ mod tests {
         use riceltris_core::board::TOTAL_HEIGHT;
         use riceltris_core::{ActionEvent, Config, GameAction};
         let mut host = Host::new().unwrap();
-        let invite = host.invite().unwrap();
-        let (jc, answer) = join(&invite.code).unwrap();
-        let hc = host.accept(invite.id, &answer).unwrap();
+        let (jc, _) = join(host.code()).unwrap();
+        let hc = joined(&mut host, 1).remove(0);
         let cfg = Config::default();
         let (mut hm, mut jm) = (Match::host("Host", &cfg, 9, crate::protocol::Passthrough::Full), Match::join("Joiner", &cfg));
         let until = Instant::now() + Duration::from_secs(20);

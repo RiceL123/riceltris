@@ -345,7 +345,7 @@ impl App {
 
     fn online_wants(&self, ev: &KeyEvent) -> bool {
         let Some(o) = &self.online else { return false };
-        if o.typing.is_some() {
+        if o.chatting {
             return true;
         }
         let down = matches!(ev.kind, KeyEventKind::Press | KeyEventKind::Repeat);
@@ -361,7 +361,7 @@ impl App {
             return;
         }
         let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
-        if o.typing.is_some() {
+        if o.chatting {
             match ev.code {
                 KeyCode::Esc => o.cancel_typing(),
                 KeyCode::Enter => o.submit(),
@@ -570,7 +570,7 @@ impl App {
         self.emu.expire(Instant::now(), &mut out);
         for (name, o) in out {
             if self.menu.is_none()
-                && self.online.as_ref().is_none_or(|o| o.typing.is_none())
+                && self.online.as_ref().is_none_or(|o| !o.chatting)
                 && let Some(action) = self.settings.key_action(&name)
             {
                 self.emulated(format!("k:{name}"), action, o);

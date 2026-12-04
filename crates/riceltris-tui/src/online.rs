@@ -3,7 +3,8 @@ use std::io::Write;
 use std::time::Instant;
 
 use riceltris_core::{ClearInfo, Config, Game, GameEvent};
-use riceltris_net::native::{self, Conn, Host, HostOptions, Invite};
+use riceltris_net::code;
+use riceltris_net::native::{self, Conn, Host, HostOptions};
 use riceltris_net::protocol::{HOST_LINK, LinkId, MAX_CHAT_CHARS, Mode, Passthrough, PlayerId, Room, RoomPhase};
 
 pub const CODE_MAX_CHARS: usize = 1024;
@@ -31,7 +32,6 @@ pub struct Lobby {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
-    Invite,
     Mode,
     FirstTo,
     Passthrough,
@@ -41,21 +41,15 @@ pub enum Row {
     Player(PlayerId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Typing {
-    Chat,
-    Answer,
-}
-
 pub struct Online {
     pub room: Room,
     host: Option<Host>,
     conns: BTreeMap<LinkId, Conn>,
     next_link: LinkId,
-    pub invite: Option<Invite>,
     pub answer: Option<String>,
+    pub unverified: bool,
     pub input: String,
-    pub typing: Option<Typing>,
+    pub chatting: bool,
     pub sel: usize,
     pub error: Option<String>,
     pub copied: bool,
@@ -117,20 +111,23 @@ impl Lobby {
                 return None;
             }
         };
-        Some(Online::new(Room::host(name, config, seed, passthrough), Some(host), BTreeMap::new(), None))
+        let mut o = Online::new(Room::host(name, config, seed, passthrough), Some(host), BTreeMap::new(), None);
+        o.copy();
+        Some(o)
     }
 
     pub fn submit(&mut self, name: &str, config: &Config) -> Option<Online> {
-        let code = self.input.trim().to_string();
-        if code.is_empty() {
+        let target = self.input.trim().to_string();
+        if target.is_empty() {
             return None;
         }
-        match native::join(&code) {
+        match native::join(&target) {
             Ok((conn, answer)) => {
                 let mut conns = BTreeMap::new();
                 conns.insert(HOST_LINK, conn);
-                let mut o = Online::new(Room::join(name, config), None, conns, Some(answer.clone()));
-                o.copied = copy_to_clipboard(&answer);
+                let mut o = Online::new(Room::join(name, config), None, conns, answer);
+                o.unverified = !code::is_code(&target);
+                o.copy();
                 Some(o)
             }
             Err(e) => {
@@ -148,10 +145,10 @@ impl Online {
             host,
             conns,
             next_link: 1,
-            invite: None,
             answer,
+            unverified: false,
             input: String::new(),
-            typing: None,
+            chatting: false,
             sel: 0,
             error: None,
             copied: false,
@@ -168,8 +165,12 @@ impl Online {
         self.host.as_ref().map(|h| h.port())
     }
 
+    pub fn addresses(&self) -> Vec<String> {
+        self.host.as_ref().map_or_else(Vec::new, |h| h.addresses().iter().map(|a| a.to_string()).collect())
+    }
+
     pub fn panel(&self) -> bool {
-        self.room.closed().is_some() || !self.room.welcomed() || self.room.phase() != RoomPhase::Playing || self.invite.is_some()
+        self.room.closed().is_some() || !self.room.welcomed() || self.room.phase() != RoomPhase::Playing
     }
 
     pub fn rows(&self) -> Vec<Row> {
@@ -178,9 +179,7 @@ impl Online {
             return rows;
         }
         if self.is_host() {
-            let idle = self.room.phase() != RoomPhase::Playing;
-            rows.push(Row::Invite);
-            if idle {
+            if self.room.phase() != RoomPhase::Playing {
                 rows.push(Row::Mode);
                 if matches!(self.room.mode(), Mode::Knockout { .. }) {
                     rows.push(Row::FirstTo);
@@ -253,7 +252,6 @@ impl Online {
     pub fn activate(&mut self) {
         self.error = None;
         match self.selected() {
-            Some(Row::Invite) => self.new_invite(),
             Some(Row::Start) => {
                 if let Err(e) = self.room.start() {
                     self.error = Some(e);
@@ -272,77 +270,39 @@ impl Online {
         }
     }
 
-    fn new_invite(&mut self) {
-        let Some(host) = &mut self.host else { return };
-        if let Some(old) = self.invite.take() {
-            host.cancel(old.id);
-        }
-        match host.invite() {
-            Ok(inv) => {
-                self.copied = copy_to_clipboard(&inv.code);
-                self.invite = Some(inv);
-                self.input.clear();
-                self.typing = Some(Typing::Answer);
-            }
-            Err(e) => self.error = Some(e.to_string()),
-        }
-    }
-
     pub fn begin_chat(&mut self) {
         self.room.release_all();
         self.input.clear();
-        self.typing = Some(Typing::Chat);
+        self.chatting = true;
     }
 
     pub fn type_text(&mut self, text: &str) {
-        let limit = match self.typing {
-            Some(Typing::Chat) => MAX_CHAT_CHARS,
-            Some(Typing::Answer) => CODE_MAX_CHARS,
-            None => return,
-        };
-        let room = limit.saturating_sub(self.input.chars().count());
+        if !self.chatting {
+            return;
+        }
+        let room = MAX_CHAT_CHARS.saturating_sub(self.input.chars().count());
         self.input.extend(text.chars().filter(|c| !c.is_control()).take(room));
     }
 
     pub fn cancel_typing(&mut self) {
-        if self.typing == Some(Typing::Answer)
-            && let (Some(host), Some(inv)) = (&mut self.host, self.invite.take())
-        {
-            host.cancel(inv.id);
-        }
-        self.typing = None;
+        self.chatting = false;
         self.input.clear();
     }
 
     pub fn submit(&mut self) {
         let text = std::mem::take(&mut self.input);
-        match self.typing.take() {
-            Some(Typing::Chat) => self.room.chat(&text),
-            Some(Typing::Answer) => {
-                let (Some(host), Some(inv)) = (&mut self.host, self.invite.as_ref()) else { return };
-                match host.accept(inv.id, text.trim()) {
-                    Ok(conn) => {
-                        let link = self.next_link;
-                        self.next_link += 1;
-                        self.conns.insert(link, conn);
-                        self.room.connect(link);
-                        self.invite = None;
-                        self.error = None;
-                    }
-                    Err(e) => {
-                        self.error = Some(e.to_string());
-                        self.input = text;
-                        self.typing = Some(Typing::Answer);
-                    }
-                }
-            }
-            None => {}
+        if std::mem::take(&mut self.chatting) {
+            self.room.chat(&text);
         }
     }
 
+    pub fn room_code(&self) -> Option<&str> {
+        self.host.as_ref().map(|h| h.code())
+    }
+
     pub fn shown_code(&self) -> Option<&str> {
-        match (&self.invite, &self.answer) {
-            (Some(inv), _) => Some(&inv.code),
+        match (self.room_code(), &self.answer) {
+            (Some(code), _) => Some(code),
             (None, Some(a)) if !self.room.welcomed() => Some(a),
             _ => None,
         }
@@ -359,6 +319,12 @@ impl Online {
     }
 
     pub fn step(&mut self, dt: f64) {
+        while let Some(conn) = self.host.as_mut().and_then(Host::poll_joined) {
+            let link = self.next_link;
+            self.next_link += 1;
+            self.conns.insert(link, conn);
+            self.room.connect(link);
+        }
         native::pump_room(&mut self.conns, &mut self.room);
         self.room.tick(dt);
         native::pump_room(&mut self.conns, &mut self.room);

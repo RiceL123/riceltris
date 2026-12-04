@@ -8,7 +8,7 @@ use riceltris_core::{EXPORT_HEIGHT, GameState, SHOWN_ABOVE, WIDTH};
 use riceltris_net::protocol::{ChatLine, Mode, PlayerId, RoomPhase};
 
 use super::{DIM, FIELD_BG, GOLD, Px, RED, blend, cell_color, render_cells, rgb, stat};
-use crate::online::{Online, Row, Typing};
+use crate::online::{Online, Row};
 
 const ACCENT: Color = Color::Rgb(120, 220, 170);
 const TEAM_COLORS: [Color; 4] =
@@ -147,7 +147,7 @@ pub fn draw_chat(f: &mut Frame, o: &Online, area: Rect) {
         return;
     }
     let width = area.width.saturating_sub(2) as usize;
-    let typing = o.typing == Some(Typing::Chat);
+    let typing = o.chatting;
     let room_for = area.height.saturating_sub(3) as usize;
     let mut lines: Vec<Line> = Vec::new();
     let mut used = 0;
@@ -282,12 +282,19 @@ pub fn draw_panel(f: &mut Frame, o: &Online) {
             lines.extend(code_lines(code, text_w));
             lines.push(Line::raw(""));
         }
-        let msg = if o.connecting() > 0 { "waiting for the host to enter your code…" } else { "connected, joining the room…" };
+        let msg = match (o.connecting() > 0, o.answer.is_some()) {
+            (true, true) => "waiting for the host to enter your code…",
+            (true, false) => "connecting to the host…",
+            (false, _) => "connected, joining the room…",
+        };
         lines.push(Line::from(msg).fg(DIM).italic());
+        if o.unverified {
+            lines.push(Line::from("joining by address: the host's identity is not checked (a room code checks it)").fg(DIM));
+        }
         if o.copied {
             lines.push(Line::from("(also sent to your clipboard if this terminal allows it; otherwise select it)").fg(DIM));
         }
-        hint = "Tab copy code  ·  Esc menu".into();
+        hint = if o.answer.is_some() { "Tab copy code  ·  Esc menu" } else { "Esc menu" }.into();
     } else {
         let host_name = room.player_name(0);
         let phase = match room.phase() {
@@ -300,8 +307,23 @@ pub fn draw_panel(f: &mut Frame, o: &Online) {
             Span::styled(format!("{host_name}'s room"), Style::new().fg(Color::White).bold()),
             Span::styled(format!("  ·  {}  ·  garbage {}  ·  {phase}", room.mode().name(), room.passthrough().name()), Style::new().fg(DIM)),
         ]));
-        if let Some(port) = o.port() {
-            lines.push(Line::from(format!("UDP port {port}; forward it on your router to let players in over the internet")).fg(DIM));
+        if o.unverified {
+            lines.push(Line::from("joined by address: the host's identity was not checked").fg(DIM));
+        }
+        if let Some(code) = o.room_code() {
+            lines.push(Line::raw(""));
+            lines.push(Line::from("Room code: anyone who pastes it joins, no reply needed").fg(Color::White));
+            lines.extend(code_lines(code, text_w));
+            lines.push(Line::from(vec![
+                Span::styled("or join by address  ", Style::new().fg(DIM)),
+                Span::styled(o.addresses().join("  "), Style::new().fg(ACCENT)),
+            ]));
+            if let Some(port) = o.port() {
+                lines.push(Line::from(format!("forward UDP port {port} on your router to let players in over the internet")).fg(DIM));
+            }
+            if o.copied {
+                lines.push(Line::from("(the code was also sent to your clipboard if this terminal allows it; Tab sends it again)").fg(DIM));
+            }
         }
         if matches!(room.phase(), RoomPhase::RoundOver | RoomPhase::Finished) {
             lines.push(Line::raw(""));
@@ -315,7 +337,6 @@ pub fn draw_panel(f: &mut Frame, o: &Online) {
         for &row in rows.iter().filter(|r| !matches!(r, Row::Player(_))) {
             let s = sel == Some(row);
             lines.push(match row {
-                Row::Invite => row_line(s, "Invite a player", String::new(), "makes a code for one more player"),
                 Row::Mode => row_line(s, "Mode", format!("◀ {} ▶", room.mode().name()), room.mode().about()),
                 Row::FirstTo => match room.mode() {
                     Mode::Knockout { first_to } => row_line(s, "Match length", format!("◀ first to {first_to} ▶"), "games a player must win to advance"),
@@ -371,39 +392,22 @@ pub fn draw_panel(f: &mut Frame, o: &Online) {
             let line = Line::from(spans);
             lines.push(if s { line.style(Style::new().bg(SELECTED_BG)) } else { line });
         }
-        if let Some(inv) = &o.invite {
-            lines.push(Line::raw(""));
-            lines.push(Line::from("1. Send this code to the new player:").fg(Color::White));
-            lines.extend(code_lines(&inv.code, text_w));
-            lines.push(Line::from("2. Paste the code they send back, then Enter:").fg(Color::White));
-            if o.typing == Some(Typing::Answer) {
-                let shown = format!("{}▏", o.input);
-                let chars: Vec<char> = shown.chars().collect();
-                for c in chars.chunks(text_w.max(10)) {
-                    lines.push(Line::from(c.iter().collect::<String>()).style(Style::new().bg(SELECTED_BG)));
-                }
-            }
-            if o.copied {
-                lines.push(Line::from("(also sent to your clipboard if this terminal allows it; otherwise select it)").fg(DIM));
-            }
-        }
         let chat: Vec<Line> = room.chat_log().collect::<Vec<_>>().into_iter().rev().take(6).rev().map(|l| chat_line(o, l)).collect();
-        if !chat.is_empty() || o.typing == Some(Typing::Chat) {
+        if !chat.is_empty() || o.chatting {
             lines.push(Line::raw(""));
             lines.push(Line::from("CHAT").fg(DIM).bold());
             lines.extend(chat);
-            if o.typing == Some(Typing::Chat) {
+            if o.chatting {
                 lines.push(input_line(o, text_w));
             }
         }
-        hint = match o.typing {
-            Some(Typing::Answer) => "Enter connect  ·  Tab copy code  ·  Ctrl+U clear  ·  Esc cancel".into(),
-            Some(Typing::Chat) => "Enter send  ·  Esc cancel".into(),
-            None if o.is_host() => {
-                let team = if matches!(room.mode(), Mode::Teams { .. }) { "  ·  ←→ team" } else { "" };
-                format!("↑↓ choose  ·  Enter  ·  ←→ change{team}  ·  Del remove player  ·  T chat  ·  Esc menu")
-            }
-            None => "↑↓ choose  ·  Enter  ·  T chat  ·  Esc menu".into(),
+        hint = if o.chatting {
+            "Enter send  ·  Esc cancel".into()
+        } else if o.is_host() {
+            let team = if matches!(room.mode(), Mode::Teams { .. }) { "  ·  ←→ team" } else { "" };
+            format!("↑↓ choose  ·  Enter  ·  ←→ change{team}  ·  Del remove player  ·  Tab copy code  ·  T chat  ·  Esc menu")
+        } else {
+            "↑↓ choose  ·  Enter  ·  T chat  ·  Esc menu".into()
         };
     }
     if let Some(e) = &o.error {

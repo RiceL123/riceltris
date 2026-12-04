@@ -224,7 +224,7 @@ pub fn code_from_sdp(sdp: &str, address: &str) -> String {
 #[wasm_bindgen]
 pub fn sdp_from_code(code_text: &str) -> String {
     match code::Description::from_code(code_text.trim()) {
-        Ok(d) => json!({ "sdp": d.to_sdp(), "offer": d.is_offer() }),
+        Ok(d) => json!({ "sdp": d.to_sdp(), "offer": d.is_offer(), "lite": d.lite }),
         Err(e) => json!({ "error": e.to_string() }),
     }
     .to_string()

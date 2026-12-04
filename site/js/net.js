@@ -16,6 +16,7 @@ export class Net {
     this.joinCode = "";
     this.joining = false;
     this.answerCode = "";
+    this.lite = false;
     this.error = "";
     this.chatDraft = "";
     this.lastClosed = "";
@@ -90,7 +91,13 @@ export class Net {
     const peer = new Peer();
     this.peers.set(HOST_LINK, peer);
     this.joining = true;
+    this.lite = !!d.lite;
     try {
+      if (d.lite) {
+        await peer.joinRoom(d.sdp);
+        this.refresh();
+        return;
+      }
       const sdp = await peer.answer(d.sdp);
       const r = JSON.parse(w.code_from_sdp(sdp, this.app.settings.address || ""));
       this.answerCode = r.code || "";
@@ -112,6 +119,7 @@ export class Net {
     this.room = null;
     this.info = null;
     this.joining = false;
+    this.lite = false;
     this.answerCode = "";
     this.app.feed = this.app.solo;
     this.hideOverlay();
@@ -134,7 +142,7 @@ export class Net {
         }
       }
       for (const msg of peer.take()) room.receive(link, msg);
-      if (peer.state === "closed" && peer.opened) {
+      if (peer.state === "closed" && (peer.opened || peer.lite)) {
         room.disconnect(link, peer.error);
         this.peers.delete(link);
         this.invites = this.invites.filter((i) => i.link !== link);
@@ -254,7 +262,7 @@ export class Net {
 
   page(el, box, btn, seg, row) {
     const s = this.app.settings;
-    const out = [el("h1", {}, "lan"), el("p", { class: "lede" }, "Play friends on the same network, a VPN (WireGuard, Tailscale) or through a forwarded port. No server: the host sends each player an invite code and pastes back the code they reply with. Up to 8 players.")];
+    const out = [el("h1", {}, "lan"), el("p", { class: "lede" }, "Play friends on the same network, a VPN (WireGuard, Tailscale) or through a forwarded port. No server. A desktop or terminal host shows one room code: paste it and you're in. A room hosted here sends each player an invite code and pastes back the code they reply with. Up to 8 players.")];
     if (this.lastClosed && !this.room) out.push(el("p", { class: "bad" }, `room closed: ${this.lastClosed}`));
     const field = (value, placeholder, onchange, attrs = {}) => el("input", {
       type: "text", value, placeholder, "data-key": attrs.key || placeholder,
@@ -275,6 +283,13 @@ export class Net {
     }
     const info = this.info || {};
     const host = info.host;
+    if (!host && !info.welcomed && this.lite) {
+      out.push(box("joining",
+        el("p", { class: "muted" }, "connecting to the host…"),
+        el("div", { class: "bar" }, btn("cancel", () => { this.leave(); this.refresh(); }, "danger")),
+        this.error ? el("p", { class: "bad" }, this.error) : null));
+      return out;
+    }
     if (!host && !info.welcomed) {
       out.push(box("joining",
         el("p", { style: "margin:0 0 6px" }, "2  send this reply code back to the host:"),

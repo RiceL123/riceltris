@@ -17,8 +17,11 @@ export class Peer {
     };
     this.dc.onclose = () => this.close("the connection was closed");
     this.dc.onmessage = (e) => this.inbox.push(String(e.data));
+    this.lite = false;
     this.pc.onconnectionstatechange = () => {
-      if (this.pc.connectionState === "failed" && this.opened) this.close("the connection failed");
+      if (this.pc.connectionState !== "failed") return;
+      if (this.opened) this.close("the connection failed");
+      else if (this.lite) this.close("could not reach the host; check the network and the code");
     };
   }
 
@@ -42,6 +45,12 @@ export class Peer {
     await this.pc.setLocalDescription(await this.pc.createAnswer());
     await this.gathered();
     return this.pc.localDescription.sdp;
+  }
+
+  async joinRoom(offerSdp) {
+    this.lite = true;
+    await this.pc.setRemoteDescription({ type: "offer", sdp: offerSdp });
+    await this.pc.setLocalDescription(await this.pc.createAnswer());
   }
 
   async accept(answerSdp) {
