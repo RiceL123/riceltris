@@ -3,23 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0d12">
+<meta name="theme-color" content="#121316">
 <meta name="description" content="riceltris: a falling-block puzzle game. Sprint, cheese race, zen, versus Cold Clear, and LAN play with friends.">
 <title>riceltris</title>
-<link rel="preload" href="fonts/JetBrainsMono.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="fonts/BarlowCondensed-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Barlow-Medium.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/JetBrainsMono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header id="top">
-  <a id="logo" href="#play" aria-label="riceltris"><span class="mark">▄█▄</span> riceltris</a>
+  <a id="logo" href="#play" aria-label="riceltris">
+    <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <span class="word">RICELTRIS</span>
+    <span class="build" id="build"></span>
+  </a>
   <nav id="nav"></nav>
-  <button id="resume" class="accent" hidden>[ resume ]</button>
+  <button id="resume" class="btn primary" hidden>Resume</button>
 </header>
 <main id="page"></main>
 <div id="stage" hidden>
   <canvas id="screen"></canvas>
   <div id="touch" hidden></div>
-  <button id="menu-button" title="Menu (Esc)">[ menu ]</button>
+  <div id="stage-bar">
+    <button id="settings-button" class="chip-btn" title="Settings (Tab)"><span>Settings</span><kbd>Tab</kbd></button>
+    <button id="menu-button" class="chip-btn" title="Menu (Esc)"><span>Menu</span><kbd>Esc</kbd></button>
+  </div>
+  <aside id="drawer" hidden></aside>
 </div>
 <script src="rtc.js"></script>
 <script type="module" src="js/main.js"></script>

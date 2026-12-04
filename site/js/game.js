@@ -1,10 +1,12 @@
 import { drawBlock, drawPiece } from "./blocks.js";
 
 const C = {
-  bg: "#0b0d12", panel: "#10131a", line: "#2a3142", text: "#d6d9e0", dim: "#7a8296", faint: "#3a4152",
-  accent: "#ffb547", good: "#62d468", bad: "#ef4f62", orange: "#f5a03c", purple: "#b95adc", cyan: "#50dce6",
-  field: "#0e1117",
+  bg: "#0d0e10", panel: "#17181b", line: "#33363d", tick: "#8a8d95", text: "#ecebe6", dim: "#80838b", faint: "#2c2f35",
+  accent: "#ffe100", ink: "#121316", good: "#4fd27a", bad: "#f0503c", orange: "#ff9f3a", purple: "#c06ae6", cyan: "#3fd0e0",
+  field: "#08090a",
 };
+const DISPLAY = '"Barlow Condensed", "Arial Narrow", sans-serif';
+const MONO = '"JetBrains Mono", monospace';
 const FLASH_MS = 150;
 const CALLOUT_MS = 1600;
 const IDLE_REDRAW_MS = 100;
@@ -173,22 +175,59 @@ export class GameScreen {
       ctx.fillRect(ox + col * cw, oy + row * ch, s.length * cw, ch);
     }
     ctx.fillStyle = color;
-    ctx.font = `${opts.bold ? 700 : 500} ${(cw / 0.6) * (opts.scale || 1)}px "JetBrains Mono", monospace`;
+    const size = (cw / 0.6) * (opts.scale || 1);
+    ctx.font = opts.display ? `${opts.bold ? 700 : 600} ${size * 1.12}px ${DISPLAY}` : `${opts.bold ? 700 : 500} ${size}px ${MONO}`;
+    ctx.letterSpacing = opts.display ? `${Math.round(size * 0.08)}px` : "0px";
     ctx.textBaseline = "middle";
     ctx.textAlign = opts.align || "left";
     ctx.fillText(s, ox + col * cw, oy + row * ch + ch / 2);
   }
 
-  box(col, row, w, h, title, color = C.line, titleColor = C.dim) {
-    const top = "┌" + "─".repeat(w - 2) + "┐";
-    const bottom = "└" + "─".repeat(w - 2) + "┘";
-    this.text(col, row, top, color);
-    for (let r = 1; r < h - 1; r++) {
-      this.text(col, row + r, "│", color);
-      this.text(col + w - 1, row + r, "│", color);
-    }
-    this.text(col, row + h - 1, bottom, color);
-    if (title) this.text(col + 2, row, ` ${title} `, titleColor, { bold: true, bg: C.bg });
+  tag(x, y, label, bg, fg, align = "left") {
+    const ctx = this.ctx;
+    const { cw, ch } = this.L;
+    const size = (cw / 0.6) * 0.95;
+    ctx.font = `700 ${size}px ${DISPLAY}`;
+    ctx.letterSpacing = `${Math.round(size * 0.12)}px`;
+    const w = ctx.measureText(label).width + cw * 1.6;
+    const h = ch * 0.78;
+    const left = align === "center" ? x - w / 2 : x;
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.moveTo(left, y - h / 2);
+    ctx.lineTo(left + w, y - h / 2);
+    ctx.lineTo(left + w - h * 0.35, y + h / 2);
+    ctx.lineTo(left, y + h / 2);
+    ctx.fill();
+    ctx.fillStyle = fg;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillText(label, left + cw * 0.6, y + 1);
+    return w;
+  }
+
+  frame(x, y, w, h) {
+    const ctx = this.ctx;
+    const t = Math.max(5, this.L.cw * 1.1);
+    ctx.strokeStyle = C.line;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w), Math.round(h));
+    ctx.fillStyle = C.tick;
+    const X = Math.round(x), Y = Math.round(y), R = Math.round(x + w), B = Math.round(y + h);
+    ctx.fillRect(R - t + 1, Y, t, 2);
+    ctx.fillRect(R - 1, Y, 2, t);
+    ctx.fillRect(X, B - 1, t, 2);
+    ctx.fillRect(X, B - t + 1, 2, t);
+  }
+
+  box(col, row, w, h, title) {
+    const { cw, ch, ox, oy } = this.L;
+    const x = ox + col * cw + cw / 2;
+    const y = oy + row * ch + ch / 2;
+    this.ctx.fillStyle = C.panel;
+    this.ctx.fillRect(x, y, (w - 1) * cw, (h - 1) * ch);
+    this.frame(x, y, (w - 1) * cw, (h - 1) * ch);
+    if (title) this.tag(x - 1, y, title, C.text, C.ink);
   }
 
   renderStats() {
@@ -300,19 +339,19 @@ export class GameScreen {
       ctx.fillStyle = `rgba(255,255,255,${k * k})`;
       for (const r of rows) ctx.fillRect(x0, y0 + r * cell, W * cell, cell);
     }
-    const frameTop = row + above - 1;
     const wcols = W * 2 + 2;
     const title = bot || this.app.feed.title(s);
-    this.text(col, frameTop, "┌" + "─".repeat(wcols - 2) + "┐", C.line);
-    for (let r = row + above; r < row + H; r++) {
-      this.text(col, r, "│", C.line);
-      this.text(col + wcols - 1, r, "│", C.line);
-    }
-    const bottom = row + H;
-    const label = ` ${title} `;
-    const left = Math.max(1, Math.floor((wcols - 2 - label.length) / 2));
-    this.text(col, bottom, "└" + "─".repeat(wcols - 2) + "┘", C.line);
-    this.text(col + 1 + left, bottom, label, bot ? C.accent : C.dim, { bold: true, bg: C.bg });
+    const fy = y0 + above * cell;
+    const fh = (H - above) * cell;
+    ctx.fillStyle = "#4a4d55";
+    ctx.fillRect(x0 - 2, fy, 2, fh + 2);
+    ctx.fillRect(x0 + W * cell, fy, 2, fh + 2);
+    ctx.fillStyle = bot ? C.accent : C.text;
+    ctx.fillRect(x0 - 2, fy + fh, W * cell + 4, 3);
+    ctx.fillStyle = C.tick;
+    ctx.fillRect(x0 - 2, fy - 1, cw, 1);
+    ctx.fillRect(x0 + W * cell + 2 - cw, fy - 1, cw, 1);
+    this.tag(x0 + (W * cell) / 2, oy + (row + H) * ch + ch * 0.62, String(title).toUpperCase(), bot ? C.accent : C.text, C.ink, "center");
     return { col, row: row + above, w: wcols, h: H - above, x: x0, y: y0 + above * cell, cell };
   }
 
@@ -339,11 +378,11 @@ export class GameScreen {
       for (const r of rows) ctx.fillRect(x0, y0 + r * cell, W * cell, cell);
     }
     const hRows = ((H - above) * cell) / ch;
-    this.box(col, row, W + 2, Math.ceil(hRows) + 2, null);
+    this.frame(x0 - 2, y0 + above * cell - 2, W * cell + 3, (H - above) * cell + 3);
     const dead = o.stats.state === "top_out" || o.alive === false;
     const teamMark = o.team !== undefined && this.app.net.info?.mode?.kind === "teams" ? `T${o.team + 1} ` : "";
-    this.text(col + 1, row, ` ${teamMark}${o.name}`.slice(0, W), dead ? C.bad : C.accent, { bold: true, bg: C.bg });
-    if (dead) this.text(col + 1 + W / 2, row + hRows / 2 + 0.5, "K.O.", C.bad, { align: "center", bold: true });
+    this.tag(x0 - 2, y0 + above * cell - ch * 0.45, `${teamMark}${o.name}`.slice(0, W).toUpperCase(), dead ? C.bad : C.accent, C.ink);
+    if (dead) this.text(col + 1 + W / 2, row + hRows / 2 + 0.5, "K.O.", C.bad, { align: "center", bold: true, display: true, scale: 1.4 });
     if (o.stats.pending) {
       const h = Math.min(o.stats.pending * cell, (H - above) * cell);
       ctx.fillStyle = C.bad;
@@ -364,7 +403,7 @@ export class GameScreen {
     if (age >= CALLOUT_MS) return;
     const a = Math.min(1, (CALLOUT_MS - age) / 400);
     this.ctx.globalAlpha = a;
-    c.lines.forEach(([t, color], i) => this.text(col + w / 2, row + i, t, color, { align: "center", bold: true }));
+    c.lines.forEach(([t, color], i) => this.text(col + w / 2, row + i * 1.1, t, color, { align: "center", bold: true, display: true, scale: i === 0 ? 1.35 : 1.1 }));
     this.ctx.globalAlpha = 1;
   }
 
@@ -375,8 +414,12 @@ export class GameScreen {
         const c = col + i * 4;
         const lit = input.lit(action, now);
         const { cw, ch, ox, oy } = this.L;
-        this.ctx.fillStyle = lit ? ACTION_COLORS[action] : "#171b24";
+        this.ctx.fillStyle = lit ? ACTION_COLORS[action] : C.panel;
         this.ctx.fillRect(ox + c * cw, oy + (row + r) * ch + 1, cw * 3, ch - 2);
+        if (!lit) {
+          this.ctx.fillStyle = C.faint;
+          this.ctx.fillRect(ox + c * cw, oy + (row + r + 1) * ch - 3, cw * 3, 2);
+        }
         this.text(c + 1, row + r, glyph, lit ? C.bg : C.dim, { bold: true });
       });
     });
@@ -402,7 +445,7 @@ export class GameScreen {
     const r0 = Math.min(row, 24 - lines.length);
     this.statsArea = { col, row: r0, w: 17, h: lines.length, portrait: false };
     lines.forEach(([k, v, color], i) => {
-      this.text(col, r0 + i, k, C.dim);
+      this.text(col, r0 + i, k, C.dim, { display: true, scale: 0.85 });
       this.text(col + 16, r0 + i, v, color, { align: "right", bold: true });
     });
   }
@@ -411,12 +454,12 @@ export class GameScreen {
     const h = this.history;
     const b = this.oppHistory;
     const cur = (hist, idx) => (hist.length >= 3 ? hist[hist.length - 3 + idx] : 0);
-    this.text(col, row, `PPS ${cur(h, 1).toFixed(2)}`, C.dim, { bold: true });
-    this.text(col, row + 1, spark(h, 1, w, 1), "#8fa8ff");
+    this.text(col, row, `PPS ${cur(h, 1).toFixed(2)}`, C.dim, { display: true });
+    this.text(col, row + 1, spark(h, 1, w, 1), C.text);
     if (b.length) this.text(col, row + 2, spark(b, 1, w, 1), C.accent);
     const r = row + (b.length ? 4 : 3);
-    this.text(col, r, `APM ${cur(h, 2).toFixed(0)}`, C.dim, { bold: true });
-    this.text(col, r + 1, spark(h, 2, w, 10), "#8fa8ff");
+    this.text(col, r, `APM ${cur(h, 2).toFixed(0)}`, C.dim, { display: true });
+    this.text(col, r + 1, spark(h, 2, w, 10), C.text);
     if (b.length) this.text(col, r + 2, spark(b, 2, w, 10), C.accent);
   }
 
@@ -429,34 +472,50 @@ export class GameScreen {
       lines.push(["PACE", b.turn_based ? "turns" : `${b.bot_pps.toFixed(1)}/s`]);
     }
     lines.forEach(([k, v], i) => {
-      this.text(col, row + 15 + i, k, C.dim);
+      this.text(col, row + 15 + i, k, C.dim, { display: true, scale: 0.85 });
       this.text(col + 16, row + 15 + i, v, C.text, { align: "right", bold: true });
     });
     this.calloutText(col, row + 22, 16, callout, now);
   }
 
-  center(f, row, s, color, scale = 1) {
-    this.text(f.col + f.w / 2, f.row + row, s, color, { align: "center", bold: true, scale });
+  center(f, row, s, color, scale = 1, mono = false) {
+    this.text(f.col + f.w / 2, f.row + row, s, color, { align: "center", bold: true, scale, display: !mono });
+  }
+
+  banner(f, row, label, bg, fg) {
+    const { cw, ch, ox, oy } = this.L;
+    const ctx = this.ctx;
+    const y = oy + (f.row + row) * ch;
+    ctx.fillStyle = bg;
+    ctx.fillRect(f.x, y - ch * 0.9, f.cell * this.W, ch * 1.8);
+    ctx.fillStyle = C.ink;
+    ctx.globalAlpha = 0.25;
+    for (let x = f.x; x < f.x + f.cell * this.W; x += cw * 1.2) ctx.fillRect(x, y + ch * 0.9 - 3, cw * 0.6, 3);
+    ctx.globalAlpha = 1;
+    this.text(f.col + f.w / 2, f.row + row - 0.5, label, fg, { align: "center", bold: true, display: true, scale: 1.9 });
   }
 
   overlays(f, s, now, bot) {
     const mid = Math.floor(f.h / 2);
     const retry = this.app.touchOn ? "tap to retry" : "R to retry";
     const net = this.app.net?.room;
-    if (s.state === "countdown") this.center(f, mid - 1, String(s.countdown), C.text, 4);
-    else if (s.state === "playing" && now - this.goAt < 500) this.center(f, mid - 1, "GO", C.accent, 3);
+    if (!bot && this.app.paused() && (s.state === "playing" || s.state === "countdown")) {
+      this.banner(f, mid, "PAUSED", C.accent, C.ink);
+      this.center(f, mid + 2, "Tab or Esc to close settings", C.dim, 0.9);
+    } else if (s.state === "countdown") this.center(f, mid - 1, String(s.countdown), C.text, 5);
+    else if (s.state === "playing" && now - this.goAt < 500) this.banner(f, mid, "GO", C.accent, C.ink);
     else if (bot) {
-      if (s.state === "top_out") this.center(f, mid, "K.O.", C.bad, 2);
+      if (s.state === "top_out") this.banner(f, mid, "K.O.", C.bad, C.ink);
     } else if (s.state === "finished") {
-      if (this.opps.length) this.center(f, mid - 1, "YOU WIN", C.accent, 2);
+      if (this.opps.length) this.banner(f, mid - 1, "YOU WIN", C.accent, C.ink);
       else {
-        this.center(f, mid - 2, "CLEAR", C.good, 2);
-        this.center(f, mid, fmtTime(s.time_ms), C.text, 1.4);
-        if (s.cheese) this.center(f, mid + 1.5, `${s.pieces} blocks`, C.accent);
+        this.banner(f, mid - 2, "CLEAR", C.good, C.ink);
+        this.center(f, mid, fmtTime(s.time_ms), C.text, 1.4, true);
+        if (s.cheese) this.center(f, mid + 1.5, `${s.pieces} BLOCKS`, C.accent);
       }
       this.center(f, mid + 3, net ? "waiting for the next round" : retry, C.dim);
     } else if (s.state === "top_out") {
-      this.center(f, mid - 1, this.opps.length ? "K.O." : "TOP OUT", C.bad, 2);
+      this.banner(f, mid - 1, this.opps.length ? "K.O." : "TOP OUT", C.bad, C.ink);
       this.center(f, mid + 1, net ? "waiting for the next round" : retry, C.dim);
     }
   }

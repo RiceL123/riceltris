@@ -32,6 +32,7 @@ class App {
     this.pages = new Pages(this);
     this.touchButtons = new Map();
     this.fingers = new Map();
+    this.drawerOpen = false;
     this.last = performance.now();
   }
 
@@ -45,6 +46,7 @@ class App {
     this.buildTouch();
     document.getElementById("resume").onclick = () => this.resume();
     document.getElementById("menu-button").onclick = () => this.openMenu();
+    document.getElementById("settings-button").onclick = () => this.toggleDrawer();
     addEventListener("paste", (e) => this.pastedCode(e));
     const invite = location.hash.match(/^#join=(RT1-[A-Za-z0-9_-]+)/);
     const q = URL_MODES.indexOf(new URLSearchParams(location.search).get("mode") || "");
@@ -83,6 +85,7 @@ class App {
     const s = this.settings;
     this.session.set_handling(s.das, s.arr, s.sdf, SDF_INSTANT);
     this.session.set_bot(s.bot_turn_based, s.bot_pps, s.bot_think);
+    this.net?.room?.set_handling(s.das, s.arr, s.sdf, SDF_INSTANT);
   }
 
   set(key, value) {
@@ -131,16 +134,49 @@ class App {
     this.audio.unlock();
     this.playing = true;
     this.stage.hidden = false;
+    document.body.classList.add("in-game");
     document.getElementById("touch").hidden = !this.touchOn;
     this.screen.resize();
     this.screen.dirty = true;
     this.last = performance.now();
   }
 
+  openDrawer() {
+    if (this.drawerOpen) return;
+    this.input.releaseAll();
+    this.drawerOpen = true;
+    this.stage.classList.add("drawer-open");
+    document.getElementById("drawer").hidden = false;
+    this.pages.renderDrawer();
+    this.screen.dirty = true;
+  }
+
+  closeDrawer() {
+    if (!this.drawerOpen) return;
+    if (this.input.capture) this.input.capture.done(null);
+    this.drawerOpen = false;
+    this.stage.classList.remove("drawer-open");
+    document.getElementById("drawer").hidden = true;
+    document.activeElement?.blur();
+    this.screen.dirty = true;
+    this.last = performance.now();
+  }
+
+  toggleDrawer() {
+    if (this.drawerOpen) this.closeDrawer();
+    else this.openDrawer();
+  }
+
+  paused() {
+    return this.drawerOpen && !this.net.room && !this.session.in_replay();
+  }
+
   openMenu(page) {
+    this.closeDrawer();
     this.input.releaseAll();
     this.playing = false;
     this.stage.hidden = true;
+    document.body.classList.remove("in-game");
     this.pages.show(page || this.pages.current);
   }
 
@@ -205,6 +241,11 @@ class App {
         if (this.pages.current === "play" && n >= 1 && n <= MODES.length) this.start(n - 1);
         return;
       }
+      if (this.drawerOpen) {
+        if (e.code === "Escape" || (e.code === "Tab" && e.target.tagName !== "INPUT")) { this.closeDrawer(); e.preventDefault(); }
+        return;
+      }
+      if (e.code === "Tab" && !this.input.bound(e.code)) { this.openDrawer(); e.preventDefault(); return; }
       if (e.code === "Escape") {
         const watching = this.session.in_replay();
         if (watching) this.session.stop_replay();
@@ -266,8 +307,8 @@ class App {
       document.getElementById("touch").hidden = false;
       this.audio.unlock();
       for (const t of e.changedTouches) {
+        if (t.target.closest?.("#stage-bar, #drawer")) return;
         const action = hit(t.clientX, t.clientY);
-        if (!action && t.target.id === "menu-button") continue;
         if (!action && ["finished", "top_out"].includes(this.screen.stats.state) && !this.session.in_replay()) {
           this.input.touch("restart", true, t.identifier);
           this.input.touch("restart", false, t.identifier);
@@ -277,6 +318,7 @@ class App {
       e.preventDefault();
     }, { passive: false });
     stage.addEventListener("touchmove", (e) => {
+      if (e.target.closest?.("#drawer")) return;
       for (const t of e.changedTouches) {
         const action = hit(t.clientX, t.clientY);
         if (action !== this.fingers.get(t.identifier)) {
@@ -316,7 +358,7 @@ class App {
     if (document.hidden) return;
     this.input.pollPads(this.playing);
     if (this.net.room) this.net.tick(dt);
-    else if (this.playing) {
+    else if (this.playing && !this.paused()) {
       this.session.tick(dt);
       for (const msg of JSON.parse(this.session.bot_take_messages())) this.worker.postMessage(msg);
     }

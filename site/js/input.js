@@ -23,6 +23,10 @@ export class Input {
     return ACTION_ORDER.find((a) => (this.app.settings.keys[a] || []).includes(code));
   }
 
+  bound(code) {
+    return this.actionForKey(code) !== undefined;
+  }
+
   actionsForPad(name) {
     return ACTION_ORDER.filter((a) => (this.app.settings.pad[a] || []).includes(name));
   }
@@ -87,7 +91,7 @@ export class Input {
       this.app.toggleMenu();
       return;
     }
-    if (!playing) {
+    if (!playing || this.app.drawerOpen) {
       if (pressed) this.app.pages.padNav(name);
       return;
     }
