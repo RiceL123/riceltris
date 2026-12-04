@@ -45,10 +45,28 @@ class App {
     this.buildTouch();
     document.getElementById("resume").onclick = () => this.resume();
     document.getElementById("menu-button").onclick = () => this.openMenu();
+    addEventListener("paste", (e) => this.pastedCode(e));
+    const invite = location.hash.match(/^#join=(RT1-[A-Za-z0-9_-]+)/);
     const q = URL_MODES.indexOf(new URLSearchParams(location.search).get("mode") || "");
-    if (q >= 0) this.start(q);
+    if (invite) {
+      history.replaceState(null, "", location.pathname + location.search);
+      this.pages.show("lan");
+      this.net.join(invite[1]);
+    } else if (q >= 0) this.start(q);
     else this.pages.show("play");
     requestAnimationFrame((t) => this.frame(t));
+  }
+
+  pastedCode(e) {
+    if (this.playing || e.target.tagName === "INPUT") return;
+    const text = e.clipboardData?.getData("text") || "";
+    const m = text.match(/RT1-[A-Za-z0-9_-]+/);
+    if (!m) return;
+    e.preventDefault();
+    const waiting = this.net.room?.is_host() && this.net.invites.find((i) => !i.connected && !i.waiting && i.code);
+    if (waiting) this.net.accept(waiting, m[0]);
+    else if (!this.net.room) this.net.join(m[0]);
+    this.pages.show("lan");
   }
 
   startWorker() {

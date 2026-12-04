@@ -36,6 +36,10 @@ export function loadSettings() {
     console.warn("settings unreadable, using defaults", e);
   }
   const s = { ...structuredClone(DEFAULTS), ...saved };
+  if (!s.name) {
+    s.name = `player${Math.floor(100 + Math.random() * 900)}`;
+    saveSettings(s);
+  }
   s.keys = { ...structuredClone(DEFAULT_KEYS), ...(saved.keys || {}) };
   s.pad = { ...structuredClone(DEFAULT_PAD), ...(saved.pad || {}) };
   return s;

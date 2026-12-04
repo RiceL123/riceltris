@@ -2,6 +2,10 @@ import { Peer } from "./peer.js";
 import { RoomFeed } from "./feeds.js";
 import { SDF_INSTANT } from "./store.js";
 
+export function inviteLink(code) {
+  return `${location.origin}${location.pathname}#join=${code}`;
+}
+
 const HOST_LINK = 0;
 const MODES = [["Free for all", "ffa"], ["Teams", "teams"], ["Knockout", "knockout"]];
 
@@ -315,13 +319,14 @@ export class Net {
         kind === "knockout" ? row("First to", seg(["1", "2", "3", "5"], [1, 2, 3, 5].indexOf(info.mode.first_to), (i) => this.room.set_mode("knockout", [1, 2, 3, 5][i])), "wins per match") : null,
         row("Passthrough", seg(["Full", "Zero"], info.passthrough === "zero" ? 1 : 0, (i) => { this.room.set_passthrough(i); this.app.set("passthrough", i); }), "")));
       out.push(box("invites",
-        el("p", { class: "muted", style: "margin:0 0 8px" }, "One invite per player: send the code, paste their reply."),
+        el("p", { class: "muted", style: "margin:0 0 8px" }, "One invite per player: send the link, then paste their reply code anywhere on this page."),
         ...this.invites.filter((i) => !i.connected).map((inv) => {
           const ans = field(inv.answer, "their reply code (RT1-…)", (v) => { inv.answer = v; }, { style: "width:100%", key: `answer${inv.link}` });
           return el("div", { style: "margin:10px 0 16px" },
             el("p", { style: "margin:0 0 4px" }, `invite #${inv.link}  1  send this code:`),
             inv.code ? el("code", { class: "code" }, inv.code) : el("p", { class: "muted" }, "preparing…"),
-            el("div", { class: "bar" }, inv.code ? btn("copy", () => navigator.clipboard?.writeText(inv.code)) : null),
+            el("div", { class: "bar" }, inv.code ? btn("copy invite link", () => navigator.clipboard?.writeText(inviteLink(inv.code)), "accent") : null,
+              inv.code ? btn("copy code", () => navigator.clipboard?.writeText(inv.code)) : null),
             el("p", { style: "margin:10px 0 4px" }, "2  paste their reply:"), ans,
             el("div", { class: "bar" }, btn(inv.waiting ? "connecting…" : "connect", () => this.accept(inv, ans.value.trim()), "accent"),
               btn("drop", () => { inv.peer.close(); this.peers.delete(inv.link); this.invites = this.invites.filter((i) => i !== inv); this.refresh(); }, "danger")),
