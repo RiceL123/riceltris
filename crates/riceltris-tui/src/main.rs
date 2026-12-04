@@ -100,6 +100,7 @@ pub struct App {
     pub replay: Option<ReplayView>,
     pub replay_list: Option<ReplayList>,
     pub about: Option<u16>,
+    pub about_max: std::cell::Cell<u16>,
     pub scoring: bool,
     pub inputs: HashMap<GameAction, (bool, Instant)>,
     pub lobby: Option<online::Lobby>,
@@ -170,6 +171,7 @@ impl App {
             replay: None,
             replay_list: None,
             about: None,
+            about_max: std::cell::Cell::new(u16::MAX),
             scoring: false,
             inputs: HashMap::new(),
             lobby: None,
@@ -820,9 +822,14 @@ impl App {
         }
         if let Some(scroll) = &mut self.about {
             if down {
+                let max = self.about_max.get();
                 match ev.code {
                     KeyCode::Up => *scroll = scroll.saturating_sub(1),
-                    KeyCode::Down => *scroll += 1,
+                    KeyCode::Down => *scroll = scroll.saturating_add(1).min(max),
+                    KeyCode::PageUp => *scroll = scroll.saturating_sub(10),
+                    KeyCode::PageDown => *scroll = scroll.saturating_add(10).min(max),
+                    KeyCode::Home => *scroll = 0,
+                    KeyCode::End => *scroll = max,
                     KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.about = None,
                     _ => {}
                 }

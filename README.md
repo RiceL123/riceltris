@@ -77,5 +77,5 @@ Pushes to `main` redeploy the web build to GitHub Pages.
 ## License
 
 MIT. Cold Clear 2 is MIT OR Apache-2.0 (see `vendor/cold-clear-2`). Space
-Grotesk and JetBrains Mono are under the SIL Open Font License
-(`godot/fonts/OFL.txt`, `site/fonts/OFL.txt`).
+Grotesk, JetBrains Mono and Barlow are under the SIL Open Font License
+(`godot/fonts/OFL.txt`, `site/fonts/OFL-*.txt`).

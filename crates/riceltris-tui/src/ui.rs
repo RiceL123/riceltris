@@ -178,7 +178,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         draw_scoring(f);
     }
     if let Some(scroll) = app.about {
-        draw_about(f, scroll);
+        app.about_max.set(draw_about(f, scroll));
     }
     if let Some(list) = &app.replay_list {
         draw_replay_list(f, list);
@@ -380,7 +380,7 @@ fn draw_replay_bar(f: &mut Frame, r: &crate::ReplayView, area: Rect) {
     f.render_widget(Paragraph::new(line).centered(), r);
 }
 
-fn draw_about(f: &mut Frame, scroll: u16) {
+fn draw_about(f: &mut Frame, scroll: u16) -> u16 {
     use riceltris_core::about::{self, Credit};
     let accent = Color::Rgb(255, 181, 71);
     let credit = |c: &Credit| {
@@ -415,17 +415,18 @@ fn draw_about(f: &mut Frame, scroll: u16) {
     let w = 96.min(area.width);
     let h = (lines.len() as u16 + 3).min(area.height);
     let r = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
-    let max_scroll = (lines.len() as u16 + 3).saturating_sub(h);
+    let max_scroll = (lines.len() as u16 + 2).saturating_sub(h);
     f.render_widget(Clear, r);
     f.render_widget(
         Paragraph::new(lines).scroll((scroll.min(max_scroll), 0)).block(
             Block::bordered()
                 .border_style(Style::new().fg(Color::Rgb(90, 90, 120)))
                 .title(Span::styled(" ABOUT ", Style::new().fg(accent).bold()))
-                .title_bottom(Line::from(" ↑↓ scroll  ·  Esc back ").centered().fg(DIM)),
+                .title_bottom(Line::from(" ↑↓ PgUp PgDn scroll  ·  Esc back ").centered().fg(DIM)),
         ),
         r,
     );
+    max_scroll
 }
 
 fn draw_replay_list(f: &mut Frame, list: &crate::ReplayList) {
