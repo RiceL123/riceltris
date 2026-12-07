@@ -122,6 +122,9 @@ var net_seen_phase := ""
 var _hud: CanvasLayer
 var _chips: HBoxContainer
 var _finish: HBoxContainer
+var _vod: HBoxContainer
+var _practice_chip: Button
+var _back_chip: Button
 var last_replay := ""
 var _danger := false
 var brush := 8
@@ -209,6 +212,15 @@ func _build_hud() -> void:
 		b.focus_mode = Control.FOCUS_NONE
 		_finish.add_child(b)
 	_hud.add_child(_finish)
+	_vod = HBoxContainer.new()
+	_vod.add_theme_constant_override("separation", 8)
+	_vod.visible = false
+	_practice_chip = Pages.chip("Practice from here", "Z", practice, true)
+	_back_chip = Pages.chip("Back to replay", "Esc", back_to_replay, true)
+	for b in [_practice_chip, _back_chip]:
+		b.focus_mode = Control.FOCUS_NONE
+		_vod.add_child(b)
+	_hud.add_child(_vod)
 	_refresh_chips()
 
 
@@ -234,10 +246,13 @@ func _place_chips() -> void:
 	var fw := _finish.get_combined_minimum_size()
 	_finish.size = fw
 	_finish.position = Vector2((_stage().x - fw.x) / 2.0, vp.y - 18 - fw.y)
+	var vw := _vod.get_combined_minimum_size()
+	_vod.size = vw
+	_vod.position = Vector2(_stage().x - 18 - vw.x, vp.y - 18 - vw.y)
 
 
 func can_watch_last() -> bool:
-	return last_replay != "" and not net.get("active", false) and not game.in_replay() \
+	return last_replay != "" and not net.get("active", false) and not game.in_replay() and not game.in_practice() \
 		and stats.get("state", "") in ["finished", "top_out"]
 
 
@@ -256,6 +271,34 @@ func _sync_finish() -> void:
 	if _finish.visible != show:
 		_finish.visible = show
 		_place_chips()
+	var replay: bool = game.in_replay() and not pages.is_open()
+	var drill: bool = game.in_practice() and not pages.is_open()
+	if _vod.visible != (replay or drill) or _practice_chip.visible != replay or _back_chip.visible != drill:
+		_vod.visible = replay or drill
+		_practice_chip.visible = replay
+		_back_chip.visible = drill
+		_place_chips()
+
+
+func practice() -> void:
+	if game.practice():
+		_after_vod_switch()
+
+
+func back_to_replay() -> void:
+	if game.back_to_replay():
+		_after_vod_switch()
+
+
+func _after_vod_switch() -> void:
+	_release_inputs()
+	callout = []
+	bot_callout = []
+	flashes = []
+	bot_flashes = []
+	get_viewport().gui_release_focus()
+	_sync_finish()
+	queue_redraw()
 
 
 func _tab_bound() -> bool:
@@ -311,6 +354,8 @@ func _release_inputs() -> void:
 
 func open_pages(page := "play") -> void:
 	_release_inputs()
+	if game.in_practice():
+		game.stop_replay()
 	pages.open(page)
 	_place_chips()
 
@@ -932,6 +977,10 @@ func _replay_input(event: InputEvent) -> void:
 		open_pages("replays")
 		get_viewport().set_input_as_handled()
 		return
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_Z:
+		practice()
+		get_viewport().set_input_as_handled()
+		return
 	for pair in [["move_left", "back"], ["ui_left", "back"], ["move_right", "forward"], ["ui_right", "forward"],
 			["hard_drop", "pause"], ["ui_accept", "pause"], ["rotate_cw", "faster"], ["ui_up", "faster"],
 			["rotate_ccw", "slower"], ["ui_down", "slower"], ["restart", "restart"]]:
@@ -999,6 +1048,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if game.in_replay():
 		_replay_input(event)
+		return
+	if game.in_practice() and (event.is_action_pressed("menu") or event.is_action_pressed("ui_cancel")):
+		back_to_replay()
+		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("menu"):
 		_leave_game()
@@ -1245,7 +1298,7 @@ func _process(delta: float) -> void:
 				callout = []
 				go_at = now
 			"finished", "top_out":
-				if not game.in_replay():
+				if not game.in_replay() and not game.in_practice():
 					_save_replay()
 	if worker:
 		for msg in game.bot_take_messages():
@@ -1638,7 +1691,7 @@ func _draw_replay_bar(cols: float) -> void:
 	draw_rect(Rect2(bar_x, bar_y, span, _c * 0.2), Style.PANEL)
 	draw_rect(Rect2(bar_x, bar_y, span * minf(1.0, info.position_ms / maxf(1.0, info.duration_ms)), _c * 0.2), Style.YELLOW)
 	_t(cols - 1, y, speed, Style.YELLOW, false, true, 1.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	var keys := "← → SEEK · DROP PAUSE · CW / CCW SPEED" if touch_on else "SPACE PAUSE · ← → 5 S · ↑ ↓ SPEED · R RESTART · ESC EXIT"
+	var keys := "← → SEEK · DROP PAUSE · CW / CCW SPEED" if touch_on else "SPACE PAUSE · ← → 5 S · ↑ ↓ SPEED · R RESTART · Z PRACTICE · ESC EXIT"
 	_t(cols / 2.0, y + 0.9, keys, Style.DIM, true, false, 0.8, HORIZONTAL_ALIGNMENT_CENTER)
 
 
