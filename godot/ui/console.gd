@@ -41,12 +41,26 @@ var _tile_nodes: Array[Button] = []
 var _badge: Control
 var _name: LineEdit
 var _foot: Control
+var _deco: Control
+var _side: Control
+var _mid: Control
+var _hud: Control
+var _fx: Control
+var _ring: Control
+var _ring_rect := Rect2()
+var _hovered: Control
+var _par := Vector2.ZERO
+var _aim := Vector2.ZERO
+var _fw := 740.0
+var _fw_tween: Tween
+var _fx_t := -1.0
 
 
 func _init(owner_app: Node, owner_pages: Node) -> void:
 	app = owner_app
 	pages = owner_pages
 	selected = pages.home_selected if pages.home_selected >= 0 else app.mode_index()
+	_fw = _frame_width()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	clip_contents = true
@@ -56,7 +70,6 @@ func _ready() -> void:
 	records = app.mode_records()
 	_stage = Control.new()
 	_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_stage.draw.connect(_draw_stage)
 	add_child(_stage)
 	_build_brand()
 	_build_pills()
@@ -72,11 +85,46 @@ func _ready() -> void:
 		Style.text(_foot, Vector2(15, 13), "P2P · NO SERVER", 11, DIM, Style.MONO, 500, 0.12)
 		var x := 15 + Style.text_width("P2P · NO SERVER", 11, Style.MONO, 500, 0.12) + 22
 		Style.text(_foot, Vector2(x, 13), "RUST CORE · GODOT", 11, DIM, Style.MONO, 500, 0.12))
+	_build_layers()
 	resized.connect(_layout)
 	_layout()
 	_layout.call_deferred()
 	_select(selected)
 	_enter()
+
+
+func _layer() -> Control:
+	var c := Control.new()
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage.add_child(c)
+	return c
+
+
+func _build_layers() -> void:
+	_deco = _layer()
+	_deco.draw.connect(_draw_deco)
+	_side = _layer()
+	_mid = _layer()
+	_hud = _layer()
+	for c in _cards:
+		c.reparent(_side, false)
+	_tiles.reparent(_side, false)
+	for c in [_frame, _start, _lan]:
+		(c as Control).reparent(_mid, false)
+	for c in [_brand, _pills, _notice, _badge, _foot] + _quick:
+		(c as Control).reparent(_hud, false)
+	_fx = _layer()
+	_fx.clip_contents = true
+	_fx.draw.connect(_draw_fx)
+	_ring = _layer()
+	_ring.draw.connect(_draw_ring)
+
+
+func _track_hover(b: Control) -> void:
+	b.mouse_entered.connect(func() -> void: _hovered = b)
+	b.mouse_exited.connect(func() -> void:
+		if _hovered == b:
+			_hovered = null)
 
 
 func _child(c: Control) -> Control:
@@ -99,6 +147,7 @@ func _button(draw_fn: Callable, on_press: Callable) -> Button:
 	b.pressed.connect(on_press)
 	for sig in [b.mouse_entered, b.mouse_exited, b.focus_entered, b.focus_exited]:
 		sig.connect(b.queue_redraw)
+	_track_hover(b)
 	_stage.add_child(b)
 	return b
 
@@ -128,21 +177,21 @@ func _draw() -> void:
 		y += 96
 
 
-func _draw_stage() -> void:
+func _draw_deco() -> void:
 	if not fitted:
 		return
 	for p in PLUS:
 		var c := Vector2(p[0], p[1]) * STAGE
-		_stage.draw_rect(Rect2(c.x, c.y + 7, 15, 1), Color(1, 1, 1, 0.4))
-		_stage.draw_rect(Rect2(c.x + 7, c.y, 1, 15), Color(1, 1, 1, 0.4))
-	_stage.draw_rect(Rect2(180.5, 40.5, 1239, 819), Color(1, 1, 1, 0.07), false, 1.0)
+		_deco.draw_rect(Rect2(c.x, c.y + 7, 15, 1), Color(1, 1, 1, 0.4))
+		_deco.draw_rect(Rect2(c.x + 7, c.y, 1, 15), Color(1, 1, 1, 0.4))
+	_deco.draw_rect(Rect2(180.5, 40.5, 1239, 819), Color(1, 1, 1, 0.07), false, 1.0)
 	_dashed(Rect2(300.5, 90.5, 999, 719), Color(0.992, 0.459, 0, 0.18))
 
 
 func _dashed(r: Rect2, col: Color) -> void:
 	for edge in [[r.position, Vector2(r.end.x, r.position.y)], [Vector2(r.end.x, r.position.y), r.end],
 			[r.end, Vector2(r.position.x, r.end.y)], [Vector2(r.position.x, r.end.y), r.position]]:
-		_stage.draw_dashed_line(edge[0], edge[1], col, 1.0, 3.0)
+		_deco.draw_dashed_line(edge[0], edge[1], col, 1.0, 3.0)
 
 
 func _build_brand() -> void:
@@ -266,6 +315,7 @@ func _dark_seg(labels: Array, current: int, on_pick: Callable) -> Control:
 		b.add_theme_color_override("font_pressed_color", Style.INK)
 		b.add_theme_color_override("font_hover_pressed_color", Style.INK)
 		b.pressed.connect(func() -> void: on_pick.call(i))
+		_track_hover(b)
 		row.add_child(b)
 	return wrap
 
@@ -321,11 +371,11 @@ func _draw_card(b: Button, i: int) -> void:
 	var w := b.size.x
 	var h := b.size.y
 	if fitted:
-		var cable := 140.0 + i * 34.0 - i * i * 9.0
+		var cable := STAGE.x / 2.0 - _fw / 2.0 - 370.0 + i * 34.0 - i * i * 9.0
 		var col := Color(1, 0.871, 0, 0.7) if on else Color(1, 1, 1, 0.3)
 		var y := h / 2.0 - 6
 		while y < h / 2.0 + 7:
-			b.draw_rect(Rect2(w - 22, y, cable + 22, 1), col)
+			b.draw_rect(Rect2(w - 22, y, cable, 1), col)
 			y += 4
 	var pts := PackedVector2Array([Vector2(w * 0.14, 0) + d, Vector2(w, 0) + d, Vector2(w * 0.86, h) + d, Vector2(0, h) + d])
 	_fill(b, pts, Style.YELLOW if on else (FACE_HI if hot else FACE))
@@ -367,7 +417,7 @@ func _board_rects() -> Array:
 	var w := _frame.size.x
 	var h := _frame.size.y
 	var versus: bool = app.MODES[selected].key == "versus"
-	var top := 64.0 if fitted else 48.0
+	var top := (64.0 if versus else 92.0) if fitted else 48.0
 	var bottom := 58.0 if fitted else 54.0
 	var gap := 40.0 if fitted else 18.0
 	var vs_w := Style.text_width("VS", 44 if fitted else 28, Style.DISPLAY, 700, 0.06)
@@ -391,15 +441,8 @@ func _draw_frame(b: Button) -> void:
 	var hot := _hot(b)
 	var w := b.size.x
 	var h := b.size.y
-	var accent := Style.YELLOW if hot else Color.WHITE
 	b.draw_rect(Rect2(-11, -11, w + 22, h + 22), LINE, false, 2.0)
 	b.draw_rect(Rect2(w * 0.28, -16, w * 0.44, 6), LINE)
-	for c in [[Vector2(-22, -22), Vector2(1, 1)], [Vector2(w + 22, -22), Vector2(-1, 1)], [Vector2(-22, h + 22), Vector2(1, -1)],
-			[Vector2(w + 22, h + 22), Vector2(-1, -1)]]:
-		var p: Vector2 = c[0]
-		var s: Vector2 = c[1]
-		b.draw_rect(Rect2(p.x if s.x > 0 else p.x - 34, p.y if s.y > 0 else p.y - 4, 34, 4), accent)
-		b.draw_rect(Rect2(p.x if s.x > 0 else p.x - 4, p.y if s.y > 0 else p.y - 34, 4, 34), accent)
 	var my := h / 2.0
 	_fill(b, PackedVector2Array([Vector2(-34, my - 12), Vector2(-22, my), Vector2(-34, my + 12)]), Style.YELLOW)
 	_fill(b, PackedVector2Array([Vector2(w + 34, my - 12), Vector2(w + 22, my), Vector2(w + 34, my + 12)]), Style.YELLOW)
@@ -416,7 +459,7 @@ func _draw_frame(b: Button) -> void:
 	while y < h:
 		b.draw_rect(Rect2(0, y, w, 1), Color(0.588, 0.824, 1, 0.05))
 		y += 58
-	b.draw_rect(Rect2(0.5, 0.5, w - 1, h - 1), Style.YELLOW if hot else Color("2e3238"), false, 1.0)
+	b.draw_rect(Rect2(0.5, 0.5, w - 1, h - 1), Color("5a5d66") if hot else Color("2e3238"), false, 1.0)
 	var m: Dictionary = app.MODES[selected]
 	var versus: bool = m.key == "versus"
 	var rects := _board_rects()
@@ -439,7 +482,12 @@ func _draw_frame(b: Button) -> void:
 	var hy := (16.0 if fitted else 12.0) + nfs * 0.85
 	var nm := str(m.name).to_upper()
 	Style.text(b, Vector2(hx, hy), nm, nfs, Color("eceef0"), Style.DISPLAY, 700, 0.08)
-	if fitted:
+	if fitted and not versus:
+		var sy := hy + 4 + 11
+		for line in _wrap(m.sub, 11, w - hx * 2):
+			Style.text(b, Vector2(hx, sy), line, 11, DIM, Style.MONO, 500, 0.04)
+			sy += 15
+	elif fitted:
 		var sx := hx + Style.text_width(nm, nfs, Style.DISPLAY, 700, 0.08) + 14
 		var sub: String = m.sub
 		while sub.length() > 4 and sx + Style.text_width(sub, 12, Style.MONO, 500, 0.04) > w - 22:
@@ -450,6 +498,8 @@ func _draw_frame(b: Button) -> void:
 	var hint := "CLICK THE BOARD TO PLAY"
 	var hw := Style.text_width(hint, pfs, Style.MONO, 600, 0.16)
 	var px := w - (18.0 if fitted else 12.0) - hw
+	if fitted and not versus:
+		px = (w - hw - 20) / 2.0 + 20
 	var py := h - (14.0 if fitted else 10.0) - 8
 	var hc := Style.YELLOW if hot else DIM
 	Style.text(b, Vector2(px, py + Style.baseline(pfs, Style.MONO, 600)), hint, pfs, hc, Style.MONO, 600, 0.16)
@@ -569,7 +619,9 @@ func _build_badge() -> void:
 
 
 func _select(i: int) -> void:
-	var changed: bool = i != selected or _boards[0].get_meta("garbage", -1) == -1
+	var first: bool = _boards[0].get_meta("garbage", -1) == -1
+	var changed: bool = i != selected or first
+	var swept: bool = i != selected and not first
 	selected = i
 	pages.home_selected = i
 	for b in _cards:
@@ -584,7 +636,43 @@ func _select(i: int) -> void:
 			_boards[k] = Attract.new(app, 7 if k == 0 and m.art == "cheese" else 0)
 			_boards[k].set_meta("garbage", 7 if k == 0 and m.art == "cheese" else 0)
 			_frame.add_child(_boards[k])
+	_resize_frame(not first)
+	if swept:
+		_sweep()
 	_place_boards()
+
+
+func _frame_width() -> float:
+	return 740.0 if app.MODES[selected].key == "versus" else 380.0
+
+
+func _resize_frame(animate: bool) -> void:
+	var want := _frame_width()
+	if _fw_tween:
+		_fw_tween.kill()
+	if animate and fitted and not app.reduced_motion and want != _fw:
+		_fw_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_fw_tween.tween_method(_set_frame_width, _fw, want, 0.5)
+	else:
+		_set_frame_width(want)
+
+
+func _set_frame_width(v: float) -> void:
+	_fw = v
+	if fitted:
+		_frame.position.x = STAGE.x / 2.0 - v / 2.0
+		_frame.size.x = v
+		_frame.pivot_offset = _frame.size / 2.0
+		_place_boards()
+	for c in _cards:
+		c.queue_redraw()
+
+
+func _sweep() -> void:
+	if app.reduced_motion:
+		return
+	_fx_t = 0.0
+	app.play_cue("menu", 0)
 
 
 func _place_boards() -> void:
@@ -616,6 +704,11 @@ func handle_key(e: InputEventKey) -> bool:
 		KEY_L:
 			pages.show_page("lan")
 			return true
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
+			var n: int = e.physical_keycode - KEY_1
+			if n < _cards.size():
+				_cards[n].grab_focus()
+				return true
 		KEY_UP, KEY_DOWN:
 			var n: int = app.MODES.size()
 			_cards[(selected + (1 if e.physical_keycode == KEY_DOWN else n - 1)) % n].grab_focus()
@@ -629,7 +722,6 @@ func _layout() -> void:
 	if w <= 0:
 		return
 	fitted = w >= 900 and w / maxf(1.0, h) >= 1.15
-	_tiles.rotation = 0.0
 	if fitted:
 		_layout_fitted()
 		var s := minf(w / STAGE.x, h / STAGE.y)
@@ -643,10 +735,14 @@ func _layout() -> void:
 		_stage.position = Vector2.ZERO
 		_stage.size = Vector2(w, total)
 		custom_minimum_size.y = total
+		_par = Vector2.ZERO
+	for l in [_deco, _side, _mid, _hud, _fx, _ring]:
+		(l as Control).size = _stage.size
+	_apply_parallax()
 	_place_boards()
 	queue_redraw()
 	_stage.queue_redraw()
-	for c in _stage.get_children() + _tiles.get_children():
+	for c in [_stage] + _stage.find_children("*", "Control", true, false):
 		(c as CanvasItem).queue_redraw()
 
 
@@ -666,20 +762,19 @@ func _layout_fitted() -> void:
 	for i in _cards.size():
 		_cards[i].position = Vector2(40 + _card_left(i), 140 + i * 112)
 		_cards[i].size = Vector2(290, 100)
-	_frame.position = FRAME.position
-	_frame.size = FRAME.size
+	_frame.position = Vector2(STAGE.x / 2.0 - _fw / 2.0, FRAME.position.y)
+	_frame.size = Vector2(_fw, FRAME.size.y)
 	_start.position = Vector2(480, 734)
 	_start.size = Vector2(317, 76)
 	_lan.position = Vector2(803, 734)
 	_lan.size = Vector2(317, 76)
-	_tiles.position = Vector2(1240, 230)
-	_tiles.size = Vector2(310, 600)
-	_tiles.rotation = deg_to_rad(-3)
+	_tiles.position = Vector2(1192, 140)
+	_tiles.size = Vector2(340, 560)
 	for i in _tile_nodes.size():
 		var r := i >> 1
 		var c := i & 1
-		_tile_nodes[i].position = Vector2(c * 150 + (r - 1.5) * (r - 1.5) * 18, r * 138)
-		_tile_nodes[i].size = Vector2(140, 126)
+		_tile_nodes[i].position = Vector2(c * 152 + 44 - (r - 1.5) * (r - 1.5) * 19.5, r * 145)
+		_tile_nodes[i].size = Vector2(140, 124)
 	_badge.size = Vector2(380, 94)
 	_badge.position = Vector2(44, STAGE.y - 50 - 94)
 	_place_name()
@@ -777,3 +872,149 @@ func _enter() -> void:
 	var t := create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	t.tween_property(_frame, "modulate:a", 1.0, 0.5)
 	t.tween_property(_frame, "scale", Vector2.ONE, 0.5)
+
+
+func _wrap(text: String, fs: int, width: float) -> Array[String]:
+	var out: Array[String] = [""]
+	for word in text.split(" "):
+		var joined: String = word if out[-1] == "" else out[-1] + " " + word
+		if out[-1] != "" and Style.text_width(joined, fs, Style.MONO, 500, 0.04) > width:
+			out.append(word)
+		else:
+			out[-1] = joined
+	return out
+
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion and fitted and not app.reduced_motion and is_visible_in_tree():
+		var vp := get_viewport().get_visible_rect().size
+		_aim = (e as InputEventMouseMotion).position / vp.max(Vector2.ONE) - Vector2(0.5, 0.5)
+
+
+func _process(dt: float) -> void:
+	if not is_visible_in_tree() or _ring == null:
+		return
+	var want := _aim if fitted and not app.reduced_motion else Vector2.ZERO
+	if _par.distance_to(want) > 0.0005:
+		_par = _par.lerp(want, 1.0 - exp(-dt / 0.09))
+		_apply_parallax()
+	_follow_ring(dt)
+	if _fx_t >= 0.0:
+		_fx_t += dt
+		if _fx_t > 0.8:
+			_fx_t = -1.0
+		_fx.queue_redraw()
+
+
+func _apply_parallax() -> void:
+	_deco.position = Vector2(_par.x * 30, _par.y * 22)
+	_side.position = Vector2(_par.x * -16, _par.y * -10)
+	_mid.position = Vector2(_par.x * -7, _par.y * -5)
+	_hud.position = Vector2(_par.x * -4, _par.y * -3)
+	_tilt(_cards)
+	_tilt(_tile_nodes)
+
+
+func _tilt(items: Array[Button]) -> void:
+	var box := Rect2(items[0].position, items[0].size)
+	for b in items:
+		box = box.merge(Rect2(b.position, b.size))
+	var ay := deg_to_rad(7.0 * _par.x)
+	var ax := deg_to_rad(-4.0 * _par.y)
+	for b in items:
+		var d := b.position + b.size / 2.0 - box.get_center()
+		var z := -d.x * sin(ay) + d.y * sin(ax)
+		b.pivot_offset = b.size / 2.0
+		b.scale = Vector2.ONE * (1400.0 / (1400.0 - z))
+
+
+func _ring_target() -> Control:
+	if _hovered and _hovered.is_visible_in_tree():
+		return _hovered
+	var f := get_viewport().gui_get_focus_owner()
+	if f is Button and _stage.is_ancestor_of(f):
+		return f
+	return _frame
+
+
+func _follow_ring(dt: float) -> void:
+	if not fitted:
+		return
+	var t := _ring_target()
+	var xf := _stage.get_global_transform().affine_inverse() * t.get_global_transform()
+	var want := (xf * Rect2(Vector2.ZERO, t.size)).grow(22.0 if t == _frame else 9.0)
+	var moved := absf(want.position.x - _ring_rect.position.x) + absf(want.position.y - _ring_rect.position.y) \
+		+ absf(want.size.x - _ring_rect.size.x) + absf(want.size.y - _ring_rect.size.y)
+	if moved < 0.05:
+		return
+	if _ring_rect.size == Vector2.ZERO or app.reduced_motion:
+		_ring_rect = want
+	else:
+		var k := 1.0 - exp(-dt / 0.05)
+		_ring_rect = Rect2(_ring_rect.position.lerp(want.position, k), _ring_rect.size.lerp(want.size, k))
+	_ring.queue_redraw()
+
+
+func _draw_ring() -> void:
+	if not fitted or _ring_rect.size == Vector2.ZERO:
+		return
+	var r := _ring_rect
+	for c in [r.position, Vector2(r.end.x - 24, r.position.y), Vector2(r.position.x, r.end.y - 24), r.end - Vector2(24, 24)]:
+		var p: Vector2 = c
+		var top := p.y == r.position.y
+		var lft := p.x == r.position.x
+		_ring.draw_rect(Rect2(p.x, p.y if top else p.y + 20, 24, 4), Style.YELLOW)
+		_ring.draw_rect(Rect2(p.x if lft else p.x + 20, p.y, 4, 24), Style.YELLOW)
+
+
+func _bezier(x1: float, y1: float, x2: float, y2: float, x: float) -> float:
+	var lo := 0.0
+	var hi := 1.0
+	var t := x
+	for _i in 24:
+		t = (lo + hi) / 2.0
+		var bx := 3.0 * x1 * t * (1 - t) * (1 - t) + 3.0 * x2 * t * t * (1 - t) + t * t * t
+		if bx < x:
+			lo = t
+		else:
+			hi = t
+	return 3.0 * y1 * t * (1 - t) * (1 - t) + 3.0 * y2 * t * t * (1 - t) + t * t * t
+
+
+func _draw_fx() -> void:
+	if _fx_t < 0.0:
+		return
+	var s := _fx.size
+	var widths: Array[float] = [90.0, 24.0, 8.0]
+	var cols: Array[Color] = [Color(1, 0.871, 0, 0.16), Color(1, 0.871, 0, 0.45), Color(1, 1, 1, 0.5)]
+	for k in 3:
+		var t := (_fx_t - k * 0.06) / 0.62
+		if t < 0.0 or t > 1.0:
+			continue
+		var e := _bezier(0.3, 0.6, 0.2, 1.0, t)
+		var w := widths[k]
+		var col := cols[k]
+		col.a *= lerpf(1.0, 0.9, e)
+		_fx.draw_set_transform(Vector2(lerpf(-0.2, 1.25, e) * s.x + w / 2.0, s.y * 0.5), deg_to_rad(24))
+		_fx.draw_rect(Rect2(-w / 2.0, -s.y * 0.9, w, s.y * 1.8), col)
+	for k in 60:
+		var c := k % 12
+		var r := floori(k / 12.0)
+		var t := (_fx_t - (absf(c - 5.5) * 0.035 + r * 0.02)) / 0.5
+		if t <= 0.0 or t >= 1.0:
+			continue
+		var a := 0.0
+		var sc := 1.0
+		if t < 0.35:
+			var u := ease(t / 0.35, -1.6)
+			a = u
+			sc = lerpf(0.3, 1.15, u)
+		else:
+			var u := ease((t - 0.35) / 0.65, -1.6)
+			a = 1.0 - u
+			sc = lerpf(1.15, 0.8, u)
+		var centre := Vector2((0.05 + c * 0.082) * s.x + 7.5, (0.10 + r * 0.19) * s.y + 7.5)
+		_fx.draw_set_transform(centre, 0.0, Vector2(sc, sc))
+		_fx.draw_rect(Rect2(-0.5, -7.5, 1, 15), Color(Style.YELLOW, a))
+		_fx.draw_rect(Rect2(-7.5, -0.5, 15, 1), Color(Style.YELLOW, a))
+	_fx.draw_set_transform(Vector2.ZERO)
