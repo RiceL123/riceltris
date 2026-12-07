@@ -49,7 +49,6 @@ pub const LIBRARIES: &[Credit] = &[
     credit("serde, serde_json, toml", "Settings and messages", "serde and toml-rs developers", "MIT OR Apache-2.0", "https://serde.rs"),
     credit("futures, enumset", "Bot plumbing", "rust-lang and Lymia", "MIT OR Apache-2.0", "https://github.com/rust-lang/futures-rs"),
     credit("wasm-bindgen", "Rust in the browser", "Rust and WebAssembly working group", "MIT OR Apache-2.0", "https://github.com/rustwasm/wasm-bindgen"),
-    credit("JetBrains Mono", "Website typeface", "JetBrains", "OFL-1.1", "https://github.com/JetBrains/JetBrainsMono"),
-    credit("Barlow", "Website typeface", "Jeremy Tribby", "OFL-1.1", "https://github.com/jpt/barlow"),
-    credit("Space Grotesk", "Desktop typeface", "Florian Karsten", "OFL-1.1", "https://github.com/floriankarsten/space-grotesk"),
+    credit("JetBrains Mono", "Monospace typeface", "JetBrains", "OFL-1.1", "https://github.com/JetBrains/JetBrainsMono"),
+    credit("Barlow", "Display and text typeface", "Jeremy Tribby", "OFL-1.1", "https://github.com/jpt/barlow"),
 ];

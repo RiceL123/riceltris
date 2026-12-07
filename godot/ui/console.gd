@@ -287,8 +287,10 @@ func _draw_card(b: Button, i: int) -> void:
 	var fs := 20 if _compact else 26
 	var label := str(m.get("short", m.name)).to_upper()
 	Style.text(b, Vector2(shift + 22 + icon + 18, h / 2.0 + Style.baseline(fs, Style.DISPLAY, 700)), label, fs, ink, Style.DISPLAY, 700, 0.06)
-	Style.text(b, Vector2(w + shift - 36, h / 2.0 + Style.baseline(11, Style.MONO, 600)), str(i + 1), 11,
-		Style.INK if on else Style.MUTE, Style.MONO, 600)
+	var label_end := shift + 22 + icon + 18 + Style.text_width(label, fs, Style.DISPLAY, 700, 0.06)
+	if label_end + 12 < w + shift - 36:
+		Style.text(b, Vector2(w + shift - 36, h / 2.0 + Style.baseline(11, Style.MONO, 600)), str(i + 1), 11,
+			Style.INK if on else Style.MUTE, Style.MONO, 600)
 
 
 const TILES := [["Handling", "settings", "settings:0"], ["Controls", "controls", "settings:1"], ["Skins", "skins", "settings:4"],
@@ -301,7 +303,6 @@ func _build_tiles() -> void:
 		var t: Array = TILES[i]
 		var b := Button.new()
 		_flat(b)
-		b.custom_minimum_size = TILE
 		b.size = TILE
 		b.focus_mode = Control.FOCUS_ALL
 		b.draw.connect(func() -> void: _draw_tile(b, t))
@@ -381,7 +382,7 @@ func _dbtn(text: String, key: String, primary: bool, go: Callable) -> Button:
 
 func _build_badge() -> void:
 	_badge = Control.new()
-	_badge.custom_minimum_size = Vector2(300, 86)
+	_badge.size = Vector2(300, 86)
 	_badge.draw.connect(func() -> void:
 		var w := _badge.size.x
 		var h := _badge.size.y
@@ -511,6 +512,7 @@ func _layout() -> void:
 			_tile_nodes[i].size = Vector2(tw, tile_size.y)
 		_badge.position = Vector2(16, maxf(ty + 2 * (tile_size.y + 12) + 10, h - 102))
 		_badge.size = Vector2(w - 32, 86)
+		custom_minimum_size.y = ty + 2 * (tile_size.y + 12) + 10 + 86 + 16
 	else:
 		_disc_d = minf(minf(h * 0.68, w * 0.46), 640)
 		_disc_c = Vector2(w * 0.51, h * 0.475)
@@ -531,6 +533,7 @@ func _layout() -> void:
 			_tile_nodes[i].position = Vector2(tx + (i % 2) * (TILE.x + 12), ttop + int(i / 2) * (TILE.y + 12) + (14 if i % 2 == 0 else 0))
 		_badge.position = Vector2(34, h - 26 - 86)
 		_badge.size = Vector2(300, 86)
+		custom_minimum_size.y = 0
 	_disc.size = Vector2(_disc_d, _disc_d)
 	var bw := maxf(_disc_d * 0.43, 236.0) if not _compact else minf(w * 0.94, 520) / 2.0 - 5
 	var bh := 54.0 if _compact else 64.0

@@ -2,14 +2,15 @@ use godot::prelude::*;
 use riceltris_bot::{BotConfig, BotPlayer};
 use riceltris_core::replay::{Playback, Replay};
 use riceltris_core::{
-    ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, GarbageStyle, PieceKind, Randomizer, SoundEvent,
-    Spin, maps,
+    ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, GarbageStyle, PieceKind, Randomizer,
+    SoundEvent, Spin, maps,
 };
 use riceltris_net::code;
 use riceltris_net::protocol::{ATTACK_PERCENT_STEPS, Match, Outcome, Passthrough, Phase, RoomSettings};
 
 const PREVIEW_PIECES: usize = 5;
 const INSTANT_SDF: f64 = 10_000.0;
+const INPUT_LIT_MS: f64 = 120.0;
 
 struct RiceltrisExtension;
 
@@ -278,9 +279,10 @@ impl RiceltrisGame {
     }
 
     fn pending_rules(&self) -> RoomSettings {
-        self.room_settings
-            .clone()
-            .unwrap_or_else(|| RoomSettings { randomizer: self.game.config().randomizer.id().into(), ..RoomSettings::default() })
+        self.room_settings.clone().unwrap_or_else(|| RoomSettings {
+            randomizer: self.game.config().randomizer.id().into(),
+            ..RoomSettings::default()
+        })
     }
 
     fn apply_bot_config(&mut self) {
@@ -410,8 +412,15 @@ impl RiceltrisGame {
         let s = g.stats();
         let preview: Vec<u8> = g.preview(PREVIEW_PIECES).iter().map(|&k| k as u8).collect();
         let (done, goal) = g.progress().map_or((s.lines as i64, 0), |(d, t)| (d as i64, t as i64));
+        let mut inputs = PackedStringArray::new();
+        for a in GameAction::ALL.iter().filter(|&&a| g.input_lit(a, INPUT_LIT_MS)) {
+            inputs.push(a.id());
+        }
         vdict! {
             "state" => state_name(g.state()),
+            "sprint" => matches!(g.config().mode, GameMode::Sprint { .. }),
+            "danger" => g.placing_tops_out(),
+            "inputs" => &inputs,
             "countdown" => g.countdown().map_or(0, |n| n as i64),
             "mode_name" => g.config().mode.name().as_str(),
             "blitz" => matches!(g.config().mode, GameMode::Blitz { .. }),
@@ -977,7 +986,8 @@ impl RiceltrisGame {
     /// {"bags": [{id, name}], "garbage": [{id, name, about}], "damage": [percent], "maps": [{name, text}]}
     #[func]
     fn net_room_options() -> VarDictionary {
-        let bags: VarArray = Randomizer::ALL.iter().map(|r| vdict! { "id" => r.id(), "name" => r.name() }.to_variant()).collect();
+        let bags: VarArray =
+            Randomizer::ALL.iter().map(|r| vdict! { "id" => r.id(), "name" => r.name() }.to_variant()).collect();
         let garbage: VarArray = GarbageStyle::ALL
             .iter()
             .map(|g| vdict! { "id" => g.id(), "name" => g.name(), "about" => g.about() }.to_variant())
@@ -994,7 +1004,8 @@ impl RiceltrisGame {
     }
 
     /// The room's piece bag, damage, garbage style and map: the live room's when connected, otherwise the rules the
-    /// next hosted room starts with. {"randomizer", "attack_percent", "garbage", "map", "map_name", "summary", "editable", "live"}
+    /// next hosted room starts with.
+    /// {"randomizer", "attack_percent", "garbage", "map", "map_name", "summary", "editable", "live"}
     #[func]
     fn net_rules(&self) -> VarDictionary {
         let (s, editable, live) = match &self.net {
@@ -1013,7 +1024,8 @@ impl RiceltrisGame {
         }
     }
 
-    /// Changes the room rules; a connected room only accepts it from the host, from the next round. Returns an error or "".
+    /// Changes the room rules; a connected room only takes them from the host, from the next round.
+    /// Returns an error or "".
     #[func]
     fn net_set_rules(&mut self, randomizer: GString, attack_percent: i32, garbage: GString, map: GString) -> GString {
         let s = RoomSettings {

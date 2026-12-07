@@ -184,7 +184,7 @@ func open(page := "") -> void:
 func close() -> void:
 	_root.visible = false
 	if _console:
-		_console.queue_free()
+		_console.get_parent().queue_free()
 		_console = null
 	if _page:
 		_page.queue_free()
@@ -247,7 +247,7 @@ func _focus_index(scope: Control) -> int:
 		return -1
 	var i := 0
 	for c in scope.find_children("*", "Control", true, false):
-		if (c as Control).focus_mode != Control.FOCUS_NONE:
+		if (c as Control).focus_mode != Control.FOCUS_NONE and c.is_inside_tree() and not c.is_queued_for_deletion():
 			if c == f:
 				return i
 			i += 1
@@ -259,7 +259,7 @@ func _restore_focus(scope: Control, index: int) -> void:
 		return
 	var i := 0
 	for c in scope.find_children("*", "Control", true, false):
-		if (c as Control).focus_mode != Control.FOCUS_NONE:
+		if (c as Control).focus_mode != Control.FOCUS_NONE and c.is_inside_tree() and not c.is_queued_for_deletion():
 			if i == index:
 				(c as Control).grab_focus()
 				return
@@ -289,14 +289,22 @@ func _build_page() -> void:
 		_page.queue_free()
 		_page = null
 	if _console:
-		_root.remove_child(_console)
-		_console.queue_free()
+		var wrap := _console.get_parent()
+		_root.remove_child(wrap)
+		wrap.queue_free()
 		_console = null
 	_reset_state()
 	_paper.visible = current != "play"
 	if current == "play":
+		var wrap := ScrollContainer.new()
+		wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
+		wrap.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		wrap.follow_focus = true
 		_console = Console.new(app, self)
-		_root.add_child(_console)
+		_console.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_console.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		wrap.add_child(_console)
+		_root.add_child(wrap)
 		return
 	_page = VBoxContainer.new()
 	_page.add_theme_constant_override("separation", 22)
@@ -372,7 +380,7 @@ func _build_drawer(theme: Theme) -> void:
 	m.add_child(_drawer_body)
 
 
-static func chip(text: String, key: String, on_press: Callable) -> Button:
+static func chip(text: String, key: String, on_press: Callable, lit := false) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_ALL
 	for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
@@ -382,7 +390,7 @@ static func chip(text: String, key: String, on_press: Callable) -> Button:
 	b.custom_minimum_size = Vector2(w, 27)
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	b.draw.connect(func() -> void:
-		var hot := b.is_hovered() or b.has_focus()
+		var hot := lit or b.is_hovered() or b.has_focus()
 		var r := Rect2(Vector2.ZERO, b.size)
 		b.draw_rect(r, Style.YELLOW if hot else Style.PANEL)
 		b.draw_rect(Rect2(0.5, 0.5, r.size.x - 1, r.size.y - 1), Style.YELLOW if hot else Color("2c2f35"), false, 1.0)
@@ -570,6 +578,12 @@ func _build_handling(body: Control, compact: bool) -> void:
 
 
 func _build_controls(body: Control, compact: bool) -> void:
+	var hud := Box.new("Input display", false, compact)
+	hud.body.add_child(Kit.row("Show", Kit.seg(["Off", "On"], 1 if app.cfg.input_hud else 0, func(i: int) -> void:
+		app.set_setting("input_hud", i == 1)
+		app.queue_redraw()
+		rebuild()), "the buttons you press, beside the board in solo play and replays", compact))
+	body.add_child(hud)
 	var keyboard := InputDiagram.new(false)
 	var controller := InputDiagram.new(true)
 	_diagrams = [keyboard, controller]

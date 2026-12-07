@@ -25,6 +25,7 @@ const GAP := 3
 const PIECE := 0.8
 const STATS_ROW := 15
 const ROWS := 25
+const REPLAY_ROWS := 2
 
 const ACTION_IDS := {
 	"move_left": 0, "move_right": 1, "soft_drop": 2, "hard_drop": 3,
@@ -61,6 +62,7 @@ var game := RiceltrisGame.new()
 var cfg := {
 	"mode": "versus", "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0,
 	"skin": "", "sound_pack": "", "name": "", "passthrough": 0, "host_port": 0, "public_ip": "", "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
+	"input_hud": true,
 }
 var bot_params := {}
 var pages: Pages
@@ -117,6 +119,9 @@ var net_seen_phase := ""
 
 var _hud: CanvasLayer
 var _chips: HBoxContainer
+var _finish: HBoxContainer
+var last_replay := ""
+var _danger := false
 var _u := 10.0
 var _c := 20.0
 var _ox := 0.0
@@ -191,6 +196,13 @@ func _build_hud() -> void:
 	_chips = HBoxContainer.new()
 	_chips.add_theme_constant_override("separation", 6)
 	_hud.add_child(_chips)
+	_finish = HBoxContainer.new()
+	_finish.add_theme_constant_override("separation", 8)
+	_finish.visible = false
+	for b in [Pages.chip("Watch replay", "W", watch_last, true), Pages.chip("Retry", "R", retry)]:
+		b.focus_mode = Control.FOCUS_NONE
+		_finish.add_child(b)
+	_hud.add_child(_finish)
 	_refresh_chips()
 
 
@@ -213,12 +225,41 @@ func _place_chips() -> void:
 	_chips.size = w
 	_chips.position = Vector2(vp.x - 12 - w.x - (pages.drawer_width() if pages.drawer_open else 0.0), 10)
 	_hud.visible = not pages.is_open()
+	var fw := _finish.get_combined_minimum_size()
+	_finish.size = fw
+	_finish.position = Vector2((_stage().x - fw.x) / 2.0, vp.y - 18 - fw.y)
+
+
+func can_watch_last() -> bool:
+	return last_replay != "" and not net.get("active", false) and not game.in_replay() \
+		and stats.get("state", "") in ["finished", "top_out"]
+
+
+func watch_last() -> void:
+	if can_watch_last():
+		watch_replay(last_replay)
+
+
+func retry() -> void:
+	_push("restart", true, 0)
+	_push("restart", false, 0)
+
+
+func _sync_finish() -> void:
+	var show := can_watch_last() and not pages.is_open()
+	if _finish.visible != show:
+		_finish.visible = show
+		_place_chips()
 
 
 func _tab_bound() -> bool:
+	return _key_bound(KEY_TAB)
+
+
+func _key_bound(key: Key) -> bool:
 	for action in ACTION_ORDER:
 		for e in InputMap.action_get_events(action):
-			if e is InputEventKey and (e.physical_keycode == KEY_TAB or e.keycode == KEY_TAB):
+			if e is InputEventKey and (e.physical_keycode == key or e.keycode == key):
 				return true
 	return false
 
@@ -841,7 +882,8 @@ func _save_replay() -> void:
 	if f == null:
 		push_error("could not save replay: %s" % error_string(FileAccess.get_open_error()))
 		return
-	f.store_string(game.replay_text(now))
+	last_replay = game.replay_text(now)
+	f.store_string(last_replay)
 	f.close()
 	var files := _replay_files()
 	for i in range(REPLAY_KEEP, files.size()):
@@ -957,6 +999,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.echo:
+		return
+	if event is InputEventKey and event.pressed and event.physical_keycode == KEY_W and can_watch_last() and not _key_bound(KEY_W):
+		watch_last()
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventJoypadMotion:
 		_stick_input(event)
@@ -1093,7 +1139,7 @@ func _process(delta: float) -> void:
 	_net_web_send()
 	_net_follow()
 	_poll_web_import()
-	if pages.drawer_open and live != (not pages.drawer_open or not drawer_pauses()):
+	if pages.drawer_open:
 		pages.set_drawer_live(drawer_pauses())
 	var now := Time.get_ticks_msec() / 1000.0
 	var heard := {}
@@ -1136,10 +1182,14 @@ func _process(delta: float) -> void:
 	stats = game.get_stats()
 	if stats.versus:
 		bot_stats = game.get_bot_stats()
+	_sync_finish()
+	if stats.danger and not _danger and not game.in_replay():
+		play_cue("danger", 0)
+	_danger = stats.danger
 	var animating: bool = not flashes.is_empty() or not bot_flashes.is_empty() or now - callout_at < CALLOUT_TIME \
 		or now - bot_callout_at < CALLOUT_TIME or now - go_at < 0.6 or now - finesse_at < CALLOUT_TIME \
 		or stats.state == "countdown" or not touch_held.is_empty() or game.in_replay() \
-		or board.has(RiceltrisGame.CELL_BOMB) or bot_board.has(RiceltrisGame.CELL_BOMB)
+		or stats.danger or board.has(RiceltrisGame.CELL_BOMB) or bot_board.has(RiceltrisGame.CELL_BOMB)
 	if changed or animating or now - drawn_at >= IDLE_REDRAW:
 		history = game.get_history()
 		bot_history = game.get_bot_history() if stats.versus else PackedFloat32Array()
@@ -1273,6 +1323,28 @@ func _board_at(col: float, row: float, bytes: PackedByteArray, fl: Array, s: Dic
 	return {"col": col, "row": row + above, "w": w * 2 + 2, "h": h - above, "x": x0, "y": fy, "cell": cell}
 
 
+func _board_marks(f: Dictionary, s: Dictionary, opponent: bool) -> void:
+	var w: float = f.cell * RiceltrisGame.BOARD_WIDTH
+	var h: float = f.cell * f.h
+	if s.get("sprint", false) and s.state == "playing":
+		var left: int = s.goal - s.progress
+		if left > 0 and left <= f.h:
+			var y := roundf(f.y + (f.h - left) * f.cell)
+			var x := 0.0
+			while x < w:
+				draw_rect(Rect2(f.x + x, y - 1, f.cell / 4.0, 2), Style.YELLOW)
+				x += f.cell / 2.0
+			Style.tag(self, f.x + w + _u * 0.6, y, str(left), int(_u / 0.6 * 0.95 * 1.12), Style.YELLOW, Style.INK, false,
+				Color(0, 0, 0, 0), _c * 0.78)
+	if not opponent and s.get("danger", false):
+		var k := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 110.0)
+		draw_rect(Rect2(f.x, f.y, w, h), Color(Style.BAD, 0.06 + 0.08 * k))
+		var lw := maxf(2.0, _u * 0.35)
+		draw_rect(Rect2(f.x - lw / 2.0, f.y - lw / 2.0, w + lw, h + lw), Color(Style.BAD, 0.55 + 0.45 * k), false, lw)
+		Style.tag(self, f.x + w / 2.0, f.y + f.cell * 1.2, "DANGER", int(_u / 0.6 * 0.95 * 1.12), Style.BAD, Style.INK, true,
+			Color(0, 0, 0, 0), _c * 0.78)
+
+
 func _bomb(r: Rect2, now: float) -> void:
 	var pulse := 0.5 + 0.5 * sin(now * 1000.0 / 160.0)
 	draw_rect(r, Color("1a1b1f"))
@@ -1299,11 +1371,12 @@ func _callout(col: float, row: float, w: float, entries: Array, at: float) -> vo
 		_t(col + w / 2.0, row + i * 1.1, entries[i][0], Color(entries[i][1], a), true, true, 1.35 if i == 0 else 1.1, HORIZONTAL_ALIGNMENT_CENTER)
 
 
-func _overlay(col: float, row: float, now: float) -> void:
+func _overlay(col: float, row: float, now: float, replayed: Variant) -> void:
 	for r in OVERLAY_LAYOUT.size():
 		for i in OVERLAY_LAYOUT[r].size():
 			var action: String = OVERLAY_LAYOUT[r][i]
-			var lit: bool = input_held.get(action, false) or now - input_at.get(action, -10.0) < OVERLAY_FLASH
+			var lit: bool = (replayed as PackedStringArray).has(action) if replayed is PackedStringArray \
+				else input_held.get(action, false) or now - input_at.get(action, -10.0) < OVERLAY_FLASH
 			var rect := Rect2(_gx(col + i * 3), _gy(row + r) + 1, _u * 2.6, _c - 2)
 			draw_rect(rect, InputDiagram.ACTION_COLORS[action] if lit else Style.PANEL)
 			if not lit:
@@ -1386,6 +1459,7 @@ func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: 
 	_hold_box(base, 1, SIDE, s)
 	_callout(base, 6.5, SIDE, co, co_at)
 	var field := _board_at(base + BOARD_COL, 0, bytes, fl, s, label, opponent)
+	_board_marks(field, s, opponent)
 	var next: PackedByteArray = s.next
 	var bottom := _next_box(base + NEXT_COL, 1, SIDE, next.slice(0, 5) if opponent else next)
 	_graphs(base + NEXT_COL, bottom + 2, SIDE, hist, Style.YELLOW if opponent else Style.TEXT)
@@ -1410,7 +1484,7 @@ func _center(f: Dictionary, row: float, s: String, color: Color, scale := 1.0, m
 
 func _overlays(f: Dictionary, s: Dictionary, now: float, opponent: bool, versus: bool) -> void:
 	var mid := floorf(f.h / 2.0)
-	var retry := "TAP TO RETRY" if touch_on else "R TO RETRY"
+	var retry := "TAP TO RETRY" if touch_on else ("R RETRY · W WATCH REPLAY" if can_watch_last() else "R TO RETRY")
 	var online: bool = net.get("active", false)
 	if versus and not online:
 		retry = retry.replace("RETRY", "REMATCH")
@@ -1464,12 +1538,22 @@ func _draw_replay_bar(cols: float) -> void:
 	if info.is_empty():
 		return
 	var state := "PAUSED" if info.paused else ("END" if info.finished else "REPLAY")
-	var filled := roundi(info.position_ms / maxf(1.0, info.duration_ms) * 20.0)
-	var line := "%s  %s / %s  %s%s  %s×" % [state, _fmt_time(info.position_ms), _fmt_time(info.duration_ms),
-		"█".repeat(filled), "░".repeat(20 - filled), str(info.speed)]
-	_t(cols / 2.0, -0.6, line, Style.YELLOW, false, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
-	var hint := "◀ ▶ SEEK · DROP PAUSE · CW / CCW SPEED · MENU EXITS" if touch_on else "SPACE PAUSE · ← → SEEK · ↑ ↓ SPEED · R RESTART · ESC EXIT"
-	_t(cols / 2.0, 23.8, hint, Style.DIM, true, false, 0.75, HORIZONTAL_ALIGNMENT_CENTER)
+	var y := -REPLAY_ROWS + 0.4
+	var size := int(_u / 0.6 * 0.95 * 1.12)
+	var tag_w := Style.tag(self, _gx(1), _gy(y) + _c / 2.0, state, size, Style.YELLOW, Style.INK, false, Color(0, 0, 0, 0), _c * 0.78)
+	var times := "%s / %s" % [_fmt_time(info.position_ms), _fmt_time(info.duration_ms)]
+	var speed := "%s×" % str(info.speed)
+	var left := 2.0 + tag_w / _u
+	_t(left, y, times, Style.TEXT)
+	var bar_x := _gx(left + times.length() + 2)
+	var bar_r := _gx(cols - speed.length() - 2)
+	var bar_y := _gy(y) + _c * 0.4
+	var span := maxf(0.0, bar_r - bar_x)
+	draw_rect(Rect2(bar_x, bar_y, span, _c * 0.2), Style.PANEL)
+	draw_rect(Rect2(bar_x, bar_y, span * minf(1.0, info.position_ms / maxf(1.0, info.duration_ms)), _c * 0.2), Style.YELLOW)
+	_t(cols - 1, y, speed, Style.YELLOW, false, true, 1.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	var keys := "← → SEEK · DROP PAUSE · CW / CCW SPEED" if touch_on else "SPACE PAUSE · ← → 5 S · ↑ ↓ SPEED · R RESTART · ESC EXIT"
+	_t(cols / 2.0, y + 0.9, keys, Style.DIM, true, false, 0.8, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _draw() -> void:
@@ -1483,13 +1567,14 @@ func _draw() -> void:
 	var versus: bool = stats.versus and not bot_stats.is_empty() and bot_board.size() == board.size()
 	var portrait := not versus and play.size.y > play.size.x * 1.1
 	var cols := 40.0 if portrait else (2.0 * PANEL + GAP if versus else float(PANEL))
-	var rows := 27.0 if portrait else float(ROWS)
+	var top := float(REPLAY_ROWS) if game.in_replay() else 0.0
+	var rows := (27.0 if portrait else float(ROWS)) + top
 	_u = floorf(minf(play.size.x / cols, play.size.y / (rows * 2.0)))
 	if _u < 3:
 		return
 	_c = _u * 2.0
 	_ox = play.position.x + floorf((play.size.x - cols * _u) / 2.0)
-	_oy = play.position.y + floorf((play.size.y - rows * _c) / 2.0)
+	_oy = play.position.y + floorf((play.size.y - rows * _c) / 2.0) + top * _c
 	var now := Time.get_ticks_msec() / 1000.0
 	flashes = flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
 	bot_flashes = bot_flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
@@ -1499,6 +1584,7 @@ func _draw() -> void:
 		var next: PackedByteArray = stats.next
 		_next_box(31, 1, 9, next.slice(0, 4))
 		var pf := _board_at(9, 0, board, flashes, stats, title, false)
+		_board_marks(pf, stats, false)
 		_callout(0, 6.5, 9, callout, callout_at)
 		var prog: String = ("%d pts" % stats.score) if stats.blitz else (("%d/%d" % [stats.progress, stats.goal]) if stats.goal > 0 else "%dL" % stats.lines)
 		var clock := _fmt_time(stats.goal * 1000 - stats.time_ms) if stats.blitz else _fmt_time(stats.time_ms)
@@ -1509,8 +1595,8 @@ func _draw() -> void:
 	var field := _player(0, stats, board, flashes, callout, callout_at, history, false, title)
 	if now - finesse_at < CALLOUT_TIME:
 		_t(SIDE / 2.0, 11, "FINESSE", Style.BAD, true, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
-	if not versus and not game.in_replay():
-		_overlay(0, 12, now)
+	if (not versus or game.in_replay()) and cfg.input_hud:
+		_overlay(0, 12, now, stats.inputs if game.in_replay() else null)
 	_overlays(field, stats, now, false, versus)
 	if versus:
 		var name := str(bot_stats.get("name", "Cold Clear"))
@@ -1518,7 +1604,7 @@ func _draw() -> void:
 			var line := "ROUND %d   %d - %d" % [net.round, net.score_you, net.score_them]
 			if net.rematch_them and not net.rematch_you:
 				line += "   REMATCH?"
-			_t(PANEL + GAP + BOARD_COL + 11, -0.6, line, Style.DIM, true, false, 0.9, HORIZONTAL_ALIGNMENT_CENTER)
+			_t(PANEL + GAP + BOARD_COL + 11, 23.6, line, Style.DIM, true, false, 0.9, HORIZONTAL_ALIGNMENT_CENTER)
 		var bf := _player(PANEL + GAP, bot_stats, bot_board, bot_flashes, bot_callout, bot_callout_at, bot_history, true, name)
 		_overlays(bf, bot_stats, now, true, true)
 	_draw_replay_bar(cols)
