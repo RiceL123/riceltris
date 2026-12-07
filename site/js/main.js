@@ -7,7 +7,7 @@ import { Pages, MODES } from "./pages.js";
 import { Net } from "./net.js";
 import { SessionFeed } from "./feeds.js";
 
-const URL_MODES = ["sprint", "cheese10", "cheese18", "cheese100", "zen", "versus"];
+const URL_MODES = ["sprint", "blitz", "cheese100", "zen", "versus"];
 const TOUCH_LAYOUT = [
   ["hard_drop", "⤓", 1, 0, "left"], ["move_left", "←", 0, 1, "left"], ["soft_drop", "↓", 1, 1, "left"], ["move_right", "→", 2, 1, "left"],
   ["hold", "H", 0, 0, "right"], ["rotate_180", "⟲", 1, 0, "right"], ["rotate_ccw", "↺", 0, 1, "right"], ["rotate_cw", "↻", 1, 1, "right"],
@@ -131,6 +131,7 @@ class App {
   }
 
   show() {
+    this.pages.attract?.stop();
     this.audio.unlock();
     this.playing = true;
     this.stage.hidden = false;
@@ -239,6 +240,7 @@ class App {
         if (e.code === "Escape") { this.pages.back(); e.preventDefault(); return; }
         const n = Number(e.key);
         if (this.pages.current === "play" && n >= 1 && n <= MODES.length) this.start(n - 1);
+        else if (this.pages.current === "play" && this.pages.consoleKeys?.(e)) e.preventDefault();
         return;
       }
       if (this.drawerOpen) {

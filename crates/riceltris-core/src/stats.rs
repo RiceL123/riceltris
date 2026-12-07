@@ -16,11 +16,16 @@ pub struct Stats {
     pub quads: u32,
     pub spins: u32,
     pub all_clears: u32,
+    pub score: u64,
 }
 
 impl Stats {
     pub fn new() -> Self {
         Self { combo: NO_CHAIN, b2b: NO_CHAIN, ..Default::default() }
+    }
+
+    pub fn level(&self) -> u32 {
+        1 + self.lines / crate::game::LINES_PER_LEVEL
     }
 
     fn secs(&self) -> f64 {

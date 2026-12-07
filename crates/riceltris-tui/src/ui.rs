@@ -694,6 +694,12 @@ fn draw_board(f: &mut Frame, view: &BoardView, area: Rect, size: usize) {
             Some(vec![Line::from("YOU WIN").bold().fg(GOLD), Line::from("R to rematch").fg(DIM)])
         }
         GameState::TopOut if view.versus => Some(vec![Line::from("K.O.").bold().fg(RED), Line::from("R to rematch").fg(DIM)]),
+        GameState::Finished if matches!(game.config().mode, GameMode::Blitz { .. }) => Some(vec![
+            Line::from("TIME UP").bold().fg(GOLD),
+            Line::from(format!("{} points", s.score)).bold(),
+            Line::from(format!("level {} · {} lines · {:.2} PPS", s.level(), s.lines, s.pps())),
+            Line::from("R to retry").fg(DIM),
+        ]),
         GameState::Finished => Some(vec![
             Line::from("FINISHED").bold().fg(GOLD),
             Line::from(fmt_time(s.elapsed_ms)).bold(),
@@ -811,6 +817,12 @@ fn draw_stats(f: &mut Frame, app: &App, area: Rect) {
         (GameMode::Cheese { .. }, Some((done, total))) => {
             lines.push(stat("Garbage", format!("{done}/{total}")));
             lines.push(stat("Left", format!("{}", total - done)).bold());
+        }
+        (GameMode::Blitz { secs }, _) => {
+            lines.push(stat("Score", s.score.to_string()).fg(GOLD).bold());
+            lines.push(stat("Level", s.level().to_string()));
+            lines.push(stat("Left", fmt_time(secs as f64 * 1000.0 - s.elapsed_ms)).bold());
+            lines.push(stat("Lines", s.lines.to_string()));
         }
         _ => lines.push(stat("Lines", s.lines.to_string())),
     }

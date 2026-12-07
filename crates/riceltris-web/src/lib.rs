@@ -18,6 +18,7 @@ fn mode_from(mode: u8, goal: u32) -> GameMode {
         1 => GameMode::Sprint { lines: goal },
         2 => GameMode::Cheese { rows: goal },
         3 => GameMode::Versus,
+        4 => GameMode::Blitz { secs: goal },
         _ => GameMode::Zen,
     }
 }
@@ -79,6 +80,9 @@ fn stats_json(g: &Game) -> Value {
         "countdown": g.countdown().unwrap_or(0),
         "mode": g.config().mode.name(),
         "cheese": matches!(g.config().mode, GameMode::Cheese { .. }),
+        "blitz": matches!(g.config().mode, GameMode::Blitz { .. }),
+        "score": s.score,
+        "level": s.level(),
         "progress": done,
         "goal": goal,
         "time_ms": s.elapsed_ms,

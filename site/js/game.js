@@ -11,6 +11,13 @@ const FLASH_MS = 150;
 const CALLOUT_MS = 1600;
 const IDLE_REDRAW_MS = 100;
 const SPARK = "▁▂▃▄▅▆▇█";
+const SIDE = 12;
+const BOARD_COL = SIDE + 1;
+const NEXT_COL = BOARD_COL + 23;
+const PANEL = NEXT_COL + SIDE;
+const GAP = 3;
+const PIECE = 0.8;
+const STATS_ROW = 15;
 const OVERLAY = [
   [["rotate_ccw", "↺"], ["rotate_cw", "↻"], ["rotate_180", "⟲"], ["hold", "H"]],
   [["move_left", "←"], ["soft_drop", "↓"], ["move_right", "→"], ["hard_drop", "⤓"]],
@@ -157,7 +164,7 @@ export class GameScreen {
     const usableW = cssW * (1 - 2 * sideL);
     const usableH = cssH * (1 - reserve);
     const gridCols = n >= 2 ? Math.ceil(n / 2) : 0;
-    const cols = n === 1 ? 99 : n >= 2 ? 58 + gridCols * 13 : portrait ? 40 : 58;
+    const cols = n === 1 ? 2 * PANEL + GAP : n >= 2 ? PANEL + 2 + gridCols * 13 : portrait ? 40 : PANEL;
     const rows = portrait ? 27 : 25;
     let cw = Math.floor(Math.min(usableW / cols, usableH / (rows * 2)) * this.dpr) / this.dpr;
     cw = Math.max(3, cw);
@@ -238,7 +245,7 @@ export class GameScreen {
     ctx.fillStyle = C.bg;
     ctx.fillRect(ox + col * cw, oy + row * ch, w * cw, h * ch);
     if (portrait) this.portraitLine(this.stats);
-    else this.statsBlock(0, 16, this.stats);
+    else this.statsBlock(0, this.myLines(this.stats), true);
   }
 
   render(now) {
@@ -257,61 +264,65 @@ export class GameScreen {
   }
 
   renderWide(now, s) {
-    const lcol = 0;
-    const bcol = 17;
-    const rcol = 40;
-    this.holdBox(lcol, 1, 16, s);
-    this.calloutText(lcol, 7, 16, this.callout, now);
-    if (now - this.finesseAt < CALLOUT_MS) this.text(lcol + 8, 12, "finesse", C.bad, { align: "center", bold: true });
-    if (!this.opps.length && !this.app.feed.inReplay()) this.overlay(lcol, 13, now);
-    this.statsBlock(lcol, 16, s);
-    const field = this.boardAt(bcol, 0, this.board, this.flashes, s, now);
-    this.meter(bcol - 1, s.pending, field);
-    this.nextBox(rcol, 1, 16, s.next);
-    this.graphs(rcol, 14, 16);
+    const solo = !this.opps.length && !this.app.feed.inReplay();
+    const field = this.player(0, s, { board: this.board, flashes: this.flashes, callout: this.callout, history: this.history }, now, null);
+    if (now - this.finesseAt < CALLOUT_MS) this.text(SIDE / 2, 11, "FINESSE", C.bad, { align: "center", bold: true, display: true });
+    if (solo) this.overlay(0, 12, now);
     this.overlays(field, s, now, false);
     if (this.opps.length === 1) {
       const o = this.opps[0];
       const st = this.opp[o.id];
-      const b = o.stats;
-      const bcol2 = 59;
-      const f2 = this.boardAt(bcol2, 0, st.board, st.flashes, b, now, o.name);
-      this.meter(bcol2 - 1, b.pending, f2);
-      this.botPanel(82, 1, b, now, st.callout, o);
-      this.overlays(f2, b, now, true);
+      const f2 = this.player(PANEL + GAP, o.stats, { board: st.board, flashes: st.flashes, callout: st.callout, history: this.oppHistory }, now, o);
+      this.overlays(f2, o.stats, now, true);
     } else if (this.opps.length >= 2) {
-      this.opps.forEach((o, i) => this.miniBoard(58 + Math.floor(i / 2) * 13, (i % 2) * 12 + 0.5, o, now));
+      this.opps.forEach((o, i) => this.miniBoard(PANEL + 2 + Math.floor(i / 2) * 13, (i % 2) * 12 + 0.5, o, now));
     }
+  }
+
+  player(base, s, view, now, o) {
+    this.holdBox(base, 1, SIDE, s);
+    this.calloutText(base, 6.5, SIDE, view.callout, now);
+    const field = this.boardAt(base + BOARD_COL, 0, view.board, view.flashes, s, now, o?.name);
+    this.meter(base + BOARD_COL - 1, s.pending, field);
+    const next = this.nextBox(base + NEXT_COL, 1, SIDE, o ? s.next.slice(0, 5) : s.next);
+    this.graphs(base + NEXT_COL, next + 2, SIDE, view.history, o ? C.accent : C.text);
+    this.statsBlock(base, o ? this.oppLines(s, o) : this.myLines(s), !o);
+    return field;
   }
 
   renderPortrait(now, s) {
     const bcol = 9;
-    this.holdBox(0, 1, 9, s, true);
-    this.nextBox(31, 1, 9, s.next.slice(0, 4), true);
+    this.holdBox(0, 1, 9, s);
+    this.nextBox(31, 1, 9, s.next.slice(0, 4));
     const field = this.boardAt(bcol, 0, this.board, this.flashes, s, now);
     this.meter(bcol - 1, s.pending, field);
-    this.calloutText(0, 8, 9, this.callout, now);
+    this.calloutText(0, 6.5, 9, this.callout, now);
     this.statsArea = { col: 0, row: 24, w: 40, h: 1.8, portrait: true };
     this.portraitLine(s);
     this.overlays(field, s, now, false);
   }
 
-  holdBox(col, row, w, s, small) {
-    this.box(col, row, w, small ? 4 : 5, "HOLD");
+  holdBox(col, row, w, s) {
+    this.box(col, row, w, 4, "HOLD");
     if (s.hold > 0) {
       const { cw, ch, ox, oy } = this.L;
-      const size = cw;
-      drawPiece(this.ctx, this.pieceCells[s.hold], s.hold, ox + (col + (w - 4) / 2) * cw, oy + (row + 1.5) * ch, size, this.app.skin, s.hold_used);
+      const size = ch * PIECE;
+      const x = ox + (col + 0.5) * cw + ((w - 1) * cw - 4 * size) / 2;
+      const y = oy + (row + 0.5) * ch + (3 * ch - 2 * size) / 2;
+      drawPiece(this.ctx, this.pieceCells[s.hold], s.hold, x, y, size, this.app.skin, s.hold_used);
     }
   }
 
-  nextBox(col, row, w, next, small) {
+  nextBox(col, row, w, next) {
     const h = next.length * 2 + 2;
     this.box(col, row, w, h, "NEXT");
     const { cw, ch, ox, oy } = this.L;
+    const size = ch * PIECE;
+    const x = ox + (col + 0.5) * cw + ((w - 1) * cw - 4 * size) / 2;
     next.forEach((k, i) => {
-      drawPiece(this.ctx, this.pieceCells[k], k, ox + (col + (w - 4) / 2) * cw, oy + (row + 1.5 + i * 2) * ch, cw, this.app.skin);
+      drawPiece(this.ctx, this.pieceCells[k], k, x, oy + (row + 1 + i * 2) * ch + (2 * ch - 2 * size) / 2, size, this.app.skin);
     });
+    return row + h;
   }
 
   boardAt(col, row, bytes, flashes, s, now, bot) {
@@ -411,71 +422,76 @@ export class GameScreen {
     const input = this.app.input;
     OVERLAY.forEach((line, r) => {
       line.forEach(([action, glyph], i) => {
-        const c = col + i * 4;
+        const c = col + i * 3;
         const lit = input.lit(action, now);
         const { cw, ch, ox, oy } = this.L;
         this.ctx.fillStyle = lit ? ACTION_COLORS[action] : C.panel;
-        this.ctx.fillRect(ox + c * cw, oy + (row + r) * ch + 1, cw * 3, ch - 2);
+        this.ctx.fillRect(ox + c * cw, oy + (row + r) * ch + 1, cw * 2.6, ch - 2);
         if (!lit) {
           this.ctx.fillStyle = C.faint;
-          this.ctx.fillRect(ox + c * cw, oy + (row + r + 1) * ch - 3, cw * 3, 2);
+          this.ctx.fillRect(ox + c * cw, oy + (row + r + 1) * ch - 3, cw * 2.6, 2);
         }
-        this.text(c + 1, row + r, glyph, lit ? C.bg : C.dim, { bold: true });
+        this.text(c + 1.3, row + r, glyph, lit ? C.bg : C.dim, { bold: true, align: "center" });
       });
     });
   }
 
   portraitLine(s) {
-    const prog = s.goal > 0 ? `${s.progress}/${s.goal}` : `${s.lines}L`;
-    this.text(9 + 11, 24.4, `${prog}   ${fmtTime(s.time_ms)}   ${s.pps.toFixed(2)} pps`, C.text, { align: "center", bold: true });
+    const prog = s.blitz ? `${s.score} pts` : s.goal > 0 ? `${s.progress}/${s.goal}` : `${s.lines}L`;
+    const time = s.blitz ? fmtTime(s.goal * 1000 - s.time_ms) : fmtTime(s.time_ms);
+    this.text(9 + 11, 24.4, `${prog}   ${time}   ${s.pps.toFixed(2)} pps`, C.text, { align: "center", bold: true });
   }
 
-  statsBlock(col, row, s) {
+  myLines(s) {
     const lines = [];
-    if (s.goal > 0) lines.push([s.cheese ? "GARBAGE" : "LINES", `${s.progress}/${s.goal}`, C.text]);
-    else lines.push(["LINES", String(s.lines), C.text]);
-    lines.push(["TIME", fmtTime(s.time_ms), C.text]);
-    lines.push([s.cheese ? "BLOCKS" : "PIECES", String(s.pieces), s.cheese ? C.accent : C.text]);
+    if (s.blitz) {
+      lines.push(["SCORE", String(s.score), C.accent]);
+      lines.push(["LEVEL", String(s.level), C.text]);
+      lines.push(["LEFT", fmtTime(s.goal * 1000 - s.time_ms), C.text]);
+      lines.push(["LINES", String(s.lines), C.text]);
+    } else {
+      if (s.goal > 0) lines.push([s.cheese ? "GARBAGE" : "LINES", `${s.progress}/${s.goal}`, C.text]);
+      else lines.push(["LINES", String(s.lines), C.text]);
+      lines.push(["TIME", fmtTime(s.time_ms), C.text]);
+      lines.push([s.cheese ? "BLOCKS" : "PIECES", String(s.pieces), s.cheese ? C.accent : C.text]);
+    }
     lines.push(["PPS", s.pps.toFixed(2), C.text]);
     lines.push(["APM", s.apm.toFixed(1), C.text]);
-    lines.push(["KPP", s.kpp.toFixed(2), C.text]);
+    if (!s.blitz) lines.push(["KPP", s.kpp.toFixed(2), C.text]);
     lines.push(["FINESSE", String(s.finesse), s.finesse ? C.bad : C.text]);
+    return this.chains(lines, s);
+  }
+
+  oppLines(s, o) {
+    const lines = [["LINES", String(s.lines), C.text], ["ATTACK", String(s.attack), C.text], ["PPS", s.pps.toFixed(2), C.text], ["APM", s.apm.toFixed(1), C.text]];
+    if (o.bot && !s.replay && s.nodes !== undefined) {
+      lines.push(["SEARCH", s.nodes >= 1e6 ? `${(s.nodes / 1e6).toFixed(1)}M` : `${Math.floor(s.nodes / 1000)}k`, C.text]);
+      lines.push(["PACE", s.turn_based ? "turns" : `${s.bot_pps.toFixed(1)}/s`, C.text]);
+    }
+    return this.chains(lines, s);
+  }
+
+  chains(lines, s) {
     if (s.b2b >= 1) lines.push(["B2B", `×${s.b2b}`, C.accent]);
     if (s.combo >= 1) lines.push(["COMBO", String(s.combo), C.orange]);
-    const r0 = Math.min(row, 24 - lines.length);
-    this.statsArea = { col, row: r0, w: 17, h: lines.length, portrait: false };
+    return lines;
+  }
+
+  statsBlock(col, lines, mine) {
+    const r0 = Math.min(STATS_ROW, 24 - lines.length);
+    if (mine) this.statsArea = { col, row: r0, w: SIDE + 1, h: lines.length, portrait: false };
     lines.forEach(([k, v, color], i) => {
       this.text(col, r0 + i, k, C.dim, { display: true, scale: 0.85 });
-      this.text(col + 16, r0 + i, v, color, { align: "right", bold: true });
+      this.text(col + SIDE, r0 + i, v, color, { align: "right", bold: true });
     });
   }
 
-  graphs(col, row, w) {
-    const h = this.history;
-    const b = this.oppHistory;
-    const cur = (hist, idx) => (hist.length >= 3 ? hist[hist.length - 3 + idx] : 0);
-    this.text(col, row, `PPS ${cur(h, 1).toFixed(2)}`, C.dim, { display: true });
-    this.text(col, row + 1, spark(h, 1, w, 1), C.text);
-    if (b.length) this.text(col, row + 2, spark(b, 1, w, 1), C.accent);
-    const r = row + (b.length ? 4 : 3);
-    this.text(col, r, `APM ${cur(h, 2).toFixed(0)}`, C.dim, { display: true });
-    this.text(col, r + 1, spark(h, 2, w, 10), C.text);
-    if (b.length) this.text(col, r + 2, spark(b, 2, w, 10), C.accent);
-  }
-
-  botPanel(col, row, b, now, callout, o) {
-    this.holdBox(col, row, 16, b);
-    this.nextBox(col, row + 6, 16, b.next.slice(0, 3));
-    const lines = [["APM", b.apm.toFixed(1)], ["PPS", b.pps.toFixed(2)], ["ATTACK", String(b.attack)], ["LINES", String(b.lines)]];
-    if (o.bot && !b.replay && b.nodes !== undefined) {
-      lines.push(["SEARCH", b.nodes >= 1e6 ? `${(b.nodes / 1e6).toFixed(1)}M` : `${Math.floor(b.nodes / 1000)}k`]);
-      lines.push(["PACE", b.turn_based ? "turns" : `${b.bot_pps.toFixed(1)}/s`]);
-    }
-    lines.forEach(([k, v], i) => {
-      this.text(col, row + 15 + i, k, C.dim, { display: true, scale: 0.85 });
-      this.text(col + 16, row + 15 + i, v, C.text, { align: "right", bold: true });
-    });
-    this.calloutText(col, row + 22, 16, callout, now);
+  graphs(col, row, w, hist, color) {
+    const cur = (idx) => (hist.length >= 3 ? hist[hist.length - 3 + idx] : 0);
+    this.text(col, row, `PPS ${cur(1).toFixed(2)}`, C.dim, { display: true, scale: 0.85 });
+    this.text(col, row + 1, spark(hist, 1, w, 1), color);
+    this.text(col, row + 2.5, `APM ${cur(2).toFixed(0)}`, C.dim, { display: true, scale: 0.85 });
+    this.text(col, row + 3.5, spark(hist, 2, w, 10), color);
   }
 
   center(f, row, s, color, scale = 1, mono = false) {
@@ -508,7 +524,11 @@ export class GameScreen {
       if (s.state === "top_out") this.banner(f, mid, "K.O.", C.bad, C.ink);
     } else if (s.state === "finished") {
       if (this.opps.length) this.banner(f, mid - 1, "YOU WIN", C.accent, C.ink);
-      else {
+      else if (s.blitz) {
+        this.banner(f, mid - 2, "TIME UP", C.accent, C.ink);
+        this.center(f, mid, `${s.score}`, C.text, 1.6, true);
+        this.center(f, mid + 1.5, `LEVEL ${s.level} · ${s.lines} LINES`, C.dim);
+      } else {
         this.banner(f, mid - 2, "CLEAR", C.good, C.ink);
         this.center(f, mid, fmtTime(s.time_ms), C.text, 1.4, true);
         if (s.cheese) this.center(f, mid + 1.5, `${s.pieces} BLOCKS`, C.accent);

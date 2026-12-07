@@ -16,10 +16,12 @@ pub enum GameMode {
     Sprint { lines: u32 },
     Cheese { rows: u32 },
     Versus,
+    Blitz { secs: u32 },
 }
 
 impl GameMode {
     pub const SPRINT_40: GameMode = GameMode::Sprint { lines: 40 };
+    pub const BLITZ_2MIN: GameMode = GameMode::Blitz { secs: 120 };
 
     pub fn name(self) -> String {
         match self {
@@ -27,6 +29,8 @@ impl GameMode {
             GameMode::Sprint { lines } => format!("{lines}L Sprint"),
             GameMode::Cheese { rows } => format!("Cheese Race {rows}"),
             GameMode::Versus => "Versus Cold Clear".into(),
+            GameMode::Blitz { secs } if secs % 60 == 0 => format!("Blitz {}:00", secs / 60),
+            GameMode::Blitz { secs } => format!("Blitz {secs}s"),
         }
     }
 }
@@ -333,6 +337,15 @@ impl Game {
             return;
         }
         self.stats.elapsed_ms += dt;
+        if let GameMode::Blitz { secs } = self.config.mode
+            && self.stats.elapsed_ms >= secs as f64 * 1000.0
+        {
+            self.stats.elapsed_ms = secs as f64 * 1000.0;
+            self.state = GameState::Finished;
+            self.events.push(GameEvent::Finished);
+            self.events.push(GameEvent::Sound(SoundEvent::Win));
+            return;
+        }
         self.history.record(&self.stats);
         self.step_auto_shift(dt);
         self.step_gravity(dt);
@@ -396,18 +409,32 @@ impl Game {
     fn step_gravity(&mut self, dt: f64) {
         let soft = self.input.is_held(GameAction::SoftDrop);
         if soft && self.config.sdf.is_infinite() {
-            while self.fall() {}
+            while self.fall() {
+                self.stats.score += SOFT_DROP_POINTS;
+            }
             return;
         }
         let factor = if soft { self.config.sdf.max(1.0) } else { 1.0 };
+        let gravity = self.gravity_ms();
         self.gravity_acc_ms += dt * factor;
-        while self.gravity_acc_ms >= self.config.gravity_ms {
-            self.gravity_acc_ms -= self.config.gravity_ms;
+        while self.gravity_acc_ms >= gravity {
+            self.gravity_acc_ms -= gravity;
             if !self.fall() {
                 self.gravity_acc_ms = 0.0;
                 break;
             }
+            if soft {
+                self.stats.score += SOFT_DROP_POINTS;
+            }
         }
+    }
+
+    fn gravity_ms(&self) -> f64 {
+        if !matches!(self.config.mode, GameMode::Blitz { .. }) {
+            return self.config.gravity_ms;
+        }
+        let l = self.stats.level().min(MAX_LEVEL) as f64 - 1.0;
+        (self.config.gravity_ms * (0.8 - l * 0.007).powf(l)).max(1.0)
     }
 
     fn step_lock(&mut self, dt: f64) {
@@ -477,6 +504,7 @@ impl Game {
 
     fn hard_drop(&mut self) {
         let dropped = self.active.dropped(&self.board);
+        self.stats.score += HARD_DROP_POINTS * (dropped.y - self.active.y).max(0) as u64;
         if dropped.y != self.active.y {
             self.last_rotation_kick = None;
         }
@@ -588,10 +616,12 @@ impl Game {
     }
 
     fn score_clear(&mut self, piece: PieceKind, n: u32, spin: Spin) -> u32 {
+        let level = self.stats.level() as u64;
         let s = &mut self.stats;
         s.lines += n;
         if n == 0 {
             s.combo = NO_CHAIN;
+            s.score += clear_points(piece, spin, 0) * level;
             if spin != Spin::None {
                 s.spins += 1;
                 self.events.push(GameEvent::Sound(SoundEvent::Spin));
@@ -620,6 +650,10 @@ impl Game {
             false
         };
         let all_clear = self.board.is_empty();
+        let points = clear_points(piece, spin, n) * level;
+        s.score += if b2b_bonus { points * 3 / 2 } else { points }
+            + COMBO_POINTS * s.combo.max(0) as u64 * level
+            + if all_clear { ALL_CLEAR_POINTS * level } else { 0 };
         let attack = base_attack(spin, n)
             + if b2b_bonus { B2B_BONUS } else { 0 }
             + combo_bonus(s.combo as u32)
@@ -663,7 +697,7 @@ impl Game {
 
     fn goal_reached(&self) -> bool {
         match self.config.mode {
-            GameMode::Zen | GameMode::Versus => false,
+            GameMode::Zen | GameMode::Versus | GameMode::Blitz { .. } => false,
             GameMode::Sprint { lines } => self.stats.lines >= lines,
             GameMode::Cheese { rows } => self.stats.garbage_cleared >= rows,
         }
@@ -758,6 +792,7 @@ impl Game {
     pub fn progress(&self) -> Option<(u32, u32)> {
         match self.config.mode {
             GameMode::Zen | GameMode::Versus => None,
+            GameMode::Blitz { secs } => Some(((self.stats.elapsed_ms / 1000.0) as u32, secs)),
             GameMode::Sprint { lines } => Some((self.stats.lines.min(lines), lines)),
             GameMode::Cheese { rows } => Some((self.stats.garbage_cleared.min(rows), rows)),
         }
@@ -842,6 +877,31 @@ impl Game {
         self.shift_dir = 0;
         self.das_held_ms = 0.0;
         self.arr_acc_ms = 0.0;
+    }
+}
+
+pub const SOFT_DROP_POINTS: u64 = 1;
+pub const HARD_DROP_POINTS: u64 = 2;
+pub const COMBO_POINTS: u64 = 50;
+pub const ALL_CLEAR_POINTS: u64 = 3500;
+pub const LINES_PER_LEVEL: u32 = 10;
+pub const MAX_LEVEL: u32 = 20;
+
+pub fn clear_points(piece: PieceKind, spin: Spin, lines: u32) -> u64 {
+    let spin = if piece != PieceKind::T && spin != Spin::None { Spin::Mini } else { spin };
+    match (spin, lines) {
+        (Spin::None, 0) => 0,
+        (Spin::None, 1) => 100,
+        (Spin::None, 2) => 300,
+        (Spin::None, 3) => 500,
+        (Spin::None, _) => 800,
+        (Spin::Mini, 0) => 100,
+        (Spin::Mini, 1) => 200,
+        (Spin::Mini, _) => 400,
+        (Spin::Full, 0) => 400,
+        (Spin::Full, 1) => 800,
+        (Spin::Full, 2) => 1200,
+        (Spin::Full, _) => 1600,
     }
 }
 
@@ -964,6 +1024,50 @@ mod tests {
         assert_eq!(c[0].title(), "QUAD");
         assert_eq!(c[0].attack, 4 + 10);
         assert!(c[0].all_clear);
+    }
+
+    #[test]
+    fn blitz_ends_on_the_clock_and_keeps_the_score() {
+        let mut g = Game::new(Config { mode: GameMode::Blitz { secs: 2 }, countdown_steps: 0, ..Config::default() }, 7);
+        press(&mut g, GameAction::HardDrop);
+        let after_drop = g.stats().score;
+        assert!(after_drop >= 2 * 18, "hard drop scored {after_drop}");
+        for _ in 0..19 {
+            g.tick(0.1);
+        }
+        assert_eq!(g.state(), GameState::Playing);
+        for _ in 0..3 {
+            g.tick(0.1);
+        }
+        assert_eq!(g.state(), GameState::Finished);
+        assert_eq!(g.stats().elapsed_ms, 2000.0);
+        assert_eq!(g.progress(), Some((2, 2)));
+    }
+
+    #[test]
+    fn blitz_gravity_speeds_up_with_level() {
+        let mut g = Game::new(Config { mode: GameMode::BLITZ_2MIN, ..Config::default() }, 7);
+        let slow = g.gravity_ms();
+        g.stats.lines = 50;
+        let level6 = g.gravity_ms();
+        assert!(level6 < slow / 3.0, "{slow} -> {level6}");
+        g.stats.lines = 150;
+        assert!(g.gravity_ms() < level6 / 10.0, "{level6} -> {}", g.gravity_ms());
+        g.config.mode = GameMode::Zen;
+        assert_eq!(g.gravity_ms(), g.config.gravity_ms);
+    }
+
+    #[test]
+    fn line_clear_points_scale_with_level_and_b2b() {
+        let mut g = Game::new(zen(), 7);
+        set_rows(&mut g, &["#########.", "#########.", "#########.", "#########."]);
+        g.spawn(PieceKind::I);
+        g.active = ActivePiece { kind: PieceKind::I, rot: 1, x: 7, y: TOTAL_HEIGHT as i32 - 4 };
+        g.stats.score = 0;
+        g.lock_piece();
+        assert_eq!(g.stats().score, 800 + ALL_CLEAR_POINTS);
+        assert_eq!(clear_points(PieceKind::T, Spin::Full, 2), 1200);
+        assert_eq!(clear_points(PieceKind::S, Spin::Full, 2), 400);
     }
 
     #[test]

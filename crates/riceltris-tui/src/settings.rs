@@ -29,8 +29,7 @@ const MAX_BINDINGS: usize = 4;
 
 pub const MODES: &[(&str, GameMode)] = &[
     ("sprint40", GameMode::Sprint { lines: 40 }),
-    ("cheese10", GameMode::Cheese { rows: 10 }),
-    ("cheese18", GameMode::Cheese { rows: 18 }),
+    ("blitz", GameMode::BLITZ_2MIN),
     ("cheese100", GameMode::Cheese { rows: 100 }),
     ("zen", GameMode::Zen),
     ("versus", GameMode::Versus),

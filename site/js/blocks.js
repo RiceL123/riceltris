@@ -97,9 +97,16 @@ export function drawBlock(ctx, x, y, w, h, k, skin, ghost = false, dim = false) 
 
 export function drawPiece(ctx, cells, kind, x, y, size, skin, dim = false) {
   let w = 0;
-  for (let i = 0; i < cells.length; i += 2) w = Math.max(w, cells[i] + 1);
-  const ox = x + ((4 - w) * size) / 2;
+  let top = Infinity;
+  let bottom = 0;
   for (let i = 0; i < cells.length; i += 2) {
-    drawBlock(ctx, ox + cells[i] * size, y + cells[i + 1] * size, size, size, kind, skin, false, dim);
+    w = Math.max(w, cells[i] + 1);
+    top = Math.min(top, cells[i + 1]);
+    bottom = Math.max(bottom, cells[i + 1] + 1);
+  }
+  const ox = x + ((4 - w) * size) / 2;
+  const oy = y + ((2 - (bottom - top)) * size) / 2 - top * size;
+  for (let i = 0; i < cells.length; i += 2) {
+    drawBlock(ctx, ox + cells[i] * size, oy + cells[i + 1] * size, size, size, kind, skin, false, dim);
   }
 }
