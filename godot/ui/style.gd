@@ -1,17 +1,37 @@
 class_name Style
 
-const BG := Color("0b0d12")
-const SURFACE := Color("141821")
-const RAISED := Color("1c212d")
-const LINE := Color("2a3142")
-const TEXT := Color("eef1f6")
-const MUTED := Color("8c95a8")
-const ACCENT := Color("ffb547")
-const ACCENT_TEXT := Color("1a1206")
-const GOOD := Color("4cd38a")
-const BAD := Color("ff5d6c")
-const FIELD := Color("0f1218")
-const GRID := Color("262c3a")
+const PAPER := Color("e4e3de")
+const PAPER_3 := Color("f7f6f2")
+const GRID_INK := Color(0.07, 0.075, 0.086, 0.055)
+const HAIR := Color("c3c2bb")
+const INK := Color("121316")
+const INK_2 := Color("1b1d21")
+const INK_3 := Color("2a2d33")
+const INK_LINE := Color("3a3d45")
+const MUTE := Color("6a6c71")
+const MUTE_ON_INK := Color("8d9098")
+const ON_INK := Color("f2f1ec")
+const LEDE := Color("3e4045")
+const YELLOW := Color("ffe100")
+const RED := Color("e5402f")
+const GREEN := Color("2f9e57")
+
+const BG := Color("0d0e10")
+const PANEL := Color("17181b")
+const LINE := Color("33363d")
+const TICK := Color("8a8d95")
+const TEXT := Color("ecebe6")
+const DIM := Color("80838b")
+const FAINT := Color("2c2f35")
+const FIELD := Color("08090a")
+const GOOD := Color("4fd27a")
+const BAD := Color("f0503c")
+const ORANGE := Color("ff9f3a")
+const PURPLE := Color("c06ae6")
+
+const DISPLAY := 0
+const SANS := 1
+const MONO := 2
 
 const PIECES := [
 	Color(0, 0, 0, 0),
@@ -19,18 +39,56 @@ const PIECES := [
 	Color("62d468"), Color("b05de0"), Color("ef4f62"), Color("6b7385"),
 ]
 
+const _FILES := {
+	"0:600": "res://fonts/BarlowCondensed-SemiBold.woff2",
+	"0:700": "res://fonts/BarlowCondensed-Bold.woff2",
+	"1:500": "res://fonts/Barlow-Medium.woff2",
+	"1:600": "res://fonts/Barlow-SemiBold.woff2",
+}
+
 static var _fonts := {}
+static var _mono_file: FontFile
 
 
-static func font(weight := 500) -> Font:
-	if _fonts.has(weight):
-		return _fonts[weight]
+static func _mono() -> FontFile:
+	if _mono_file == null:
+		_mono_file = load("res://fonts/JetBrainsMono.woff2")
+	return _mono_file
+
+
+static func font(family := SANS, weight := 500, spacing := 0) -> Font:
+	var key := "%d:%d:%d" % [family, weight, spacing]
+	if _fonts.has(key):
+		return _fonts[key]
 	var f := FontVariation.new()
-	f.base_font = load("res://fonts/SpaceGrotesk.ttf")
-	var wght := TextServerManager.get_primary_interface().name_to_tag("wght")
-	f.variation_opentype = {wght: weight}
-	_fonts[weight] = f
+	if family == MONO:
+		f.base_font = _mono()
+		var wght := TextServerManager.get_primary_interface().name_to_tag("wght")
+		f.variation_opentype = {wght: weight}
+	else:
+		var w := 700 if family == DISPLAY and weight >= 700 else (600 if weight >= 600 or family == DISPLAY else 500)
+		f.base_font = load(_FILES["%d:%d" % [family, w]])
+		f.fallbacks = [_mono()]
+	f.spacing_glyph = spacing
+	_fonts[key] = f
 	return f
+
+
+static func em(size: int, amount: float) -> int:
+	return roundi(size * amount)
+
+
+static func label(text: String, size := 15, color := INK, family := SANS, weight := 500, tracking := 0.0) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", font(family, weight, em(size, tracking)))
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	return l
+
+
+static func caps(text: String, size := 15, color := INK, weight := 600, tracking := 0.08) -> Label:
+	return label(text.to_upper(), size, color, DISPLAY, weight, tracking)
 
 
 static func box(bg: Color, border := Color(0, 0, 0, 0), border_w := 0, pad := Vector2(14, 8)) -> StyleBoxFlat:
@@ -42,6 +100,16 @@ static func box(bg: Color, border := Color(0, 0, 0, 0), border_w := 0, pad := Ve
 	s.content_margin_right = pad.x
 	s.content_margin_top = pad.y
 	s.content_margin_bottom = pad.y
+	s.anti_aliasing = false
+	return s
+
+
+static func outline(color: Color, width := 2, grow := 3.0) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.draw_center = false
+	s.border_color = color
+	s.set_border_width_all(width)
+	s.set_expand_margin_all(grow)
 	s.anti_aliasing = false
 	return s
 
@@ -58,47 +126,144 @@ static func cached_box(bg: Color, border := Color(0, 0, 0, 0), border_w := 0, pa
 
 static func theme() -> Theme:
 	var t := Theme.new()
-	t.default_font = font(500)
-	t.default_font_size = 16
-	t.set_color("font_color", "Label", TEXT)
-	for cls in ["Button", "OptionButton", "CheckButton"]:
-		t.set_stylebox("normal", cls, box(RAISED))
-		t.set_stylebox("hover", cls, box(RAISED.lightened(0.08)))
-		t.set_stylebox("pressed", cls, box(ACCENT))
-		t.set_stylebox("disabled", cls, box(SURFACE))
-		t.set_stylebox("focus", cls, box(Color(0, 0, 0, 0), ACCENT, 2))
-		t.set_color("font_color", cls, TEXT)
-		t.set_color("font_hover_color", cls, TEXT)
-		t.set_color("font_focus_color", cls, TEXT)
-		t.set_color("font_pressed_color", cls, ACCENT_TEXT)
-		t.set_color("font_hover_pressed_color", cls, ACCENT_TEXT)
-		t.set_color("font_disabled_color", cls, MUTED.darkened(0.3))
-	t.set_stylebox("normal", "CheckButton", box(Color(0, 0, 0, 0)))
-	t.set_stylebox("pressed", "CheckButton", box(Color(0, 0, 0, 0)))
-	t.set_stylebox("hover", "CheckButton", box(Color(0, 0, 0, 0)))
-	t.set_stylebox("hover_pressed", "CheckButton", box(Color(0, 0, 0, 0)))
-	t.set_color("font_pressed_color", "CheckButton", TEXT)
-	t.set_color("font_hover_pressed_color", "CheckButton", TEXT)
-	t.set_stylebox("panel", "PopupMenu", box(RAISED, LINE, 1, Vector2(6, 6)))
-	t.set_color("font_color", "PopupMenu", TEXT)
-	t.set_color("font_hover_color", "PopupMenu", ACCENT)
-	t.set_stylebox("hover", "PopupMenu", box(SURFACE))
-	t.set_stylebox("panel", "PanelContainer", box(SURFACE, LINE, 1, Vector2(22, 18)))
-	t.set_stylebox("scroll", "VScrollBar", box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, Vector2(3, 0)))
-	t.set_stylebox("grabber", "VScrollBar", box(LINE, Color(0, 0, 0, 0), 0, Vector2(3, 0)))
-	t.set_stylebox("grabber_highlight", "VScrollBar", box(MUTED, Color(0, 0, 0, 0), 0, Vector2(3, 0)))
-	t.set_stylebox("grabber_pressed", "VScrollBar", box(ACCENT, Color(0, 0, 0, 0), 0, Vector2(3, 0)))
-	t.set_color("default_color", "RichTextLabel", TEXT)
-	t.set_font("bold_font", "RichTextLabel", font(700))
-	t.set_font("normal_font", "RichTextLabel", font(400))
-	t.set_color("font_color", "LinkButton", ACCENT)
+	t.default_font = font(SANS, 500)
+	t.default_font_size = 15
+	t.set_color("font_color", "Label", INK)
+	var empty := StyleBoxEmpty.new()
+	t.set_stylebox("normal", "Button", box(Color(0, 0, 0, 0), INK, 1, Vector2(18, 8)))
+	t.set_stylebox("hover", "Button", box(INK, INK, 1, Vector2(18, 8)))
+	t.set_stylebox("pressed", "Button", box(INK, INK, 1, Vector2(18, 8)))
+	t.set_stylebox("hover_pressed", "Button", box(INK, INK, 1, Vector2(18, 8)))
+	t.set_stylebox("disabled", "Button", box(Color(0, 0, 0, 0), HAIR, 1, Vector2(18, 8)))
+	t.set_stylebox("focus", "Button", outline(INK))
+	t.set_font("font", "Button", font(DISPLAY, 600, em(15, 0.1)))
+	t.set_font_size("font_size", "Button", 15)
+	t.set_color("font_color", "Button", INK)
+	t.set_color("font_hover_color", "Button", PAPER_3)
+	t.set_color("font_focus_color", "Button", INK)
+	t.set_color("font_pressed_color", "Button", PAPER_3)
+	t.set_color("font_hover_pressed_color", "Button", PAPER_3)
+	t.set_color("font_disabled_color", "Button", HAIR)
+	t.set_stylebox("normal", "LineEdit", box(PAPER_3, INK, 1, Vector2(10, 7)))
+	t.set_stylebox("read_only", "LineEdit", box(INK, INK, 1, Vector2(12, 9)))
+	t.set_stylebox("focus", "LineEdit", outline(YELLOW, 2, 0.0))
+	t.set_font("font", "LineEdit", font(MONO, 500))
+	t.set_font_size("font_size", "LineEdit", 14)
+	t.set_color("font_color", "LineEdit", INK)
+	t.set_color("font_uneditable_color", "LineEdit", YELLOW)
+	t.set_color("font_placeholder_color", "LineEdit", MUTE)
+	t.set_color("caret_color", "LineEdit", INK)
+	t.set_color("selection_color", "LineEdit", YELLOW)
+	t.set_color("font_selected_color", "LineEdit", INK)
+	t.set_stylebox("panel", "PanelContainer", empty)
+	t.set_stylebox("scroll", "VScrollBar", box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, Vector2(4, 0)))
+	t.set_stylebox("scroll_focus", "VScrollBar", box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, Vector2(4, 0)))
+	t.set_stylebox("grabber", "VScrollBar", box(Color(INK, 0.35), Color(0, 0, 0, 0), 0, Vector2(4, 0)))
+	t.set_stylebox("grabber_highlight", "VScrollBar", box(Color(INK, 0.6), Color(0, 0, 0, 0), 0, Vector2(4, 0)))
+	t.set_stylebox("grabber_pressed", "VScrollBar", box(INK, Color(0, 0, 0, 0), 0, Vector2(4, 0)))
+	t.set_stylebox("panel", "TooltipPanel", box(INK, INK, 0, Vector2(8, 5)))
+	t.set_color("font_color", "TooltipLabel", ON_INK)
+	t.set_font("font", "TooltipLabel", font(MONO, 500))
+	t.set_font_size("font_size", "TooltipLabel", 12)
+	t.set_color("font_color", "LinkButton", INK)
+	t.set_color("font_hover_color", "LinkButton", INK)
+	t.set_font("font", "LinkButton", font(SANS, 500))
 	return t
 
 
-static func label(text: String, size := 16, color := TEXT, weight := 500) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_override("font", font(weight))
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", color)
-	return l
+static func text(ci: CanvasItem, pos: Vector2, s: String, size: int, color: Color, family := SANS, weight := 500,
+		tracking := 0.0, align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0) -> void:
+	ci.draw_string(font(family, weight, em(size, tracking)), pos, s, align, width, size, color)
+
+
+static func text_width(s: String, size: int, family := SANS, weight := 500, tracking := 0.0) -> float:
+	return font(family, weight, em(size, tracking)).get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+
+
+static func baseline(size: int, family := SANS, weight := 500) -> float:
+	var f := font(family, weight)
+	return (f.get_ascent(size) - f.get_descent(size)) / 2.0
+
+
+static func tag(ci: CanvasItem, x: float, cy: float, s: String, size: int, bg: Color, fg: Color, center := false,
+		square := Color(0, 0, 0, 0), height := 0.0) -> float:
+	var h := roundf(height if height > 0 else size * 1.8)
+	var pad := roundf(size * 0.62)
+	var mark := roundf(size * 0.46) if square.a > 0 else 0.0
+	var tw := text_width(s, size, DISPLAY, 700, 0.12)
+	var w := pad + (mark + pad * 0.7 if mark > 0 else 0.0) + tw + pad + h * 0.35
+	var left := roundf(x - w / 2.0 if center else x)
+	var top := roundf(cy - h / 2.0)
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(left, top), Vector2(left + w, top),
+		Vector2(left + w - h * 0.35, top + h), Vector2(left, top + h)]), bg)
+	var tx := left + pad
+	if mark > 0:
+		ci.draw_rect(Rect2(tx, roundf(cy - mark / 2.0), mark, mark), square)
+		tx += mark + pad * 0.7
+	text(ci, Vector2(tx, cy + baseline(size, DISPLAY, 700)), s, size, fg, DISPLAY, 700, 0.12)
+	return w
+
+
+static func corners(ci: CanvasItem, r: Rect2, color: Color, length := 12.0, width := 2.0) -> void:
+	var x0 := r.position.x - 1
+	var y0 := r.position.y - 1
+	var x1 := r.end.x + 1
+	var y1 := r.end.y + 1
+	ci.draw_rect(Rect2(x1 - length, y0, length, width), color)
+	ci.draw_rect(Rect2(x1 - width, y0, width, length), color)
+	ci.draw_rect(Rect2(x0, y1 - width, length, width), color)
+	ci.draw_rect(Rect2(x0, y1 - length, width, length), color)
+
+
+static func frame(ci: CanvasItem, r: Rect2, tick: float) -> void:
+	var x := roundf(r.position.x)
+	var y := roundf(r.position.y)
+	var rr := roundf(r.end.x)
+	var b := roundf(r.end.y)
+	ci.draw_rect(Rect2(x + 0.5, y + 0.5, rr - x, b - y), LINE, false, 1.0)
+	ci.draw_rect(Rect2(rr - tick + 1, y, tick, 2), TICK)
+	ci.draw_rect(Rect2(rr - 1, y, 2, tick), TICK)
+	ci.draw_rect(Rect2(x, b - 1, tick, 2), TICK)
+	ci.draw_rect(Rect2(x, b - tick + 1, 2, tick), TICK)
+
+
+static func hazard(ci: CanvasItem, r: Rect2, band := 6.0) -> void:
+	ci.draw_rect(r, INK)
+	var x := r.position.x - r.size.y
+	while x < r.end.x:
+		ci.draw_colored_polygon(PackedVector2Array([Vector2(x, r.end.y), Vector2(x + band, r.end.y),
+			Vector2(x + band + r.size.y, r.position.y), Vector2(x + r.size.y, r.position.y)]), YELLOW)
+		x += band * 2
+
+
+static func paper(ci: CanvasItem, r: Rect2, step: float, offset := Vector2.ZERO) -> void:
+	ci.draw_rect(r, PAPER)
+	var lines := PackedVector2Array()
+	var x := r.position.x + fposmod(-offset.x, step)
+	while x < r.end.x:
+		lines.append(Vector2(x + 0.5, r.position.y))
+		lines.append(Vector2(x + 0.5, r.end.y))
+		x += step
+	var y := r.position.y + fposmod(-offset.y, step)
+	while y < r.end.y:
+		lines.append(Vector2(r.position.x, y + 0.5))
+		lines.append(Vector2(r.end.x, y + 0.5))
+		y += step
+	if not lines.is_empty():
+		ci.draw_multiline(lines, GRID_INK, 1.0)
+
+
+static func notched(r: Rect2, top_right := 0.0, bottom_right := 0.0) -> PackedVector2Array:
+	var p := r.position
+	var e := r.end
+	var pts := PackedVector2Array([p])
+	if top_right > 0:
+		pts.append_array([Vector2(e.x - top_right, p.y), Vector2(e.x, p.y + top_right)])
+	else:
+		pts.append(Vector2(e.x, p.y))
+	if bottom_right > 0:
+		pts.append_array([Vector2(e.x, e.y - bottom_right), Vector2(e.x - bottom_right, e.y)])
+	else:
+		pts.append(e)
+	pts.append(Vector2(p.x, e.y))
+	return pts
