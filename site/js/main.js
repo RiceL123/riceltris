@@ -202,6 +202,7 @@ class App {
   }
 
   show() {
+    document.activeElement?.blur();
     this.pages.attract?.stop();
     this.audio.unlock();
     this.playing = true;
