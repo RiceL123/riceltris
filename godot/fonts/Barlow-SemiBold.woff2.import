@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://dixuq13ipo21t"
-path="res://.godot/imported/SpaceGrotesk.ttf-fd620ff455e881efc577c224eeb37344.fontdata"
+uid="uid://bitder1yfn2qc"
+path="res://.godot/imported/Barlow-SemiBold.woff2-9af9af4a1b1d970a6de66acdcf19ad4b.fontdata"
 
 [deps]
 
-source_file="res://fonts/SpaceGrotesk.ttf"
-dest_files=["res://.godot/imported/SpaceGrotesk.ttf-fd620ff455e881efc577c224eeb37344.fontdata"]
+source_file="res://fonts/Barlow-SemiBold.woff2"
+dest_files=["res://.godot/imported/Barlow-SemiBold.woff2-9af9af4a1b1d970a6de66acdcf19ad4b.fontdata"]
 
 [params]
 

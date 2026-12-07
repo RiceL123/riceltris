@@ -2,13 +2,15 @@ use godot::prelude::*;
 use riceltris_bot::{BotConfig, BotPlayer};
 use riceltris_core::replay::{Playback, Replay};
 use riceltris_core::{
-    ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, PieceKind, SoundEvent, Spin,
+    ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, GarbageStyle, PieceKind, Randomizer,
+    SoundEvent, Spin, maps,
 };
 use riceltris_net::code;
-use riceltris_net::protocol::{Match, Outcome, Passthrough, Phase};
+use riceltris_net::protocol::{ATTACK_PERCENT_STEPS, Match, Outcome, Passthrough, Phase, RoomSettings};
 
 const PREVIEW_PIECES: usize = 5;
 const INSTANT_SDF: f64 = 10_000.0;
+const INPUT_LIT_MS: f64 = 120.0;
 
 struct RiceltrisExtension;
 
@@ -28,6 +30,7 @@ pub struct RiceltrisGame {
     bot_config: BotConfig,
     replay: Option<ReplayState>,
     net: Option<Net>,
+    room_settings: Option<RoomSettings>,
     #[cfg(not(target_os = "emscripten"))]
     hosting: Option<(riceltris_net::native::Host, String, Passthrough)>,
     base: Base<RefCounted>,
@@ -84,6 +87,7 @@ impl IRefCounted for RiceltrisGame {
             bot_config: BotConfig::default(),
             replay: None,
             net: None,
+            room_settings: None,
             #[cfg(not(target_os = "emscripten"))]
             hosting: None,
             base,
@@ -97,6 +101,7 @@ fn mode_from(mode: i32, goal: i32) -> GameMode {
         RiceltrisGame::MODE_SPRINT => GameMode::Sprint { lines: goal },
         RiceltrisGame::MODE_CHEESE => GameMode::Cheese { rows: goal },
         RiceltrisGame::MODE_VERSUS => GameMode::Versus,
+        RiceltrisGame::MODE_BLITZ => GameMode::Blitz { secs: goal },
         _ => GameMode::Zen,
     }
 }
@@ -145,6 +150,7 @@ fn event_dict(ev: &GameEvent) -> VarDictionary {
             d.set("combo", c.combo as i64);
             d.set("attack", c.attack as i64);
             d.set("all_clear", c.all_clear);
+            d.set("bombs", c.bombs as i64);
         }
         GameEvent::FinesseFault { extra } => d.set("extra", *extra as i64),
         GameEvent::Countdown(n) => d.set("count", *n as i64),
@@ -235,7 +241,13 @@ impl RiceltrisGame {
         self.bot_events.extend(net.m.drain_opponent_events());
     }
 
-    fn begin_net(&mut self, m: Match, link: Link) {
+    fn begin_net(&mut self, mut m: Match, link: Link) {
+        if m.is_host()
+            && let Some(s) = self.room_settings.clone()
+            && let Err(e) = m.set_settings(s)
+        {
+            godot_warn!("room rules: {e}");
+        }
         self.stop_replay();
         self.events.clear();
         self.bot_events.clear();
@@ -266,6 +278,13 @@ impl RiceltrisGame {
         self.collect();
     }
 
+    fn pending_rules(&self) -> RoomSettings {
+        self.room_settings.clone().unwrap_or_else(|| RoomSettings {
+            randomizer: self.game.config().randomizer.id().into(),
+            ..RoomSettings::default()
+        })
+    }
+
     fn apply_bot_config(&mut self) {
         let config = self.bot_config.clone();
         if let Some(bot) = &mut self.bot {
@@ -290,6 +309,10 @@ impl RiceltrisGame {
     const MODE_CHEESE: i32 = 2;
     #[constant]
     const MODE_VERSUS: i32 = 3;
+    #[constant]
+    const MODE_BLITZ: i32 = 4;
+    #[constant]
+    const CELL_BOMB: i32 = riceltris_core::board::cell::BOMB as i32;
 
     #[func]
     fn reset(&mut self, seed: i64, mode: i32, goal: i32) {
@@ -308,6 +331,9 @@ impl RiceltrisGame {
         c.das_ms = das_ms.max(0.0);
         c.arr_ms = arr_ms.max(0.0);
         c.sdf = if sdf <= 0.0 || sdf >= INSTANT_SDF { f64::INFINITY } else { sdf.max(1.0) };
+        if let Some(net) = &mut self.net {
+            net.m.set_handling(self.game.config());
+        }
     }
 
     #[func]
@@ -386,10 +412,21 @@ impl RiceltrisGame {
         let s = g.stats();
         let preview: Vec<u8> = g.preview(PREVIEW_PIECES).iter().map(|&k| k as u8).collect();
         let (done, goal) = g.progress().map_or((s.lines as i64, 0), |(d, t)| (d as i64, t as i64));
+        let mut inputs = PackedStringArray::new();
+        for a in GameAction::ALL.iter().filter(|&&a| g.input_lit(a, INPUT_LIT_MS)) {
+            inputs.push(a.id());
+        }
         vdict! {
             "state" => state_name(g.state()),
+            "sprint" => matches!(g.config().mode, GameMode::Sprint { .. }),
+            "danger" => g.placing_tops_out(),
+            "inputs" => &inputs,
             "countdown" => g.countdown().map_or(0, |n| n as i64),
             "mode_name" => g.config().mode.name().as_str(),
+            "blitz" => matches!(g.config().mode, GameMode::Blitz { .. }),
+            "cheese" => matches!(g.config().mode, GameMode::Cheese { .. }),
+            "score" => s.score as i64,
+            "level" => s.level() as i64,
             "versus" => self.opp().is_some(),
             "progress" => done,
             "goal" => goal,
@@ -943,6 +980,70 @@ impl RiceltrisGame {
                 Passthrough::Full => Self::PASSTHROUGH_FULL,
                 Passthrough::Zero => Self::PASSTHROUGH_ZERO,
             },
+        }
+    }
+
+    /// {"bags": [{id, name}], "garbage": [{id, name, about}], "damage": [percent], "maps": [{name, text}]}
+    #[func]
+    fn net_room_options() -> VarDictionary {
+        let bags: VarArray =
+            Randomizer::ALL.iter().map(|r| vdict! { "id" => r.id(), "name" => r.name() }.to_variant()).collect();
+        let garbage: VarArray = GarbageStyle::ALL
+            .iter()
+            .map(|g| vdict! { "id" => g.id(), "name" => g.name(), "about" => g.about() }.to_variant())
+            .collect();
+        let damage: VarArray = ATTACK_PERCENT_STEPS.iter().map(|&p| (p as i64).to_variant()).collect();
+        let presets: VarArray = maps::PRESETS
+            .iter()
+            .map(|(name, rows)| {
+                let text = maps::text(&maps::parse(rows).unwrap_or_default());
+                vdict! { "name" => *name, "text" => text.as_str() }.to_variant()
+            })
+            .collect();
+        vdict! { "bags" => &bags, "garbage" => &garbage, "damage" => &damage, "maps" => &presets }
+    }
+
+    /// The room's piece bag, damage, garbage style and map: the live room's when connected, otherwise the rules the
+    /// next hosted room starts with.
+    /// {"randomizer", "attack_percent", "garbage", "map", "map_name", "summary", "editable", "live"}
+    #[func]
+    fn net_rules(&self) -> VarDictionary {
+        let (s, editable, live) = match &self.net {
+            Some(net) => (net.m.settings().clone(), net.m.is_host(), net.started()),
+            None => (self.pending_rules(), true, false),
+        };
+        vdict! {
+            "randomizer" => s.randomizer.as_str(),
+            "attack_percent" => s.attack_percent as i64,
+            "garbage" => s.garbage.as_str(),
+            "map" => s.map.as_str(),
+            "map_name" => s.map_name().as_str(),
+            "summary" => s.summary().as_str(),
+            "editable" => editable,
+            "live" => live,
+        }
+    }
+
+    /// Changes the room rules; a connected room only takes them from the host, from the next round.
+    /// Returns an error or "".
+    #[func]
+    fn net_set_rules(&mut self, randomizer: GString, attack_percent: i32, garbage: GString, map: GString) -> GString {
+        let s = RoomSettings {
+            randomizer: randomizer.to_string(),
+            attack_percent: u32::try_from(attack_percent).unwrap_or(0),
+            garbage: garbage.to_string(),
+            map: map.to_string(),
+        };
+        let result = match &mut self.net {
+            Some(net) => net.m.set_settings(s.clone()).map(|()| net.m.settings().clone()),
+            None => s.validated(),
+        };
+        match result {
+            Ok(s) => {
+                self.room_settings = Some(s);
+                GString::new()
+            }
+            Err(e) => e.as_str().into(),
         }
     }
 
