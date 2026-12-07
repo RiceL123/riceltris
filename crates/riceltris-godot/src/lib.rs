@@ -420,6 +420,7 @@ impl RiceltrisGame {
             "state" => state_name(g.state()),
             "sprint" => matches!(g.config().mode, GameMode::Sprint { .. }),
             "danger" => g.placing_tops_out(),
+            "paint" => self.replay.is_none() && self.online().is_none() && g.can_paint(),
             "inputs" => &inputs,
             "countdown" => g.countdown().map_or(0, |n| n as i64),
             "mode_name" => g.config().mode.name().as_str(),
@@ -446,6 +447,13 @@ impl RiceltrisGame {
             "hold_used" => g.hold_used(),
             "next" => &PackedByteArray::from(preview.as_slice()),
         }
+    }
+
+    /// Zen only: sets the cell at board_bytes column x, row y to 0 (empty), 1-7 (piece colours) or 8 (garbage).
+    #[func]
+    fn paint(&mut self, x: i32, y: i32, value: i32) -> bool {
+        let (Ok(x), Ok(y), Ok(value)) = (u8::try_from(x), u8::try_from(y), u8::try_from(value)) else { return false };
+        self.replay.is_none() && self.online().is_none() && self.game.paint(x, y, value)
     }
 
     #[func]

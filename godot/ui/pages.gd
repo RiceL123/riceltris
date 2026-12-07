@@ -625,13 +625,8 @@ func _build_controls(body: Control, compact: bool) -> void:
 		body.add_child(pad_box)
 		body.add_child(legend)
 	else:
-		var row := BoxContainer.new()
-		row.vertical = narrow()
-		row.add_theme_constant_override("separation", 16)
-		kb_box.size_flags_stretch_ratio = 1.45
-		row.add_child(kb_box)
-		row.add_child(pad_box)
-		body.add_child(row)
+		body.add_child(kb_box)
+		body.add_child(pad_box)
 		body.add_child(legend)
 		body.add_child(bindings)
 	_refresh_binds()

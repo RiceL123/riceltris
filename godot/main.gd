@@ -26,6 +26,8 @@ const PIECE := 0.8
 const STATS_ROW := 15
 const ROWS := 25
 const REPLAY_ROWS := 2
+const BRUSHES := [8, 1, 2, 3, 4, 5, 6, 7, 0]
+const BRUSH_CELL := 34.0
 
 const ACTION_IDS := {
 	"move_left": 0, "move_right": 1, "soft_drop": 2, "hard_drop": 3,
@@ -122,6 +124,10 @@ var _chips: HBoxContainer
 var _finish: HBoxContainer
 var last_replay := ""
 var _danger := false
+var brush := 8
+var _painting := -1
+var _field := {}
+var _brush_rects: Array = []
 var _u := 10.0
 var _c := 20.0
 var _ox := 0.0
@@ -1004,6 +1010,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		watch_last()
 		get_viewport().set_input_as_handled()
 		return
+	if _paint_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventJoypadMotion:
 		_stick_input(event)
 		return
@@ -1011,6 +1020,83 @@ func _unhandled_input(event: InputEvent) -> void:
 		var pressed := event.is_action_pressed(action)
 		if pressed or event.is_action_released(action):
 			_push(action, pressed, _source_id(_source_key(event, action)))
+
+
+func can_paint() -> bool:
+	return stats.get("paint", false) and not pages.drawer_open
+
+
+func _paint_input(event: InputEvent) -> bool:
+	if not can_paint():
+		_painting = -1
+		return false
+	if event is InputEventKey and event.pressed and event.physical_keycode >= KEY_0 and event.physical_keycode <= KEY_8 \
+			and not _key_bound(event.physical_keycode as Key):
+		brush = event.physical_keycode - KEY_0
+		queue_redraw()
+		return true
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if not event.pressed:
+			var was := _painting >= 0
+			_painting = -1
+			return was
+		for b in _brush_rects:
+			if (b[1] as Rect2).has_point(event.position):
+				brush = b[0]
+				queue_redraw()
+				return true
+		_painting = 0 if event.button_index == MOUSE_BUTTON_RIGHT else brush
+		if _paint_at(event.position):
+			return true
+		_painting = -1
+		return false
+	if event is InputEventMouseMotion and _painting >= 0:
+		_paint_at(event.position)
+		return true
+	return false
+
+
+func _paint_at(p: Vector2) -> bool:
+	if _field.is_empty():
+		return false
+	var cell: float = _field.cell
+	var x := floori((p.x - _field.x) / cell)
+	var y := floori((p.y - _field.y) / cell) + RiceltrisGame.BOARD_HEIGHT - int(_field.h)
+	if x < 0 or x >= RiceltrisGame.BOARD_WIDTH or y < 0 or y >= RiceltrisGame.BOARD_HEIGHT:
+		return false
+	if game.paint(x, y, _painting):
+		input_changed = true
+	return true
+
+
+func _draw_brush() -> void:
+	_brush_rects = []
+	if not stats.get("paint", false):
+		return
+	var pad := 6.0
+	var head := 18.0
+	var h := pad * 2 + head + BRUSHES.size() * (BRUSH_CELL + 4) - 4
+	var top := floorf((_stage().y - h) / 2.0)
+	var panel := Rect2(12, top, BRUSH_CELL + pad * 2, h)
+	draw_rect(panel, Color("121316"))
+	draw_rect(panel.grow(-0.5), Color("2c2f35"), false, 1.0)
+	Style.text(self, Vector2(panel.position.x, top + pad + 11), "PAINT", 11, Style.DIM, Style.DISPLAY, 700, 0.14,
+		HORIZONTAL_ALIGNMENT_CENTER, panel.size.x)
+	for i in BRUSHES.size():
+		var k: int = BRUSHES[i]
+		var r := Rect2(panel.position.x + pad, top + pad + head + i * (BRUSH_CELL + 4), BRUSH_CELL, BRUSH_CELL)
+		_brush_rects.append([k, r])
+		if k == brush:
+			draw_rect(r, Color("24262b"))
+			draw_rect(r.grow(-0.5), Style.YELLOW, false, 1.0)
+		var inner := r.grow(-r.size.x * 0.12)
+		if k > 0:
+			Blocks.draw(self, inner, k, skin_style, skin_colors, false, false, skin_tex, skin_src)
+		else:
+			var e := inner.grow(-2)
+			draw_rect(e, Color("8b8e96"), false, 2.0)
+			draw_line(e.position + Vector2(3, 3), e.end - Vector2(3, 3), Color("8b8e96"), 2.0)
+			draw_line(Vector2(e.end.x - 3, e.position.y + 3), Vector2(e.position.x + 3, e.end.y - 3), Color("8b8e96"), 2.0)
 
 
 func _push(action: String, pressed: bool, source: int) -> void:
@@ -1564,6 +1650,7 @@ func _draw() -> void:
 	var play := _touch_layout(stage)
 	if touch_on:
 		_draw_touch()
+	_draw_brush()
 	var versus: bool = stats.versus and not bot_stats.is_empty() and bot_board.size() == board.size()
 	var portrait := not versus and play.size.y > play.size.x * 1.1
 	var cols := 40.0 if portrait else (2.0 * PANEL + GAP if versus else float(PANEL))
@@ -1584,6 +1671,7 @@ func _draw() -> void:
 		var next: PackedByteArray = stats.next
 		_next_box(31, 1, 9, next.slice(0, 4))
 		var pf := _board_at(9, 0, board, flashes, stats, title, false)
+		_field = pf
 		_board_marks(pf, stats, false)
 		_callout(0, 6.5, 9, callout, callout_at)
 		var prog: String = ("%d pts" % stats.score) if stats.blitz else (("%d/%d" % [stats.progress, stats.goal]) if stats.goal > 0 else "%dL" % stats.lines)
@@ -1593,6 +1681,7 @@ func _draw() -> void:
 		_draw_replay_bar(cols)
 		return
 	var field := _player(0, stats, board, flashes, callout, callout_at, history, false, title)
+	_field = field
 	if now - finesse_at < CALLOUT_TIME:
 		_t(SIDE / 2.0, 11, "FINESSE", Style.BAD, true, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
 	if (not versus or game.in_replay()) and cfg.input_hud:
