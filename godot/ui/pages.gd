@@ -28,6 +28,7 @@ var _margin: MarginContainer
 var _scroll: ScrollContainer
 var _page: VBoxContainer
 var _console: Console
+var home_selected := -1
 var _drawer: Control
 var _drawer_scroll: ScrollContainer
 var _drawer_body: VBoxContainer
