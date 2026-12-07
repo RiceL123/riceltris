@@ -1,6 +1,6 @@
 use riceltris_core::{ActionEvent, Config, GameAction, GameMode};
 use riceltris_net::code;
-use riceltris_net::protocol::{Mode, Passthrough, Room, RoomEvent};
+use riceltris_net::protocol::{ATTACK_PERCENT_STEPS, Mode, Passthrough, Room, RoomEvent, RoomSettings};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
@@ -98,6 +98,8 @@ impl WebRoom {
         let r = &self.room;
         let mut v = serde_json::to_value(r.info()).unwrap_or(Value::Null);
         v["mode_name"] = json!(r.mode().name());
+        v["settings_summary"] = json!(r.settings().summary());
+        v["map_name"] = json!(r.settings().map_name());
         v["mode_about"] = json!(r.mode().about());
         v["me"] = json!(r.me());
         v["host"] = json!(r.is_host());
@@ -132,6 +134,13 @@ impl WebRoom {
 
     pub fn set_passthrough(&mut self, pass: u8) -> String {
         self.room.set_passthrough(passthrough(pass)).err().unwrap_or_default()
+    }
+
+    pub fn set_settings(&mut self, json: &str) -> String {
+        match serde_json::from_str::<RoomSettings>(json) {
+            Ok(s) => self.room.set_settings(s).err().unwrap_or_default(),
+            Err(e) => e.to_string(),
+        }
     }
 
     pub fn set_team(&mut self, player: u8, team: u8) -> String {
@@ -227,5 +236,17 @@ pub fn sdp_from_code(code_text: &str) -> String {
         Ok(d) => json!({ "sdp": d.to_sdp(), "offer": d.is_offer(), "lite": d.lite }),
         Err(e) => json!({ "error": e.to_string() }),
     }
+    .to_string()
+}
+
+#[wasm_bindgen]
+pub fn room_options() -> String {
+    use riceltris_core::{GarbageStyle, Randomizer, maps};
+    json!({
+        "bags": Randomizer::ALL.iter().map(|r| json!({"id": r.id(), "name": r.name()})).collect::<Vec<_>>(),
+        "garbage": GarbageStyle::ALL.iter().map(|g| json!({"id": g.id(), "name": g.name(), "about": g.about()})).collect::<Vec<_>>(),
+        "damage": ATTACK_PERCENT_STEPS,
+        "maps": maps::PRESETS.iter().map(|(name, rows)| json!({"name": name, "text": maps::text(&maps::parse(rows).unwrap_or_default())})).collect::<Vec<_>>(),
+    })
     .to_string()
 }

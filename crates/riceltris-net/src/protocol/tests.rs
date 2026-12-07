@@ -609,7 +609,7 @@ fn mismatched_versions_are_refused_with_a_reason() {
     let out = host.take_outgoing();
     let [(5, bye)] = &out[..] else { panic!("{out:?}") };
     let Message::Bye { reason: Some(reason) } = serde_json::from_str(bye).unwrap() else { panic!("{bye}") };
-    assert!(reason.contains("v2") && reason.contains("v1"), "{reason}");
+    assert!(reason.contains(&format!("v{PROTOCOL_VERSION}")) && reason.contains("v1"), "{reason}");
     assert_eq!(host.take_dropped(), [5]);
     assert_eq!(host.players().len(), 1);
     assert!(host.take_events().iter().any(|e| matches!(e, RoomEvent::Refused(_))));
@@ -716,6 +716,44 @@ fn zero_passthrough_cancels_the_same_on_both_ends_of_every_pair() {
         }
     }
     assert!(cancelled > 20, "{cancelled}");
+}
+
+#[test]
+fn room_settings_reach_every_board_from_the_next_round() {
+    let mut lan = Lan::new(3, Passthrough::Full);
+    let settings = RoomSettings {
+        randomizer: riceltris_core::Randomizer::FourteenBag.id().into(),
+        attack_percent: 150,
+        garbage: "bombs".into(),
+        map: riceltris_core::maps::preset("TSD stairs").unwrap().into(),
+    };
+    lan.host.set_settings(settings.clone()).unwrap();
+    lan.pump();
+    for r in lan.rooms() {
+        assert_eq!(r.settings().map_name(), "TSD stairs");
+        assert_eq!(r.info().settings.attack_percent, 150);
+    }
+    assert!(lan.joiners[0].set_settings(RoomSettings::default()).is_err());
+    assert!(lan.host.set_settings(RoomSettings { map: "###".into(), ..settings.clone() }).is_err());
+    assert!(lan.host.set_settings(RoomSettings { attack_percent: 1000, ..settings.clone() }).is_err());
+    lan.start();
+    for r in lan.rooms() {
+        let g = r.board(r.me().unwrap()).unwrap();
+        assert_eq!(g.config().attack_percent, 150);
+        assert_eq!(g.config().garbage, riceltris_core::GarbageStyle::Bombs);
+        assert_eq!(g.config().map.len(), 6);
+    }
+    lan.host.set_settings(RoomSettings { attack_percent: 50, ..settings }).unwrap();
+    lan.pump();
+    assert_eq!(lan.host.board(0).unwrap().config().attack_percent, 150, "the round in progress keeps its rules");
+    let attacks = lan.play(17, true, 200_000);
+    assert!(attacks > 0);
+    lan.assert_mirrors();
+    lan.host.start().unwrap();
+    lan.pump();
+    for r in lan.rooms() {
+        assert_eq!(r.board(r.me().unwrap()).unwrap().config().attack_percent, 50);
+    }
 }
 
 #[test]

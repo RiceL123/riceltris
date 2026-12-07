@@ -244,6 +244,21 @@ h2::after { content: ""; flex: 1; height: 1px; background: var(--hair); }
 .seg button:hover { background: var(--paper); }
 .seg button.on { background: var(--ink); color: var(--yellow); }
 
+.mapedit { margin-top: 12px; }
+.mapbox {
+  display: block;
+  width: 100%;
+  font: 500 14px/1.25 var(--mono);
+  letter-spacing: 0.12em;
+  padding: 10px 12px;
+  background: var(--paper-3);
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  resize: vertical;
+  color: var(--ink);
+}
+.mapbox:focus { outline: 2px solid var(--yellow); outline-offset: 1px; }
+
 .row {
   display: grid;
   grid-template-columns: 15ch minmax(0, auto) 1fr;
@@ -524,6 +539,7 @@ table.t td.n.zero { color: var(--hair); }
 #drawer .tabs button { padding: 8px 10px 6px; font-size: 14px; flex: 1; }
 #drawer .box { padding: 26px 14px 14px; margin: 18px 0; }
 #drawer .row { grid-template-columns: 9ch minmax(0, auto); }
+#drawer .seg button { padding: 6px 9px 5px; font-size: 13px; }
 #drawer .row > .hint { grid-column: 1 / -1; padding-top: 0; margin-top: -4px; }
 #drawer table.t td, #drawer table.t th { padding: 5px 4px; }
 #drawer .skins { grid-template-columns: repeat(2, minmax(0, 1fr)); }

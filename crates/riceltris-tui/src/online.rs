@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::Instant;
 
-use riceltris_core::{ClearInfo, Config, Game, GameEvent};
+use riceltris_core::{ClearInfo, Config, Game, GameEvent, GarbageStyle, Randomizer, maps};
 use riceltris_net::code;
 use riceltris_net::native::{self, Conn, Host, HostOptions};
-use riceltris_net::protocol::{HOST_LINK, LinkId, MAX_CHAT_CHARS, Mode, Passthrough, PlayerId, Room, RoomPhase};
+use riceltris_net::protocol::{ATTACK_PERCENT_STEPS, HOST_LINK, LinkId, MAX_CHAT_CHARS, Mode, Passthrough, PlayerId, Room, RoomPhase, RoomSettings};
 
 pub const CODE_MAX_CHARS: usize = 1024;
+const MAP_MAX_CHARS: usize = 16 * 11;
 pub const CHOICES: usize = 4;
 pub const PORT_ROW: usize = 2;
 pub const PUBLIC_ROW: usize = 3;
@@ -35,6 +36,10 @@ pub enum Row {
     Mode,
     FirstTo,
     Passthrough,
+    Bag,
+    Damage,
+    Garbage,
+    Map,
     Start,
     Ready,
     Chat,
@@ -50,6 +55,7 @@ pub struct Online {
     pub unverified: bool,
     pub input: String,
     pub chatting: bool,
+    pub typing_map: bool,
     pub sel: usize,
     pub error: Option<String>,
     pub copied: bool,
@@ -149,6 +155,7 @@ impl Online {
             unverified: false,
             input: String::new(),
             chatting: false,
+            typing_map: false,
             sel: 0,
             error: None,
             copied: false,
@@ -184,7 +191,7 @@ impl Online {
                 if matches!(self.room.mode(), Mode::Knockout { .. }) {
                     rows.push(Row::FirstTo);
                 }
-                rows.push(Row::Passthrough);
+                rows.extend([Row::Passthrough, Row::Bag, Row::Damage, Row::Garbage, Row::Map]);
                 rows.push(Row::Start);
             }
         } else if self.room.welcomed() && self.room.phase() != RoomPhase::Playing {
@@ -233,6 +240,29 @@ impl Online {
                 };
                 self.room.set_passthrough(next)
             }
+            Some(Row::Bag) => {
+                let all = Randomizer::ALL;
+                let i = all.iter().position(|r| r.id() == self.room.settings().randomizer).unwrap_or(0);
+                let next = all[step(i, dir, all.len())];
+                self.change_settings(|s| s.randomizer = next.id().into())
+            }
+            Some(Row::Damage) => {
+                let i = ATTACK_PERCENT_STEPS.iter().position(|&p| p == self.room.settings().attack_percent).unwrap_or(4);
+                let next = ATTACK_PERCENT_STEPS[step(i, dir, ATTACK_PERCENT_STEPS.len())];
+                self.change_settings(|s| s.attack_percent = next)
+            }
+            Some(Row::Garbage) => {
+                let all = GarbageStyle::ALL;
+                let i = all.iter().position(|g| g.id() == self.room.settings().garbage).unwrap_or(0);
+                let next = all[step(i, dir, all.len())];
+                self.change_settings(|s| s.garbage = next.id().into())
+            }
+            Some(Row::Map) => {
+                let current = maps::preset_name(&self.room.settings().map);
+                let i = maps::PRESETS.iter().position(|p| Some(p.0) == current).map_or(0, |i| step(i, dir, maps::PRESETS.len()));
+                let next = maps::PRESETS[i].1;
+                self.change_settings(|s| s.map = next.into())
+            }
             Some(Row::Player(id)) => match self.room.mode() {
                 Mode::Teams { count } => {
                     let team = self.room.player(id).map_or(0, |p| p.team) as i32;
@@ -259,9 +289,19 @@ impl Online {
             }
             Some(Row::Ready) => self.room.set_ready(!self.room.ready()),
             Some(Row::Chat) => self.begin_chat(),
-            Some(Row::Mode | Row::FirstTo | Row::Passthrough | Row::Player(_)) => self.adjust(1),
+            Some(Row::Map) => {
+                self.begin_chat();
+                self.typing_map = true;
+            }
+            Some(Row::Mode | Row::FirstTo | Row::Passthrough | Row::Bag | Row::Damage | Row::Garbage | Row::Player(_)) => self.adjust(1),
             None => {}
         }
+    }
+
+    fn change_settings(&mut self, edit: impl FnOnce(&mut RoomSettings)) -> Result<(), String> {
+        let mut s = self.room.settings().clone();
+        edit(&mut s);
+        self.room.set_settings(s)
     }
 
     pub fn kick_selected(&mut self) {
@@ -274,24 +314,30 @@ impl Online {
         self.room.release_all();
         self.input.clear();
         self.chatting = true;
+        self.typing_map = false;
     }
 
     pub fn type_text(&mut self, text: &str) {
         if !self.chatting {
             return;
         }
-        let room = MAX_CHAT_CHARS.saturating_sub(self.input.chars().count());
+        let limit = if self.typing_map { MAP_MAX_CHARS } else { MAX_CHAT_CHARS };
+        let room = limit.saturating_sub(self.input.chars().count());
         self.input.extend(text.chars().filter(|c| !c.is_control()).take(room));
     }
 
     pub fn cancel_typing(&mut self) {
         self.chatting = false;
+        self.typing_map = false;
         self.input.clear();
     }
 
     pub fn submit(&mut self) {
         let text = std::mem::take(&mut self.input);
-        if std::mem::take(&mut self.chatting) {
+        let chatting = std::mem::take(&mut self.chatting);
+        if std::mem::take(&mut self.typing_map) {
+            self.error = self.change_settings(|s| s.map = text).err();
+        } else if chatting {
             self.room.chat(&text);
         }
     }
@@ -404,6 +450,10 @@ fn base64(data: &[u8]) -> String {
         }
     }
     s
+}
+
+fn step(i: usize, dir: i32, n: usize) -> usize {
+    (i as i32 + dir).rem_euclid(n as i32) as usize
 }
 
 #[cfg(test)]

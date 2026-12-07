@@ -110,3 +110,25 @@ export function drawPiece(ctx, cells, kind, x, y, size, skin, dim = false) {
     drawBlock(ctx, ox + cells[i] * size, oy + cells[i + 1] * size, size, size, kind, skin, false, dim);
   }
 }
+
+export const BOMB = 0x20;
+
+export function drawBomb(ctx, x, y, w, h, now = 0) {
+  const pulse = 0.5 + 0.5 * Math.sin(now / 160);
+  ctx.fillStyle = "#1a1b1f";
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = "#f5c518";
+  ctx.lineWidth = Math.max(1, w * 0.08);
+  ctx.strokeRect(x + ctx.lineWidth / 2, y + ctx.lineWidth / 2, w - ctx.lineWidth, h - ctx.lineWidth);
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const r = w * (0.24 + 0.06 * pulse);
+  ctx.fillStyle = `rgb(${230 + 25 * pulse},${60 + 40 * pulse},40)`;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r);
+  ctx.lineTo(cx + r, cy);
+  ctx.lineTo(cx, cy + r);
+  ctx.lineTo(cx - r, cy);
+  ctx.closePath();
+  ctx.fill();
+}

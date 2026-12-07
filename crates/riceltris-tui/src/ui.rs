@@ -40,6 +40,7 @@ pub fn piece_color(kind: PieceKind) -> Color {
 
 fn cell_color(v: u8) -> Color {
     match v & !(cell::GHOST_FLAG | cell::ACTIVE_FLAG) {
+        cell::BOMB => Color::Rgb(240, 80, 60),
         k @ 1..=cell::GARBAGE => palette(k as usize),
         _ => palette(cell::GARBAGE as usize),
     }

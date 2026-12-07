@@ -173,7 +173,7 @@ export class Pages {
 
   focusables() {
     const scope = this.app.drawerOpen ? document.getElementById("drawer") : this.root;
-    return [...scope.querySelectorAll("button, [tabindex='0'], input")].filter((e) => e.offsetParent && e.tabIndex !== -1);
+    return [...scope.querySelectorAll("button, [tabindex='0'], input, textarea")].filter((e) => e.offsetParent && e.tabIndex !== -1);
   }
 
   padNav(name) {
@@ -296,7 +296,7 @@ export class Pages {
       root.style.setProperty("--sy", ((e.clientY - r.top) / r.height - 0.5).toFixed(3));
     });
     this.consoleKeys = (e) => {
-      if (e.target.tagName === "INPUT") return false;
+      if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return false;
       if (e.code === "ArrowDown" || e.code === "ArrowUp") {
         const i = (this.selected + (e.code === "ArrowDown" ? 1 : MODES.length - 1)) % MODES.length;
         cards[i].focus();
@@ -377,17 +377,31 @@ export class Pages {
     return [head("05", "Configuration", "Settings", "Saved in this browser. Everything except Cold Clear can also be changed mid-game with Tab."), tabs, ...body];
   }
 
+  drawerTabs() {
+    return this.app.net.room && (this.app.net.info?.host || this.app.net.info?.welcomed) ? [...DRAWER_TABS, ["Room", "roomRules"]] : DRAWER_TABS;
+  }
+
+  drawerRoom() {
+    return this.drawerTabs()[this.drawerTab]?.[1] === "roomRules";
+  }
+
+  roomRules() {
+    return [this.app.net.rules(el, box, btn, seg, row)];
+  }
+
   renderDrawer() {
     const d = document.getElementById("drawer");
     const y = d.scrollTop;
-    const tabs = el("div", { class: "tabs" }, DRAWER_TABS.map(([label], i) => el("button", {
+    const list = this.drawerTabs();
+    if (this.drawerTab >= list.length) this.drawerTab = 0;
+    const tabs = el("div", { class: "tabs" }, list.map(([label], i) => el("button", {
       class: i === this.drawerTab ? "on" : "", onclick: () => { this.drawerTab = i; this.renderDrawer(); },
     }, label)));
     const paused = !this.app.net.room;
     d.replaceChildren(
       el("div", { class: "dhead" }, el("b", {}, "Settings"), el("span", { class: "live" }, paused ? "GAME PAUSED" : "LIVE · GAME RUNNING"),
         el("button", { class: "chip-btn", onclick: () => this.app.closeDrawer() }, el("span", {}, "Close"), el("kbd", {}, "Tab"))),
-      tabs, ...this[DRAWER_TABS[this.drawerTab][1]](true));
+      tabs, ...this[list[this.drawerTab][1]](true));
     d.scrollTop = y;
   }
 

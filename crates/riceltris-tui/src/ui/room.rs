@@ -4,7 +4,7 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use riceltris_core::board::cell;
-use riceltris_core::{EXPORT_HEIGHT, GameState, SHOWN_ABOVE, WIDTH};
+use riceltris_core::{EXPORT_HEIGHT, GameState, GarbageStyle, Randomizer, SHOWN_ABOVE, WIDTH};
 use riceltris_net::protocol::{ChatLine, Mode, PlayerId, RoomPhase};
 
 use super::{DIM, FIELD_BG, GOLD, Px, RED, blend, cell_color, render_cells, rgb, stat};
@@ -334,8 +334,10 @@ pub fn draw_panel(f: &mut Frame, o: &Online) {
             bracket(o, &mut lines);
         }
         lines.push(Line::raw(""));
+        let mut typed_map = None;
         for &row in rows.iter().filter(|r| !matches!(r, Row::Player(_))) {
             let s = sel == Some(row);
+            lines.extend(typed_map.take());
             lines.push(match row {
                 Row::Mode => row_line(s, "Mode", format!("◀ {} ▶", room.mode().name()), room.mode().about()),
                 Row::FirstTo => match room.mode() {
@@ -343,6 +345,23 @@ pub fn draw_panel(f: &mut Frame, o: &Online) {
                     _ => continue,
                 },
                 Row::Passthrough => row_line(s, "Garbage passthrough", format!("◀ {} ▶", room.passthrough().name()), room.passthrough().about()),
+                Row::Bag => {
+                    let bag = Randomizer::from_id(&room.settings().randomizer).unwrap_or(Randomizer::SevenBag);
+                    row_line(s, "Piece bag", format!("◀ {} ▶", bag.name()), "how the next pieces are drawn")
+                }
+                Row::Damage => row_line(s, "Damage", format!("◀ {}% ▶", room.settings().attack_percent), "scales every attack"),
+                Row::Garbage => {
+                    let g = GarbageStyle::from_id(&room.settings().garbage).unwrap_or(GarbageStyle::Clean);
+                    row_line(s, "Garbage", format!("◀ {} ▶", g.name()), g.about())
+                }
+                Row::Map => {
+                    if o.typing_map {
+                        typed_map = Some(input_line(o, text_w));
+                        row_line(s, "Map", "typing".into(), "/ between rows, bottom row last: . empty  # garbage  IJLOSTZ")
+                    } else {
+                        row_line(s, "Map", format!("◀ {} ▶", room.settings().map_name()), "starting rows  ·  Enter to type your own")
+                    }
+                }
                 Row::Start => row_line(
                     s,
                     if room.round() == 0 { "Start" } else { "Next round" },
@@ -393,15 +412,17 @@ pub fn draw_panel(f: &mut Frame, o: &Online) {
             lines.push(if s { line.style(Style::new().bg(SELECTED_BG)) } else { line });
         }
         let chat: Vec<Line> = room.chat_log().collect::<Vec<_>>().into_iter().rev().take(6).rev().map(|l| chat_line(o, l)).collect();
-        if !chat.is_empty() || o.chatting {
+        if !chat.is_empty() || (o.chatting && !o.typing_map) {
             lines.push(Line::raw(""));
             lines.push(Line::from("CHAT").fg(DIM).bold());
             lines.extend(chat);
-            if o.chatting {
+            if o.chatting && !o.typing_map {
                 lines.push(input_line(o, text_w));
             }
         }
-        hint = if o.chatting {
+        hint = if o.typing_map {
+            "Enter use map  ·  Esc cancel".into()
+        } else if o.chatting {
             "Enter send  ·  Esc cancel".into()
         } else if o.is_host() {
             let team = if matches!(room.mode(), Mode::Teams { .. }) { "  ·  ←→ team" } else { "" };

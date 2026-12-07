@@ -56,6 +56,7 @@ pub struct ClearInfo {
     pub combo: i32,
     pub attack: u32,
     pub all_clear: bool,
+    pub bombs: u32,
 }
 
 impl ClearInfo {
