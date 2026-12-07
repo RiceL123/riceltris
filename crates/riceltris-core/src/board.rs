@@ -13,6 +13,7 @@ pub const EXPORT_HEIGHT: usize = VISIBLE_HEIGHT + SHOWN_ABOVE;
 pub mod cell {
     pub const EMPTY: u8 = 0;
     pub const GARBAGE: u8 = 8;
+    pub const BOMB: u8 = 0x20;
     pub const GHOST_FLAG: u8 = 0x40;
     pub const ACTIVE_FLAG: u8 = 0x80;
 }
@@ -20,11 +21,12 @@ pub mod cell {
 #[derive(Clone, Debug)]
 pub struct Board {
     rows: [[u8; WIDTH]; TOTAL_HEIGHT],
+    bombs: [Option<u8>; TOTAL_HEIGHT],
 }
 
 impl Default for Board {
     fn default() -> Self {
-        Self { rows: [[cell::EMPTY; WIDTH]; TOTAL_HEIGHT] }
+        Self { rows: [[cell::EMPTY; WIDTH]; TOTAL_HEIGHT], bombs: [None; TOTAL_HEIGHT] }
     }
 }
 
@@ -61,10 +63,36 @@ impl Board {
     }
 
     pub fn push_garbage_row(&mut self, hole: usize) {
+        self.push_row(hole, false);
+    }
+
+    pub fn push_bomb_row(&mut self, hole: usize) {
+        self.push_row(hole, true);
+    }
+
+    fn push_row(&mut self, hole: usize, bomb: bool) {
+        let hole = hole.min(WIDTH - 1);
         self.rows.rotate_left(1);
+        self.bombs.rotate_left(1);
         let mut row = [cell::GARBAGE; WIDTH];
-        row[hole.min(WIDTH - 1)] = cell::EMPTY;
+        row[hole] = cell::EMPTY;
         self.rows[TOTAL_HEIGHT - 1] = row;
+        self.bombs[TOTAL_HEIGHT - 1] = bomb.then_some(hole as u8);
+    }
+
+    pub fn load_bottom(&mut self, rows: &[[u8; WIDTH]]) {
+        let start = TOTAL_HEIGHT - rows.len().min(TOTAL_HEIGHT);
+        for (y, row) in rows.iter().take(TOTAL_HEIGHT).enumerate() {
+            self.rows[start + y] = *row;
+        }
+    }
+
+    pub fn bomb(&self, y: usize) -> Option<usize> {
+        self.bombs.get(y).copied().flatten().map(usize::from)
+    }
+
+    pub fn live_bomb(&self, y: usize) -> Option<usize> {
+        self.bomb(y).filter(|&x| self.rows[y][x] == cell::EMPTY)
     }
 
     pub fn clear_full_rows(&mut self) -> Vec<usize> {
@@ -77,10 +105,12 @@ impl Board {
             if !cleared.contains(&read) {
                 write -= 1;
                 self.rows[write] = self.rows[read];
+                self.bombs[write] = self.bombs[read];
             }
         }
-        for row in &mut self.rows[..write] {
-            *row = [cell::EMPTY; WIDTH];
+        for y in 0..write {
+            self.rows[y] = [cell::EMPTY; WIDTH];
+            self.bombs[y] = None;
         }
         cleared
     }

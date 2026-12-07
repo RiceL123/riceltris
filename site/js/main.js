@@ -60,7 +60,7 @@ class App {
   }
 
   pastedCode(e) {
-    if (this.playing || e.target.tagName === "INPUT") return;
+    if (this.playing || ["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
     const text = e.clipboardData?.getData("text") || "";
     const m = text.match(/RT1-[A-Za-z0-9_-]+/);
     if (!m) return;
@@ -236,7 +236,7 @@ class App {
         return;
       }
       if (!this.playing) {
-        if (e.target.tagName === "INPUT") return;
+        if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
         if (e.code === "Escape") { this.pages.back(); e.preventDefault(); return; }
         const n = Number(e.key);
         if (this.pages.current === "play" && n >= 1 && n <= MODES.length) this.start(n - 1);
@@ -244,7 +244,7 @@ class App {
         return;
       }
       if (this.drawerOpen) {
-        if (e.code === "Escape" || (e.code === "Tab" && e.target.tagName !== "INPUT")) { this.closeDrawer(); e.preventDefault(); }
+        if (e.code === "Escape" || (e.code === "Tab" && !["INPUT", "TEXTAREA"].includes(e.target.tagName))) { this.closeDrawer(); e.preventDefault(); }
         return;
       }
       if (e.code === "Tab" && !this.input.bound(e.code)) { this.openDrawer(); e.preventDefault(); return; }

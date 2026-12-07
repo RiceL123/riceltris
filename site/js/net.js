@@ -206,6 +206,7 @@ export class Net {
     requestAnimationFrame(() => {
       this.refreshQueued = false;
       this.app.pages.refresh("lan");
+      if (this.app.drawerOpen && this.app.pages.drawerRoom()) this.app.pages.renderDrawer();
     });
   }
 
@@ -262,6 +263,63 @@ export class Net {
       d.textContent = l.name ? `${l.name}: ${l.text}` : l.text;
       return d;
     }));
+  }
+
+  options() {
+    if (!this.opts) this.opts = JSON.parse(this.app.wasm.room_options());
+    return this.opts;
+  }
+
+  setRules(change) {
+    const next = { ...(this.info?.settings || {}), ...change };
+    this.error = this.room.set_settings(JSON.stringify(next));
+    this.refresh();
+  }
+
+  rules(el, box, btn, seg, row) {
+    const info = this.info || {};
+    const s = info.settings || {};
+    const o = this.options();
+    const live = info.phase === "playing" ? "from the next round" : "";
+    if (!info.host) {
+      return box("rules",
+        row("Mode", el("b", {}, info.mode_name || ""), ""),
+        row("Passthrough", el("b", {}, info.passthrough === "zero" ? "Zero" : "Full"), ""),
+        row("Piece bag", el("b", {}, o.bags.find((b) => b.id === s.randomizer)?.name ?? s.randomizer), ""),
+        row("Damage", el("b", {}, `${s.attack_percent}%`), ""),
+        row("Garbage", el("b", {}, o.garbage.find((g) => g.id === s.garbage)?.name ?? s.garbage), ""),
+        row("Map", el("b", {}, info.map_name || "Empty"), ""),
+        el("p", { class: "muted", style: "margin:8px 0 0" }, "Only the host can change these."));
+    }
+    const kind = info.mode?.kind || "free_for_all";
+    const garbage = o.garbage.find((g) => g.id === s.garbage);
+    const preset = o.maps.findIndex((m) => m.text === s.map);
+    if (this.mapSeen !== s.map) {
+      this.mapSeen = s.map;
+      this.mapDraft = s.map || "";
+    }
+    const playing = info.phase === "playing";
+    const pasted = el("textarea", {
+      class: "mapbox", rows: 6, spellcheck: "false", "data-key": "mapdraft",
+      placeholder: "one row per line, bottom row last\n. empty   # garbage   IJLOSTZ coloured\n#########.\n####.#####",
+      oninput: (e) => { this.mapDraft = e.target.value; },
+    }, this.mapDraft);
+    return box(live ? `rules · ${live}` : "rules",
+      playing ? row("Mode", el("b", {}, info.mode_name || ""), "changes between rounds") : row("Mode", seg(MODES.map((m) => m[0]), ["free_for_all", "teams", "knockout"].indexOf(kind), (i) => {
+        this.error = this.room.set_mode(MODES[i][1], i === 1 ? 2 : 1);
+        this.refresh();
+      }), ""),
+      kind === "teams" && !playing ? row("Teams", seg(["2", "3", "4"], info.mode.count - 2, (i) => this.room.set_mode("teams", i + 2)), "") : null,
+      kind === "knockout" && !playing ? row("First to", seg(["1", "2", "3", "5"], [1, 2, 3, 5].indexOf(info.mode.first_to), (i) => this.room.set_mode("knockout", [1, 2, 3, 5][i])), "wins per match") : null,
+      row("Passthrough", seg(["Full", "Zero"], info.passthrough === "zero" ? 1 : 0, (i) => { this.room.set_passthrough(i); this.app.set("passthrough", i); }), "Full: attacks fired together both land"),
+      row("Piece bag", seg(o.bags.map((b) => b.name), o.bags.findIndex((b) => b.id === s.randomizer), (i) => this.setRules({ randomizer: o.bags[i].id })), ""),
+      row("Damage", seg(o.damage.map((d) => `${d}%`), o.damage.indexOf(s.attack_percent), (i) => this.setRules({ attack_percent: o.damage[i] })), "lines sent per attack"),
+      row("Garbage", seg(o.garbage.map((g) => g.name), o.garbage.indexOf(garbage), (i) => this.setRules({ garbage: o.garbage[i].id })), garbage?.about ?? ""),
+      row("Map", seg(o.maps.map((m) => m.name), preset, (i) => { this.mapDraft = o.maps[i].text; this.setRules({ map: o.maps[i].text }); }), preset < 0 ? "custom" : "rows on every board at the start"),
+      el("div", { class: "mapedit" }, pasted,
+        el("div", { class: "bar" }, btn("use this map", () => this.setRules({ map: this.mapDraft }), "accent"),
+          btn("copy", () => navigator.clipboard?.writeText(s.map || "")))),
+      this.error ? el("p", { class: "bad" }, this.error) : null);
   }
 
   page(el, box, btn, seg, row) {
@@ -322,17 +380,8 @@ export class Net {
         this.playing() ? btn("back to the game", () => this.enterGame(), "accent") : null,
         btn("leave", () => { this.leave(); this.refresh(); }, "danger")),
       this.error ? el("p", { class: "bad" }, this.error) : null));
+    out.push(this.rules(el, box, btn, seg, row));
     if (host) {
-      const kind = info.mode?.kind || "free_for_all";
-      out.push(box("rules",
-        row("Mode", seg(MODES.map((m) => m[0]), ["free_for_all", "teams", "knockout"].indexOf(kind), (i) => {
-          const e = this.room.set_mode(MODES[i][1], i === 1 ? 2 : 1);
-          this.error = e;
-          this.refresh();
-        }), ""),
-        kind === "teams" ? row("Teams", seg(["2", "3", "4"], info.mode.count - 2, (i) => this.room.set_mode("teams", i + 2)), "") : null,
-        kind === "knockout" ? row("First to", seg(["1", "2", "3", "5"], [1, 2, 3, 5].indexOf(info.mode.first_to), (i) => this.room.set_mode("knockout", [1, 2, 3, 5][i])), "wins per match") : null,
-        row("Passthrough", seg(["Full", "Zero"], info.passthrough === "zero" ? 1 : 0, (i) => { this.room.set_passthrough(i); this.app.set("passthrough", i); }), "")));
       out.push(box("invites",
         el("p", { class: "muted", style: "margin:0 0 8px" }, "One invite per player: send the link, then paste their reply code anywhere on this page."),
         ...this.invites.filter((i) => !i.connected).map((inv) => {

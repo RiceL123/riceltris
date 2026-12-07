@@ -48,7 +48,53 @@ pub struct Config {
     pub countdown_step_ms: f64,
     pub step_ms: f64,
     pub randomizer: Randomizer,
+    pub attack_percent: u32,
+    pub garbage: GarbageStyle,
+    pub map: Vec<[u8; WIDTH]>,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GarbageStyle {
+    #[default]
+    Clean,
+    Messy,
+    Bombs,
+}
+
+impl GarbageStyle {
+    pub const ALL: [GarbageStyle; 3] = [GarbageStyle::Clean, GarbageStyle::Messy, GarbageStyle::Bombs];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            GarbageStyle::Clean => "clean",
+            GarbageStyle::Messy => "messy",
+            GarbageStyle::Bombs => "bombs",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|g| g.id() == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GarbageStyle::Clean => "Clean",
+            GarbageStyle::Messy => "Messy",
+            GarbageStyle::Bombs => "Bombs",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            GarbageStyle::Clean => "each attack's rows share one gap",
+            GarbageStyle::Messy => "every garbage row has its own gap",
+            GarbageStyle::Bombs => "gaps hold bombs: clear a bomb row to send 1 extra line",
+        }
+    }
+}
+
+pub const MIN_ATTACK_PERCENT: u32 = 0;
+pub const MAX_ATTACK_PERCENT: u32 = 400;
 
 impl Default for Config {
     fn default() -> Self {
@@ -64,6 +110,9 @@ impl Default for Config {
             countdown_step_ms: 700.0,
             step_ms: 1.0,
             randomizer: Randomizer::SevenBag,
+            attack_percent: 100,
+            garbage: GarbageStyle::Clean,
+            map: Vec::new(),
         }
     }
 }
@@ -191,6 +240,8 @@ impl Game {
             steps: 0,
             log: Vec::new(),
         };
+        let map = game.config.map.clone();
+        game.board.load_bottom(&map);
         game.refill_cheese();
         game.spawn(first);
         let steps = game.config.countdown_steps;
@@ -563,9 +614,10 @@ impl Game {
 
         let full = self.board.full_rows();
         let garbage_rows = full.iter().filter(|&&y| self.board.row(y).contains(&cell::GARBAGE)).count() as u32;
+        let bombs = full.iter().filter(|&&y| self.board.bomb(y).is_some()).count() as u32;
         let cleared = self.board.clear_full_rows();
         let n = cleared.len() as u32;
-        let attack = self.score_clear(piece.kind, n, spin);
+        let attack = self.score_clear(piece.kind, n, spin, bombs);
         self.exchange_garbage(n, attack);
         self.stats.garbage_cleared += garbage_rows;
         if n > 0 {
@@ -605,9 +657,16 @@ impl Game {
         let chunks = std::mem::take(&mut self.pending_garbage);
         let total: u32 = chunks.iter().sum();
         for chunk in chunks {
-            let hole = self.garbage_rng.below(WIDTH as u32) as usize;
+            let mut hole = self.garbage_rng.below(WIDTH as u32) as usize;
             for _ in 0..chunk {
-                self.board.push_garbage_row(hole);
+                match self.config.garbage {
+                    GarbageStyle::Clean => self.board.push_garbage_row(hole),
+                    GarbageStyle::Bombs => self.board.push_bomb_row(hole),
+                    GarbageStyle::Messy => {
+                        self.board.push_garbage_row(hole);
+                        hole = (hole + 1 + self.garbage_rng.below(WIDTH as u32 - 1) as usize) % WIDTH;
+                    }
+                }
             }
         }
         if total > 0 {
@@ -615,7 +674,8 @@ impl Game {
         }
     }
 
-    fn score_clear(&mut self, piece: PieceKind, n: u32, spin: Spin) -> u32 {
+    fn score_clear(&mut self, piece: PieceKind, n: u32, spin: Spin, bombs: u32) -> u32 {
+        let percent = self.config.attack_percent.min(MAX_ATTACK_PERCENT);
         let level = self.stats.level() as u64;
         let s = &mut self.stats;
         s.lines += n;
@@ -634,6 +694,7 @@ impl Game {
                     combo: NO_CHAIN,
                     attack: 0,
                     all_clear: false,
+                    bombs: 0,
                 }));
             }
             return 0;
@@ -654,10 +715,12 @@ impl Game {
         s.score += if b2b_bonus { points * 3 / 2 } else { points }
             + COMBO_POINTS * s.combo.max(0) as u64 * level
             + if all_clear { ALL_CLEAR_POINTS * level } else { 0 };
-        let attack = base_attack(spin, n)
+        let raw = base_attack(spin, n)
             + if b2b_bonus { B2B_BONUS } else { 0 }
             + combo_bonus(s.combo as u32)
-            + if all_clear { ALL_CLEAR_BONUS } else { 0 };
+            + if all_clear { ALL_CLEAR_BONUS } else { 0 }
+            + bombs;
+        let attack = (raw * percent + 50) / 100;
         s.attack += attack;
         if n >= 4 {
             s.quads += 1;
@@ -691,6 +754,7 @@ impl Game {
             combo: s.combo,
             attack,
             all_clear,
+            bombs,
         }));
         attack
     }
@@ -743,7 +807,11 @@ impl Game {
     pub fn board_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(WIDTH * EXPORT_HEIGHT);
         for y in EXPORT_TOP..EXPORT_TOP + EXPORT_HEIGHT {
+            let start = out.len();
             out.extend_from_slice(self.board.row(y));
+            if let Some(x) = self.board.live_bomb(y) {
+                out[start + x] = cell::BOMB;
+            }
         }
         let mut stamp = |piece: &ActivePiece, flag: u8| {
             for (x, y) in piece.cells() {
@@ -1068,6 +1136,53 @@ mod tests {
         assert_eq!(g.stats().score, 800 + ALL_CLEAR_POINTS);
         assert_eq!(clear_points(PieceKind::T, Spin::Full, 2), 1200);
         assert_eq!(clear_points(PieceKind::S, Spin::Full, 2), 400);
+    }
+
+    #[test]
+    fn bomb_rows_detonate_for_an_extra_line() {
+        let mut g = Game::new(Config { garbage: GarbageStyle::Bombs, ..zen() }, 7);
+        g.pending_garbage.push(1);
+        g.exchange_garbage(0, 0);
+        let bottom = TOTAL_HEIGHT - 1;
+        let hole = g.board.live_bomb(bottom).expect("bomb in the gap");
+        assert!(g.board_bytes().contains(&cell::BOMB));
+        g.spawn(PieceKind::I);
+        g.active = ActivePiece { kind: PieceKind::I, rot: 1, x: hole as i32 - 2, y: TOTAL_HEIGHT as i32 - 4 };
+        assert!(g.active.fits(&g.board), "I piece fits the gap at {hole}");
+        g.lock_piece();
+        let c = clears(&mut g);
+        assert_eq!(c.last().map(|c| (c.lines, c.bombs, c.attack)), Some((1, 1, 1)), "{c:?}");
+        assert_eq!(g.board.bomb(bottom), None);
+    }
+
+    #[test]
+    fn messy_garbage_moves_the_gap_every_row() {
+        let mut g = Game::new(Config { garbage: GarbageStyle::Messy, ..zen() }, 7);
+        g.pending_garbage.push(6);
+        g.exchange_garbage(0, 0);
+        let gaps: Vec<usize> = (TOTAL_HEIGHT - 6..TOTAL_HEIGHT).map(|y| g.board.row(y).iter().position(|&c| c == cell::EMPTY).unwrap()).collect();
+        assert!(gaps.windows(2).all(|w| w[0] != w[1]), "{gaps:?}");
+    }
+
+    #[test]
+    fn attack_percent_scales_what_is_sent() {
+        for (percent, sent) in [(100, 4), (50, 2), (150, 6), (0, 0)] {
+            let mut g = Game::new(Config { attack_percent: percent, ..zen() }, 7);
+            set_rows(&mut g, &["#########.", "#########.", "#########.", "#########.", "########.."]);
+            g.spawn(PieceKind::I);
+            g.active = ActivePiece { kind: PieceKind::I, rot: 1, x: 7, y: TOTAL_HEIGHT as i32 - 5 };
+            g.lock_piece();
+            assert_eq!(clears(&mut g).last().unwrap().attack, sent, "{percent}%");
+        }
+    }
+
+    #[test]
+    fn maps_load_at_the_bottom() {
+        let map = crate::maps::parse(crate::maps::preset("Pyramid").unwrap()).unwrap();
+        let g = Game::new(Config { map: map.clone(), ..zen() }, 7);
+        for (i, row) in map.iter().enumerate() {
+            assert_eq!(g.board.row(TOTAL_HEIGHT - map.len() + i), row);
+        }
     }
 
     #[test]

@@ -1,4 +1,5 @@
-use crate::game::{Config, Game, GameMode, GameState};
+use crate::game::{Config, Game, GameMode, GameState, GarbageStyle};
+use crate::maps;
 use crate::input::{ActionEvent, GameAction};
 use crate::piece::{ActivePiece, PieceKind};
 use crate::rng::Randomizer;
@@ -130,6 +131,15 @@ impl Replay {
             }
         ));
         line(format!("randomizer {}", c.randomizer.id()));
+        if c.attack_percent != 100 {
+            line(format!("attack_percent {}", c.attack_percent));
+        }
+        if c.garbage != GarbageStyle::Clean {
+            line(format!("garbage {}", c.garbage.id()));
+        }
+        if !c.map.is_empty() {
+            line(format!("map {}", maps::text(&c.map)));
+        }
         for (k, v) in [
             ("gravity_ms", c.gravity_ms),
             ("das_ms", c.das_ms),
@@ -234,6 +244,12 @@ impl Replay {
                 "countdown_steps" => r.config.countdown_steps = num(w.next())? as u32,
                 "countdown_step_ms" => r.config.countdown_step_ms = num(w.next())?,
                 "step_ms" => r.config.step_ms = num(w.next())?,
+                "attack_percent" => r.config.attack_percent = num(w.next())? as u32,
+                "garbage" => {
+                    r.config.garbage =
+                        w.next().and_then(GarbageStyle::from_id).ok_or_else(|| err("unknown garbage style"))?
+                }
+                "map" => r.config.map = maps::parse(w.next().unwrap_or_default()).map_err(|e| err(&e))?,
                 _ => {}
             }
         }

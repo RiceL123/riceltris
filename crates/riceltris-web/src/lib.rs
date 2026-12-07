@@ -55,6 +55,7 @@ fn event_json(ev: &GameEvent) -> Value {
                 Spin::Full => "full",
             });
             d["b2b"] = json!(c.b2b);
+            d["bombs"] = json!(c.bombs);
             d["b2b_bonus"] = json!(c.b2b_bonus);
             d["combo"] = json!(c.combo);
             d["attack"] = json!(c.attack);

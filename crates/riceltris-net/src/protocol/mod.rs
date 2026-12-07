@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
 
 use riceltris_core::replay::{Entry, Op};
-use riceltris_core::{ActionEvent, Config, Game, GameAction, GameMode, Randomizer};
+use riceltris_core::game::MAX_ATTACK_PERCENT;
+use riceltris_core::{ActionEvent, Config, Game, GameAction, GameMode, GarbageStyle, Randomizer, maps};
 use serde::{Deserialize, Serialize};
 
 mod bracket;
@@ -14,7 +15,49 @@ pub use bracket::{Bracket, Pairing};
 pub use duel::{Match, Outcome, Phase};
 pub use room::{ChatLine, HOST_LINK, HOST_PLAYER, LinkId, Mode, Player, PlayerId, Room, RoomEvent, RoomInfo, RoomPhase};
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
+pub const ATTACK_PERCENT_STEPS: [u32; 9] = [0, 25, 50, 75, 100, 125, 150, 200, 300];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomSettings {
+    pub randomizer: String,
+    pub attack_percent: u32,
+    pub garbage: String,
+    pub map: String,
+}
+
+impl Default for RoomSettings {
+    fn default() -> Self {
+        Self {
+            randomizer: Randomizer::SevenBag.id().into(),
+            attack_percent: 100,
+            garbage: GarbageStyle::Clean.id().into(),
+            map: String::new(),
+        }
+    }
+}
+
+impl RoomSettings {
+    pub fn validated(mut self) -> Result<Self, String> {
+        Randomizer::from_id(&self.randomizer).ok_or_else(|| format!("unknown piece bag {:?}", self.randomizer))?;
+        GarbageStyle::from_id(&self.garbage).ok_or_else(|| format!("unknown garbage style {:?}", self.garbage))?;
+        if self.attack_percent > MAX_ATTACK_PERCENT {
+            return Err(format!("damage can be at most {MAX_ATTACK_PERCENT}%"));
+        }
+        self.map = maps::text(&maps::parse(&self.map)?);
+        Ok(self)
+    }
+
+    pub fn map_name(&self) -> String {
+        maps::preset_name(&self.map).map_or_else(|| "Custom".into(), str::to_string)
+    }
+
+    pub fn summary(&self) -> String {
+        let bag = Randomizer::from_id(&self.randomizer).map_or("?", |r| r.name());
+        let garbage = GarbageStyle::from_id(&self.garbage).map_or("?", |g| g.name());
+        format!("{bag} · {}% damage · {garbage} garbage · map {}", self.attack_percent, self.map_name())
+    }
+}
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_NAME_CHARS: usize = 24;
 pub const MAX_PLAYERS: usize = 8;
@@ -76,6 +119,9 @@ pub struct Rules {
     pub countdown_step_ms: f64,
     pub step_ms: f64,
     pub passthrough: Passthrough,
+    pub attack_percent: u32,
+    pub garbage: String,
+    pub map: String,
 }
 
 impl Rules {
@@ -89,7 +135,17 @@ impl Rules {
             countdown_step_ms: c.countdown_step_ms,
             step_ms: c.step_ms,
             passthrough: Passthrough::Full,
+            attack_percent: 100,
+            garbage: GarbageStyle::Clean.id().into(),
+            map: String::new(),
         }
+    }
+
+    fn adopt(&mut self, s: &RoomSettings) {
+        self.randomizer = s.randomizer.clone();
+        self.attack_percent = s.attack_percent;
+        self.garbage = s.garbage.clone();
+        self.map = s.map.clone();
     }
 
     fn config(&self, handling: Handling) -> Result<Config, String> {
@@ -104,6 +160,9 @@ impl Rules {
             countdown_steps: self.countdown_steps.min(10),
             countdown_step_ms: finite(self.countdown_step_ms, 0.0, 10_000.0),
             step_ms: finite(self.step_ms, 0.25, 100.0),
+            attack_percent: self.attack_percent.min(MAX_ATTACK_PERCENT),
+            garbage: GarbageStyle::from_id(&self.garbage).ok_or_else(|| format!("unknown garbage style {:?}", self.garbage))?,
+            map: maps::parse(&self.map)?,
             ..Config::default()
         };
         handling.apply(&mut c);

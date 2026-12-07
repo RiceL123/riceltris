@@ -1,7 +1,7 @@
 # riceltris
 
-A competitive falling-block puzzle game: 40L sprint, cheese race, zen and
-versus [Cold Clear 2](https://github.com/MinusKelvin/cold-clear-2). Runs in the
+A competitive falling-block puzzle game: 40L sprint, 2-minute blitz, cheese
+race, zen and versus [Cold Clear 2](https://github.com/MinusKelvin/cold-clear-2). Runs in the
 browser, on the desktop (Godot) and in the terminal.
 
 Play it in the browser at https://ricel123.github.io/riceltris/, or download it
@@ -23,6 +23,14 @@ In the terminal the host runs a room for up to eight players, all through the
 same port. Rooms play free for all (you attack whoever attacked you last),
 teams, or a knockout bracket of 1v1 matches the others watch, and have a chat
 (Enter to type while playing).
+
+The host sets the room's rules in the lobby, or mid-round from the in-game
+settings (Tab on the web) where they apply from the next round: the piece bag
+(7-bag, 14-bag or random), damage from 0% to 300%, garbage style (clean, messy,
+or bombs, where the gap holds a bomb and clearing that row sends one extra line),
+and a starting map. Pick a preset or paste your own, one row per line or `/`
+between rows, bottom row last: `.` empty, `#` garbage, `IJLOSTZ` coloured cells,
+up to 16 rows.
 
 ## Desktop version
 

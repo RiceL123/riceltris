@@ -1,4 +1,4 @@
-import { drawBlock, drawPiece } from "./blocks.js";
+import { BOMB, drawBlock, drawBomb, drawPiece } from "./blocks.js";
 
 const C = {
   bg: "#0d0e10", panel: "#17181b", line: "#33363d", tick: "#8a8d95", text: "#ecebe6", dim: "#80838b", faint: "#2c2f35",
@@ -93,6 +93,7 @@ export class GameScreen {
     if (ev.title) out.push([ev.title, color]);
     if (ev.combo >= 1) out.push([`${ev.combo} COMBO`, C.orange]);
     if (ev.all_clear) out.push(["ALL CLEAR", C.purple]);
+    if (ev.bombs) out.push([ev.bombs > 1 ? `BOMB ×${ev.bombs}` : "BOMB", C.bad]);
     if (ev.attack > 0) out.push([`+${ev.attack}`, C.bad]);
     return out;
   }
@@ -284,7 +285,7 @@ export class GameScreen {
     this.calloutText(base, 6.5, SIDE, view.callout, now);
     const field = this.boardAt(base + BOARD_COL, 0, view.board, view.flashes, s, now, o?.name);
     this.meter(base + BOARD_COL - 1, s.pending, field);
-    const next = this.nextBox(base + NEXT_COL, 1, SIDE, o ? s.next.slice(0, 5) : s.next);
+    const next = this.nextBox(base + NEXT_COL, 1, SIDE, o ? (s.next ?? []).slice(0, 5) : s.next);
     this.graphs(base + NEXT_COL, next + 2, SIDE, view.history, o ? C.accent : C.text);
     this.statsBlock(base, o ? this.oppLines(s, o) : this.myLines(s), !o);
     return field;
@@ -343,7 +344,8 @@ export class GameScreen {
     }
     for (let i = 0; i < bytes.length; i++) {
       const c = bytes[i];
-      if (c) drawBlock(ctx, x0 + (i % W) * cell, y0 + Math.floor(i / W) * cell, cell, cell, c & 0x0f, this.app.skin, (c & 0x40) !== 0);
+      if (c === BOMB) drawBomb(ctx, x0 + (i % W) * cell, y0 + Math.floor(i / W) * cell, cell, cell, now);
+      else if (c) drawBlock(ctx, x0 + (i % W) * cell, y0 + Math.floor(i / W) * cell, cell, cell, c & 0x0f, this.app.skin, (c & 0x40) !== 0);
     }
     for (const [rows, at] of flashes) {
       const k = 1 - (now - at) / FLASH_MS;
@@ -381,7 +383,8 @@ export class GameScreen {
     const bytes = st.board;
     for (let i = above * W; i < bytes.length; i++) {
       const c = bytes[i];
-      if (c && !(c & 0x40)) drawBlock(ctx, x0 + (i % W) * cell, y0 + Math.floor(i / W) * cell, cell, cell, c & 0x0f, this.app.skin);
+      if (c === BOMB) drawBomb(ctx, x0 + (i % W) * cell, y0 + Math.floor(i / W) * cell, cell, cell, now);
+      else if (c && !(c & 0x40)) drawBlock(ctx, x0 + (i % W) * cell, y0 + Math.floor(i / W) * cell, cell, cell, c & 0x0f, this.app.skin);
     }
     for (const [rows, at] of st.flashes) {
       const k = 1 - (now - at) / FLASH_MS;

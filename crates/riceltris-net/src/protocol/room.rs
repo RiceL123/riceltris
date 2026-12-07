@@ -6,7 +6,7 @@ use riceltris_core::{ActionEvent, Config, Game, GameAction, GameEvent, GameState
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Bracket, GAME_VERSION, Handling, Ledger, MAX_PLAYERS, Message, Mirror, PROTOCOL_VERSION, Passthrough, Rules,
+    Bracket, GAME_VERSION, Handling, Ledger, MAX_PLAYERS, Message, Mirror, PROTOCOL_VERSION, Passthrough, RoomSettings, Rules,
     clean_chat, clean_name, op_line, splitmix,
 };
 
@@ -93,6 +93,7 @@ pub struct Player {
 pub struct RoomInfo {
     pub mode: Mode,
     pub passthrough: Passthrough,
+    pub settings: RoomSettings,
     pub phase: RoomPhase,
     pub round: u32,
     pub players: Vec<Player>,
@@ -206,6 +207,7 @@ impl Room {
             info: RoomInfo {
                 mode: Mode::FreeForAll,
                 passthrough: Passthrough::Full,
+                settings: RoomSettings { randomizer: config.randomizer.id().into(), ..RoomSettings::default() },
                 phase: RoomPhase::Lobby,
                 round: 0,
                 players: Vec::new(),
@@ -470,11 +472,45 @@ impl Room {
     }
 
     pub fn set_passthrough(&mut self, passthrough: Passthrough) -> Result<(), String> {
-        self.host_settings()?;
-        self.rules.passthrough = passthrough;
+        self.host_rules()?;
+        if passthrough == self.info.passthrough {
+            return Ok(());
+        }
         self.info.passthrough = passthrough;
+        self.rules_changed(format!("passthrough {}", passthrough.name()));
+        Ok(())
+    }
+
+    pub fn settings(&self) -> &RoomSettings {
+        &self.info.settings
+    }
+
+    pub fn set_settings(&mut self, settings: RoomSettings) -> Result<(), String> {
+        self.host_rules()?;
+        let settings = settings.validated()?;
+        if settings == self.info.settings {
+            return Ok(());
+        }
+        let summary = settings.summary();
+        self.info.settings = settings;
+        self.rules_changed(summary);
+        Ok(())
+    }
+
+    fn rules_changed(&mut self, what: String) {
+        let when = if self.info.phase == RoomPhase::Playing { " from the next round" } else { "" };
+        self.notice(format!("the host set {what}{when}"));
         self.dirty = true;
         self.after();
+    }
+
+    fn host_rules(&self) -> Result<(), String> {
+        if !self.host {
+            return Err("only the host can change the room".into());
+        }
+        if self.closed.is_some() {
+            return Err("the room is closed".into());
+        }
         Ok(())
     }
 
@@ -689,6 +725,9 @@ impl Room {
                 targets.push((p, t));
             }
         }
+        self.rules.passthrough = self.info.passthrough;
+        let settings = self.info.settings.clone();
+        self.rules.adopt(&settings);
         let rules = self.rules.clone();
         self.broadcast(None, &Message::Start { round, seed, rules: rules.clone(), players: participants.clone(), targets: targets.clone() });
         self.begin(round, seed, rules, participants, targets)?;
