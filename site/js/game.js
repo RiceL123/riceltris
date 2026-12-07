@@ -142,6 +142,7 @@ export class GameScreen {
     if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state || feed.inReplay()) this.stats = feed.stats();
     app.syncFinish();
     app.syncBrush();
+    app.syncVod();
     if (this.stats.danger && !this.wasDanger && !feed.inReplay()) app.audio.play("danger");
     this.wasDanger = this.stats.danger;
     const animating = this.flashes.length || opps.some((o) => this.opp[o.id].flashes.length || now - this.opp[o.id].callout.at < CALLOUT_MS)
@@ -606,7 +607,7 @@ export class GameScreen {
     ctx.fillStyle = C.accent;
     ctx.fillRect(barX, barY, Math.max(0, barR - barX) * Math.min(1, info.position_ms / Math.max(1, info.duration_ms)), ch * 0.2);
     this.text(cols - 1, y, speed, C.accent, { bold: true, align: "right" });
-    const keys = this.app.touchOn ? "← → seek · ↓ pause · ↻ ↺ speed" : "Space pause · ← → 5 s · ↑ ↓ speed · R restart · Esc exit";
+    const keys = this.app.touchOn ? "← → seek · ↓ pause · ↻ ↺ speed" : "Space pause · ← → 5 s · ↑ ↓ speed · R restart · Z practice · Esc exit";
     this.text(cols / 2, y + 0.9, keys, C.dim, { align: "center", scale: 0.8 });
   }
 

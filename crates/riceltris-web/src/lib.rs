@@ -129,6 +129,7 @@ pub struct Session {
     bot_think_ms: f64,
     bot_config: BotConfig,
     replay: Option<ReplayState>,
+    practice: Option<ReplayState>,
 }
 
 impl Default for Session {
@@ -151,6 +152,7 @@ impl Session {
             bot_think_ms: 0.0,
             bot_config: BotConfig::default(),
             replay: None,
+            practice: None,
         }
     }
 
@@ -336,7 +338,37 @@ impl Session {
         String::new()
     }
 
+    pub fn practice(&mut self) -> bool {
+        let Some(mut r) = self.replay.take() else { return false };
+        r.pb.paused = true;
+        let mut game = r.pb.game.sandbox();
+        let mine = r.saved.0.config();
+        let c = game.config_mut();
+        (c.das_ms, c.arr_ms, c.sdf) = (mine.das_ms, mine.arr_ms, mine.sdf);
+        self.game = game;
+        self.events.clear();
+        self.bot_events.clear();
+        self.practice = Some(r);
+        self.collect();
+        true
+    }
+
+    pub fn back_to_replay(&mut self) -> bool {
+        let Some(r) = self.practice.take() else { return false };
+        self.replay = Some(r);
+        self.sync_replay();
+        self.events.clear();
+        true
+    }
+
+    pub fn in_practice(&self) -> bool {
+        self.practice.is_some()
+    }
+
     pub fn stop_replay(&mut self) {
+        if let Some(r) = self.practice.take() {
+            self.replay = Some(r);
+        }
         if let Some(r) = self.replay.take() {
             (self.game, self.bot) = r.saved;
             self.events.clear();

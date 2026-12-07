@@ -379,7 +379,7 @@ fn draw_replay_bar(f: &mut Frame, r: &crate::ReplayView, area: Rect) {
         Span::styled("━".repeat(filled), Style::new().fg(GOLD)),
         Span::styled("─".repeat(bar_w - filled.min(bar_w)), Style::new().fg(DIM)),
         Span::raw(format!("  {}×  ", pb.speed)),
-        Span::styled("Space pause · ←→ ±5s · ↑↓ speed · Esc exit", Style::new().fg(DIM)),
+        Span::styled("Space pause · ←→ ±5s · ↑↓ speed · Z practice · Esc exit", Style::new().fg(DIM)),
     ]);
     let r = Rect { x: area.x + (area.width - w) / 2, y: area.y.saturating_sub(1).max(f.area().y), width: w, height: 1 };
     f.render_widget(Clear, r);
@@ -955,8 +955,9 @@ fn draw_scoring(f: &mut Frame) {
 
 fn draw_info(f: &mut Frame, app: &App, area: Rect) {
     let key = Style::new().fg(Color::Black).bg(Color::Rgb(200, 200, 215)).bold();
+    let esc = if app.practice.is_some() { " back to replay " } else { " menu " };
     let mut lines = vec![
-        Line::from(vec![Span::styled(" Esc ", key), Span::raw(" menu "), Span::styled(" Start ", key)]),
+        Line::from(vec![Span::styled(" Esc ", key), Span::raw(esc), Span::styled(" Start ", key)]),
         Line::raw(""),
     ];
     for name in app.pads.names() {

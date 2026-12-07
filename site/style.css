@@ -498,6 +498,10 @@ table.t td.n.zero { color: var(--hair); }
 #brush button.on { border-color: var(--yellow); background: #24262b; }
 #finish { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 1; }
 #stage.drawer-open #finish { left: calc((100% - var(--drawer-w)) / 2); }
+#vod { position: absolute; right: 18px; bottom: 18px; display: flex; gap: 8px; z-index: 1; }
+#stage.drawer-open #vod { right: calc(var(--drawer-w) + 18px); }
+#vod .chip-btn { font-size: 14px; padding: 8px 14px; background: var(--yellow); color: var(--ink); border-color: var(--yellow); }
+#vod .chip-btn[hidden] { display: none; }
 #finish .chip-btn { font-size: 14px; padding: 8px 14px; }
 #finish #watch-button { background: var(--yellow); color: var(--ink); border-color: var(--yellow); }
 .chip-btn {

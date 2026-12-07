@@ -257,6 +257,32 @@ impl Game {
         game
     }
 
+    pub fn sandbox(&self) -> Game {
+        let mut g = self.clone();
+        g.config.mode = GameMode::Zen;
+        g.config.countdown_steps = 0;
+        g.state = GameState::Playing;
+        g.stats = Stats::new();
+        g.history = History::default();
+        g.release_all();
+        g.events.clear();
+        g.log.clear();
+        g.steps = 0;
+        g.accumulator_ms = 0.0;
+        g.pending_garbage.clear();
+        g.outgoing = 0;
+        g.pressed_at_ms = [f64::NEG_INFINITY; GameAction::COUNT];
+        let kind = g.active.kind;
+        g.active = ActivePiece::spawn(kind);
+        let cells: Vec<_> = g.active.cells().collect();
+        for (x, y) in cells {
+            g.board.set(x, y, cell::EMPTY);
+        }
+        g.spawn(kind);
+        g.events.push(GameEvent::Started);
+        g
+    }
+
     pub fn restart(&mut self) {
         let seed = self.seed.wrapping_mul(RESTART_SEED_MULTIPLIER).wrapping_add(RESTART_SEED_INCREMENT);
         *self = Game::new(self.config.clone(), seed);
@@ -1050,6 +1076,35 @@ mod tests {
                 g.board.set(x as i32, (bottom + i) as i32, if ch == '#' { cell::GARBAGE } else { cell::EMPTY });
             }
         }
+    }
+
+    #[test]
+    fn sandbox_keeps_board_and_queue_as_zen() {
+        let mut g = Game::new(Config { countdown_steps: 0, ..Config::default() }, 11);
+        press(&mut g, GameAction::HardDrop);
+        press(&mut g, GameAction::Hold);
+        let s = g.sandbox();
+        assert_eq!(s.config().mode, GameMode::Zen);
+        assert_eq!(s.state(), GameState::Playing);
+        assert_eq!(s.board_bytes(), g.board_bytes());
+        assert_eq!(s.preview(5), g.preview(5));
+        assert_eq!(s.held_piece(), g.held_piece());
+        assert!(s.log().is_empty());
+        assert!(s.can_paint());
+    }
+
+    #[test]
+    fn sandbox_of_a_topped_out_game_can_still_play() {
+        let mut g = Game::new(Config { countdown_steps: 0, ..Config::default() }, 3);
+        for _ in 0..40 {
+            press(&mut g, GameAction::HardDrop);
+        }
+        assert_eq!(g.state(), GameState::TopOut);
+        let mut s = g.sandbox();
+        assert_eq!(s.state(), GameState::Playing);
+        assert!(s.active().fits(s.board()));
+        press(&mut s, GameAction::MoveLeft);
+        assert_eq!(s.state(), GameState::Playing);
     }
 
     #[test]

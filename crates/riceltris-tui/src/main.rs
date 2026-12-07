@@ -106,6 +106,7 @@ pub struct App {
     pub updater: update::Updater,
     pub audio: audio::Audio,
     pub replay: Option<ReplayView>,
+    pub practice: Option<ReplayView>,
     pub replay_list: Option<ReplayList>,
     pub about: Option<u16>,
     pub about_max: std::cell::Cell<u16>,
@@ -177,6 +178,7 @@ impl App {
         let mut app = Self {
             audio,
             replay: None,
+            practice: None,
             last_replay: None,
             was_danger: false,
             board_origin: std::cell::Cell::new(None),
@@ -437,7 +439,36 @@ impl App {
         self.replay_list = None;
     }
 
+    fn practice(&mut self) {
+        let Some(mut r) = self.replay.take() else { return };
+        r.pb.paused = true;
+        let mut game = r.pb.game.sandbox();
+        if let Some((mine, _)) = &r.saved {
+            let (src, c) = (mine.config(), game.config_mut());
+            (c.das_ms, c.arr_ms, c.sdf) = (src.das_ms, src.arr_ms, src.sdf);
+        }
+        self.game = game;
+        self.practice = Some(r);
+        self.callout = None;
+        self.bot_callout = None;
+        self.flashes.clear();
+        self.bot_flashes.clear();
+        self.inputs.clear();
+    }
+
+    fn back_to_replay(&mut self) {
+        let Some(r) = self.practice.take() else { return };
+        self.game = r.pb.game.clone();
+        self.replay = Some(r);
+        self.callout = None;
+        self.flashes.clear();
+        self.inputs.clear();
+    }
+
     fn stop_replay(&mut self) {
+        if let Some(r) = self.practice.take() {
+            self.replay = Some(r);
+        }
         if let Some(mut r) = self.replay.take() {
             if let Some((game, bot)) = r.saved.take() {
                 self.game = game;
@@ -477,6 +508,10 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.stop_replay();
                 self.open_replays();
+                return;
+            }
+            KeyCode::Char('z') => {
+                self.practice();
                 return;
             }
             KeyCode::Char(' ') | KeyCode::Enter => {
@@ -662,6 +697,7 @@ impl App {
     }
 
     fn new_game(&mut self) {
+        self.stop_replay();
         self.leave_online();
         self.game = Game::new(self.settings.config(), seed());
         self.callout = None;
@@ -962,7 +998,11 @@ impl App {
         }
         if ev.code == KeyCode::Esc {
             if ev.kind == KeyEventKind::Press {
-                self.open_menu();
+                if self.practice.is_some() {
+                    self.back_to_replay();
+                } else {
+                    self.open_menu();
+                }
             }
             return;
         }
@@ -1064,7 +1104,7 @@ impl App {
                     }
                 }
                 GameEvent::Restarted => restarted = true,
-                GameEvent::Finished | GameEvent::TopOut if self.replay.is_none() => self.save_replay(),
+                GameEvent::Finished | GameEvent::TopOut if self.replay.is_none() && self.practice.is_none() => self.save_replay(),
                 GameEvent::Started => {
                     self.go_at = Some(now);
                     self.callout = None;

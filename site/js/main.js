@@ -48,12 +48,15 @@ class App {
     this.bindKeys();
     this.buildTouch();
     this.buildBrush();
+    this.renderBrush();
     document.getElementById("resume").onclick = () => this.resume();
     document.getElementById("menu-button").onclick = () => this.openMenu();
     document.getElementById("logo").onclick = (e) => { e.preventDefault(); this.openMenu("play"); };
     document.getElementById("settings-button").onclick = () => this.toggleDrawer();
     document.getElementById("watch-button").onclick = () => this.watchLast();
     document.getElementById("retry-button").onclick = () => this.retry();
+    document.getElementById("practice-button").onclick = () => this.practice();
+    document.getElementById("back-button").onclick = () => this.backToReplay();
     addEventListener("paste", (e) => this.pastedCode(e));
     const invite = location.hash.match(/^#join=(RT1-[A-Za-z0-9_-]+)/);
     const q = URL_MODES.indexOf(new URLSearchParams(location.search).get("mode") || "");
@@ -275,7 +278,7 @@ class App {
   }
 
   async roundOver() {
-    if (this.feed.inReplay()) return;
+    if (this.feed.inReplay() || this.session.in_practice()) return;
     if (this.net.room) {
       this.net.saveReplay();
       return;
@@ -301,6 +304,31 @@ class App {
     const show = this.canWatchLast();
     const bar = document.getElementById("finish");
     if (bar.hidden === show) bar.hidden = !show;
+  }
+
+  syncVod() {
+    const replay = this.playing && this.session.in_replay();
+    const practice = this.playing && this.session.in_practice();
+    const bar = document.getElementById("vod");
+    if (bar.hidden === (replay || practice)) bar.hidden = !(replay || practice);
+    const p = document.getElementById("practice-button");
+    if (p.hidden === replay) p.hidden = !replay;
+    const b = document.getElementById("back-button");
+    if (b.hidden === practice) b.hidden = !practice;
+  }
+
+  practice() {
+    if (!this.session.practice()) return;
+    this.input.releaseAll();
+    document.activeElement?.blur();
+    this.screen.dirty = true;
+  }
+
+  backToReplay() {
+    if (!this.session.back_to_replay()) return;
+    this.input.releaseAll();
+    document.activeElement?.blur();
+    this.screen.dirty = true;
   }
 
   watchLast() {
@@ -344,6 +372,7 @@ class App {
       if (e.code === "KeyW" && !this.input.bound(e.code) && this.canWatchLast()) { this.watchLast(); e.preventDefault(); return; }
       const digit = /^Digit([0-8])$/.exec(e.code);
       if (digit && !this.input.bound(e.code) && this.canPaint()) { this.brush = Number(digit[1]); this.renderBrush(); e.preventDefault(); return; }
+      if (e.code === "Escape" && this.session.in_practice()) { this.backToReplay(); e.preventDefault(); return; }
       if (e.code === "Escape") {
         const watching = this.session.in_replay();
         if (watching) this.session.stop_replay();
@@ -352,6 +381,7 @@ class App {
         return;
       }
       if (this.session.in_replay()) {
+        if (e.code === "KeyZ") { this.practice(); e.preventDefault(); return; }
         const cmd = { Space: "pause", ArrowLeft: "back", ArrowRight: "forward", ArrowUp: "faster", ArrowDown: "slower", KeyR: "restart" }[e.code];
         if (cmd) { this.session.replay_control(cmd); this.screen.dirty = true; e.preventDefault(); }
         return;
@@ -405,7 +435,7 @@ class App {
       document.getElementById("touch").hidden = false;
       this.audio.unlock();
       for (const t of e.changedTouches) {
-        if (t.target.closest?.("#stage-bar, #drawer, #finish, #brush")) return;
+        if (t.target.closest?.("#stage-bar, #drawer, #finish, #brush, #vod")) return;
         const action = hit(t.clientX, t.clientY);
         if (!action && ["finished", "top_out"].includes(this.screen.stats.state) && !this.session.in_replay()) {
           this.input.touch("restart", true, t.identifier);
