@@ -50,6 +50,7 @@ class App {
     this.buildBrush();
     document.getElementById("resume").onclick = () => this.resume();
     document.getElementById("menu-button").onclick = () => this.openMenu();
+    document.getElementById("logo").onclick = (e) => { e.preventDefault(); this.openMenu("play"); };
     document.getElementById("settings-button").onclick = () => this.toggleDrawer();
     document.getElementById("watch-button").onclick = () => this.watchLast();
     document.getElementById("retry-button").onclick = () => this.retry();
