@@ -25,7 +25,7 @@ pub fn cue(ev: &GameEvent) -> Option<Cue> {
 
 pub const NAMES: &[&str] = &[
     "move", "rotate", "rotate_spin", "soft_drop", "hard_drop", "hold", "lock", "line_clear", "spin", "combo",
-    "back_to_back", "all_clear", "top_out", "win", "countdown", "go", "garbage", "danger",
+    "back_to_back", "all_clear", "top_out", "win", "countdown", "go", "garbage", "danger", "menu",
 ];
 
 pub fn cue_for_file(stem: &str) -> Option<(&'static str, Option<u32>)> {
@@ -67,6 +67,7 @@ pub fn cue_for_file(stem: &str) -> Option<(&'static str, Option<u32>)> {
         "top_out" | "topout" | "gameover" | "game_over" | "lose" | "death" | "failure" => ("top_out", None),
         "win" | "finish" | "victory" | "complete" => ("win", None),
         "danger" | "warning" | "alarm" | "topout_warning" => ("danger", None),
+        "menu" | "menu_switch" | "select" | "swoosh" => ("menu", None),
         "go" | "start" | "ready_go" => ("go", None),
         "garbage" | "garbagerise" | "garbage_in_small" | "garbage_in_medium" | "garbage_in_large" | "receive" => {
             ("garbage", None)
@@ -351,6 +352,13 @@ pub fn render_voice(voice: Voice, name: &str, variant: u32) -> Vec<f32> {
             }
             let top = semitones(523.25, 16.0);
             s.tone(Tone { at: 0.4, secs: 0.5, hz: (top, top), amp: 0.2, decay: 3.0, square: 0.4 });
+            s
+        }
+        "menu" => {
+            let mut s = new(0.32);
+            s.noise_burst(0.0, 0.22, 0.12, 9.0, 0.82);
+            s.tone(Tone { at: 0.0, secs: 0.2, hz: (330.0, 990.0), amp: 0.14, decay: 9.0, square: 0.25 });
+            s.tone(Tone { at: 0.12, secs: 0.18, hz: (1320.0, 1320.0), amp: 0.1, decay: 16.0, square: 0.0 });
             s
         }
         "danger" => {

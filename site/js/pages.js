@@ -241,7 +241,10 @@ export class Pages {
     }, icon(m.icon), el("span", { class: "cname" }, m.short ?? m.name), el("kbd", {}, String(i + 1)), el("i", { class: "cable" })));
     let records = {};
     let demos = [];
+    let shown = null;
     const select = (i) => {
+      const changed = shown !== null && shown !== i;
+      shown = i;
       this.selected = i;
       const m = MODES[i];
       cards.forEach((c, j) => c.classList.toggle("on", j === i));
@@ -252,10 +255,28 @@ export class Pages {
       start.querySelector("svg").replaceWith(icon(m.icon, "ico"));
       const versus = m.key === "versus";
       boards.classList.toggle("solo", !versus);
+      root?.classList.toggle("solo", !versus);
+      if (changed) sweep();
       demos.forEach((d) => d.stop());
       demos = [new Attract(left, app.skin, m.art === "cheese" ? 7 : 0)];
       if (versus) demos.push(new Attract(right, app.skin, 0));
       this.attract = { stop: () => demos.forEach((d) => d.stop()) };
+    };
+    let root = null;
+    const fx = el("div", { class: "fx", "aria-hidden": "true" },
+      el("b", { class: "s1" }), el("b", { class: "s2" }), el("b", { class: "s3" }),
+      ...Array.from({ length: 60 }, (_, k) => {
+        const c = k % 12;
+        const r = Math.floor(k / 12);
+        return el("i", { style: `left:${5 + c * 8.2}%;top:${10 + r * 19}%;--d:${(Math.abs(c - 5.5) * 0.035 + r * 0.02).toFixed(3)}s` });
+      }));
+    const sweep = () => {
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      fx.classList.remove("run");
+      void fx.offsetWidth;
+      fx.classList.add("run");
+      app.audio.unlock();
+      app.audio.play("menu");
     };
     select(this.selected);
     modeRecords().then((r) => {
@@ -283,8 +304,9 @@ export class Pages {
       el("div", { class: "well" }, boards,
         el("div", { class: "fhead" }, name, sub),
         el("div", { class: "fplay" }, el("i"), "Click the board to play")));
-    const root = el("section", { class: "console" },
-      el("div", { class: "stage" },
+    const ring = el("div", { class: "fring", "aria-hidden": "true" }, el("i", { class: "tl" }), el("i", { class: "tr" }), el("i", { class: "bl" }), el("i", { class: "br" }));
+    root = el("section", { class: `console${MODES[this.selected].key === "versus" ? "" : " solo"}` },
+      el("div", { class: "stage" }, fx, ring,
         el("i", { class: "plus", style: "left:3%;top:4%" }), el("i", { class: "plus", style: "left:60%;top:7%" }), el("i", { class: "plus", style: "left:93%;top:46%" }),
         el("i", { class: "plus", style: "left:28%;top:93%" }), el("i", { class: "plus", style: "left:78%;top:95%" }), el("i", { class: "plus", style: "left:36%;top:15%" }),
         el("i", { class: "sweep s1" }), el("i", { class: "sweep s2" }),
@@ -312,6 +334,27 @@ export class Pages {
     const t = app.wasm.piece_cells(6);
     for (let i = 0; i < t.length; i += 2) drawBlock(av, 8 + t[i] * 12, 20 + t[i + 1] * 12, 12, 12, 6, app.skin);
     const stage = root.querySelector(".stage");
+    let hovered = null;
+    const target = () => hovered || (stage.contains(document.activeElement) && document.activeElement.matches("button, .frame") ? document.activeElement : frame);
+    stage.addEventListener("pointerover", (e) => { hovered = e.target.closest("button, .frame"); });
+    stage.addEventListener("pointerleave", () => { hovered = null; });
+    const follow = () => {
+      if (!stage.isConnected) return;
+      const t = target();
+      const sr = stage.getBoundingClientRect();
+      const k = root.classList.contains("fitted") ? sr.width / 1600 : 1;
+      const r = t.getBoundingClientRect();
+      const pad = t === frame ? 22 : 9;
+      ring.style.cssText = `left:${(r.left - sr.left) / k - pad}px;top:${(r.top - sr.top) / k - pad}px;width:${r.width / k + pad * 2}px;height:${r.height / k + pad * 2}px`;
+      requestAnimationFrame(follow);
+    };
+    requestAnimationFrame(follow);
+    this.selectMode = (i) => cards[i].focus();
+    root.addEventListener("pointermove", (e) => {
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      root.style.setProperty("--sx", (e.clientX / innerWidth - 0.5).toFixed(3));
+      root.style.setProperty("--sy", (e.clientY / innerHeight - 0.5).toFixed(3));
+    });
     const fit = () => {
       if (!stage.isConnected) { removeEventListener("resize", fit); return; }
       const wide = innerWidth >= 900 && innerWidth / innerHeight >= 1.15;

@@ -332,7 +332,7 @@ class App {
         if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
         if (e.code === "Escape") { this.pages.back(); e.preventDefault(); return; }
         const n = Number(e.key);
-        if (this.pages.current === "play" && n >= 1 && n <= MODES.length) this.start(n - 1);
+        if (this.pages.current === "play" && n >= 1 && n <= MODES.length) this.pages.selectMode?.(n - 1);
         else if (this.pages.current === "play" && this.pages.consoleKeys?.(e)) e.preventDefault();
         return;
       }
