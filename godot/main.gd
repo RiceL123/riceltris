@@ -367,7 +367,7 @@ func has_game_to_resume() -> bool:
 
 
 func resume_summary() -> String:
-	return "%s, %s in" % [stats.mode_name, _fmt_time(stats.time_ms)]
+	return "%s · %ds in" % [stats.mode_name, int(stats.time_ms / 1000)]
 
 
 func start_mode(i: int) -> void:
