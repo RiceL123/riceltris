@@ -232,6 +232,8 @@ fn draw_boards(f: &mut Frame, app: &App, whole: Rect) {
             _ => format!(" {} ", app.game().config().mode.name()),
         },
         versus: opp.is_some(),
+        retry: if app.can_watch_last() { "R retry  ·  W watch replay" } else { "R to retry" },
+        danger: app.game().placing_tops_out(),
     };
     draw_board(f, &you, board, sz.cell);
     draw_meter(f, app.game().pending_garbage(), meter, sz.cell);
@@ -243,6 +245,8 @@ fn draw_boards(f: &mut Frame, app: &App, whole: Rect) {
             go_at: app.go_at,
             title: format!(" {} ", opponent_name(app)),
             versus: true,
+            retry: "R to retry",
+            danger: false,
         };
         draw_board(f, &view, bot_board, sz.cell);
         let hold_h = mini_rows + 3;
@@ -268,7 +272,7 @@ fn draw_boards(f: &mut Frame, app: &App, whole: Rect) {
         None => draw_graphs(f, app, graphs),
     }
     draw_info(f, app, info);
-    if overlay_h > 0 && app.replay.is_none() && app.online.is_none() {
+    if overlay_h > 0 && app.settings.input_display && app.online.is_none() {
         draw_input_overlay(f, app, overlay);
     }
 }
@@ -613,6 +617,8 @@ pub struct BoardView<'a> {
     pub go_at: Option<std::time::Instant>,
     pub title: String,
     pub versus: bool,
+    pub retry: &'static str,
+    pub danger: bool,
 }
 
 fn draw_meter(f: &mut Frame, pending: u32, area: Rect, size: usize) {
@@ -657,6 +663,16 @@ fn draw_board(f: &mut Frame, view: &BoardView, area: Rect, size: usize) {
                 .collect()
         })
         .collect();
+    if let (GameMode::Sprint { lines }, GameState::Playing) = (game.config().mode, game.state()) {
+        let left = lines.saturating_sub(game.stats().lines) as usize;
+        if (1..=EXPORT_HEIGHT - SHOWN_ABOVE).contains(&left)
+            && let Some(row) = cells.get_mut(EXPORT_HEIGHT - left)
+        {
+            for c in row.iter_mut().filter(|c| **c == Px::Bg) {
+                *c = Px::Fill(blend(rgb(GOLD), FIELD_BG, 0.22));
+            }
+        }
+    }
     for (rows, at) in view.flashes {
         let t = at.elapsed().as_secs_f32() / FLASH_TIME.as_secs_f32();
         if t >= 1.0 {
@@ -682,8 +698,8 @@ fn draw_board(f: &mut Frame, view: &BoardView, area: Rect, size: usize) {
     f.render_widget(
         Block::new()
             .borders(ratatui::widgets::Borders::LEFT | ratatui::widgets::Borders::RIGHT | ratatui::widgets::Borders::BOTTOM)
-            .border_style(Style::new().fg(DIM))
-            .title_bottom(Line::from(view.title.clone()).centered()),
+            .border_style(Style::new().fg(if view.danger { RED } else { DIM }))
+            .title_bottom(if view.danger { Line::from(" DANGER ").bold().fg(RED).centered() } else { Line::from(view.title.clone()).centered() }),
         frame,
     );
     let inner = Rect { x: area.x + 1, width: area.width.saturating_sub(2), height: area.height.saturating_sub(1), ..area };
@@ -699,15 +715,15 @@ fn draw_board(f: &mut Frame, view: &BoardView, area: Rect, size: usize) {
             Line::from("TIME UP").bold().fg(GOLD),
             Line::from(format!("{} points", s.score)).bold(),
             Line::from(format!("level {} · {} lines · {:.2} PPS", s.level(), s.lines, s.pps())),
-            Line::from("R to retry").fg(DIM),
+            Line::from(view.retry).fg(DIM),
         ]),
         GameState::Finished => Some(vec![
             Line::from("FINISHED").bold().fg(GOLD),
             Line::from(fmt_time(s.elapsed_ms)).bold(),
             Line::from(format!("{:.2} PPS", s.pps())),
-            Line::from("R to retry").fg(DIM),
+            Line::from(view.retry).fg(DIM),
         ]),
-        GameState::TopOut => Some(vec![Line::from("TOP OUT").bold().fg(RED), Line::from("R to retry").fg(DIM)]),
+        GameState::TopOut => Some(vec![Line::from("TOP OUT").bold().fg(RED), Line::from(view.retry).fg(DIM)]),
         GameState::Playing | GameState::Countdown => None,
     };
     if let Some(lines) = overlay {
@@ -872,7 +888,10 @@ fn draw_input_overlay(f: &mut Frame, app: &App, area: Rect) {
     for row in OVERLAY {
         let mut spans = vec![Span::raw(" ")];
         for (action, glyph) in row {
-            let lit = app.inputs.get(&action).is_some_and(|(held, at)| *held || at.elapsed() < OVERLAY_FLASH);
+            let lit = match &app.replay {
+                Some(_) => app.game().input_lit(action, OVERLAY_FLASH.as_secs_f64() * 1000.0),
+                None => app.inputs.get(&action).is_some_and(|(held, at)| *held || at.elapsed() < OVERLAY_FLASH),
+            };
             let style = if lit {
                 Style::new().fg(Color::Black).bg(action_color(action)).bold()
             } else {
@@ -1028,6 +1047,11 @@ fn draw_menu(f: &mut Frame, app: &App) {
                 "Skin".into(),
                 if st.skin.is_empty() { "Classic".into() } else { st.skin.trim_start_matches(riceltris_core::skin::BUILTIN_PREFIX).to_string() },
                 crate::skins::dir().map(|d| format!("←→  .png / .toml in {}", d.display())).unwrap_or_default(),
+            ),
+            Item::InputDisplay => (
+                "Input display".into(),
+                if st.input_display { "On".into() } else { "Off".into() },
+                "the buttons you press, in solo play and replays  ·  ←→".into(),
             ),
             Item::Randomizer => (
                 "Randomizer".into(),

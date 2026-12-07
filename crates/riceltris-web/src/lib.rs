@@ -73,6 +73,8 @@ fn event_json(ev: &GameEvent) -> Value {
     d
 }
 
+const INPUT_LIT_MS: f64 = 120.0;
+
 fn stats_json(g: &Game) -> Value {
     let s = g.stats();
     let (done, goal) = g.progress().unwrap_or((s.lines, 0));
@@ -82,6 +84,9 @@ fn stats_json(g: &Game) -> Value {
         "mode": g.config().mode.name(),
         "cheese": matches!(g.config().mode, GameMode::Cheese { .. }),
         "blitz": matches!(g.config().mode, GameMode::Blitz { .. }),
+        "sprint": matches!(g.config().mode, GameMode::Sprint { .. }),
+        "danger": g.placing_tops_out(),
+        "inputs": GameAction::ALL.iter().filter(|&&a| g.input_lit(a, INPUT_LIT_MS)).map(|a| a.id()).collect::<Vec<_>>(),
         "score": s.score,
         "level": s.level(),
         "progress": done,

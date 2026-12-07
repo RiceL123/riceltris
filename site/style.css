@@ -416,6 +416,7 @@ table.t td.n.zero { color: var(--hair); }
 .tabs button.on { background: var(--ink); color: var(--yellow); }
 
 .device { display: block; width: 100%; height: auto; }
+.device.pad { max-width: 980px; margin: 0 auto; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; font: 600 13px var(--display); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); }
 .legend span.on { color: var(--ink); }
@@ -489,6 +490,10 @@ table.t td.n.zero { color: var(--hair); }
 
 #stage-bar { position: absolute; top: 10px; right: 12px; display: flex; gap: 6px; z-index: 1; }
 #stage.drawer-open #stage-bar { right: calc(var(--drawer-w) + 12px); }
+#finish { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 1; }
+#stage.drawer-open #finish { left: calc((100% - var(--drawer-w)) / 2); }
+#finish .chip-btn { font-size: 14px; padding: 8px 14px; }
+#finish #watch-button { background: var(--yellow); color: var(--ink); border-color: var(--yellow); }
 .chip-btn {
   display: inline-flex;
   align-items: center;

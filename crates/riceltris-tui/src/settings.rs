@@ -55,6 +55,7 @@ pub struct Settings {
     pub cold_clear: ColdClearSettings,
     pub keys: BTreeMap<String, Vec<String>>,
     pub gamepad: BTreeMap<String, Vec<String>>,
+    pub input_display: bool,
 }
 
 fn table(pairs: &[(GameAction, &[&str])]) -> BTreeMap<String, Vec<String>> {
@@ -111,6 +112,7 @@ impl Default for Settings {
             cold_clear: ColdClearSettings::default(),
             keys: default_keys(),
             gamepad: default_gamepad(),
+            input_display: true,
         }
     }
 }
