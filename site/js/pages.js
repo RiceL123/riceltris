@@ -167,7 +167,7 @@ export class Pages {
   }
 
   focusFirst() {
-    const first = this.root.querySelector(".mode, button, [tabindex='0'], input");
+    const first = this.root.querySelector(".card.on, .mode, button, [tabindex='0'], input");
     first?.focus({ preventScroll: true });
   }
 
@@ -223,17 +223,24 @@ export class Pages {
     const app = this.app;
     const s = app.settings;
     this.selected ??= s.mode;
-    const name = el("div", { class: "dname" });
-    const sub = el("p", { class: "dsub" });
-    const runs = el("span", {});
-    const last = el("b", {});
-    const board = el("canvas", { class: "attract", width: 200, height: 400 });
-    const start = el("button", { class: "dbtn", onclick: () => app.start(this.selected) }, icon("versus", "ico"), el("span", {}, "Start"), el("kbd", {}, "Enter"));
+    const a = JSON.parse(app.wasm.about_info());
+    const name = el("b", { class: "fname" });
+    const sub = el("span", { class: "fsub" });
+    const lastPill = el("b", {});
+    const runsPill = el("b", {}, "0");
+    const left = el("canvas", { class: "attract", width: 200, height: 400 });
+    const right = el("canvas", { class: "attract", width: 200, height: 400 });
+    const vs = el("span", { class: "vs" }, "VS");
+    const youTag = el("span", { class: "btag" }, s.name || "YOU");
+    const ccTag = el("span", { class: "btag cc" }, "COLD CLEAR");
+    const boards = el("div", { class: "boards" }, el("div", { class: "bslot" }, left, youTag), vs, el("div", { class: "bslot two" }, right, ccTag));
+    const start = el("button", { class: "go", onclick: () => app.start(this.selected) }, icon("versus", "ico"), el("span", {}, "Start"), el("kbd", {}, "Enter"));
     const cards = MODES.map((m, i) => el("button", {
-      class: "mcard", style: `--i:${i};--tint:${app.skin.colors[m.tint]}`, "data-mode": i,
+      class: "card", style: `--i:${i}`, "data-mode": i,
       onclick: () => (this.selected === i ? app.start(i) : select(i)), onfocus: () => select(i),
-    }, el("span", { class: "plate" }), icon(m.icon), el("span", { class: "mname" }, m.short ?? m.name), el("kbd", {}, String(i + 1))));
+    }, icon(m.icon), el("span", { class: "cname" }, m.short ?? m.name), el("kbd", {}, String(i + 1)), el("i", { class: "cable" })));
     let records = {};
+    let demos = [];
     const select = (i) => {
       this.selected = i;
       const m = MODES[i];
@@ -241,60 +248,79 @@ export class Pages {
       name.textContent = m.name;
       sub.textContent = m.sub;
       const r = records[m.key] ?? { runs: 0, last: "" };
-      runs.textContent = r.runs ? `${r.runs} run${r.runs === 1 ? "" : "s"}` : "no runs yet";
-      last.textContent = r.last || "—";
+      lastPill.textContent = r.last || "—";
       start.querySelector("svg").replaceWith(icon(m.icon, "ico"));
-      this.attract?.stop();
-      this.attract = new Attract(board, app.skin, m.art === "cheese" ? 7 : 0);
+      const versus = m.key === "versus";
+      boards.classList.toggle("solo", !versus);
+      demos.forEach((d) => d.stop());
+      demos = [new Attract(left, app.skin, m.art === "cheese" ? 7 : 0)];
+      if (versus) demos.push(new Attract(right, app.skin, 0));
+      this.attract = { stop: () => demos.forEach((d) => d.stop()) };
     };
     select(this.selected);
-    modeRecords().then((r) => { records = r; if (board.isConnected) select(this.selected); });
-    const tile = (id, label, ic, go, i) => el("button", { class: "tile", style: `--i:${i}`, onclick: go }, el("span", { class: "plate" }), icon(ic), el("span", {}, label));
-    const settingsTab = (t) => () => { this.settingsTab = t; this.show("settings"); };
-    const tiles = [
-      tile("settings", "Handling", "settings", settingsTab(0), 0), tile("controls", "Controls", "controls", settingsTab(1), 1),
-      tile("skins", "Skins", "skins", settingsTab(4), 2), tile("sound", "Sound", "sound", settingsTab(3), 3),
-      tile("replays", "Replays", "replays", () => this.show("replays"), 4), tile("scoring", "Scoring", "scoring", () => this.show("scoring"), 5),
-      tile("lan", "LAN Room", "lan", () => this.show("lan"), 6), tile("about", "About", "about", () => this.show("about"), 7),
-    ];
-    const a = JSON.parse(app.wasm.about_info());
-    const resume = app.canResume()
-      ? el("button", { class: "resume-pill", onclick: () => app.resume() }, el("i"), `Resume · ${app.resumeSummary()}`)
-      : null;
-    const nameField = el("input", { type: "text", value: s.name, maxlength: 16, "aria-label": "player name", "data-key": "console-name",
-      onchange: (e) => app.set("name", e.target.value.trim() || s.name) });
-    const totalRuns = el("b", {}, "0");
-    modeRecords().then((r) => { totalRuns.textContent = String(Object.values(r).reduce((n, x) => n + x.runs, 0)); });
-    const root = el("section", { class: "console" },
-      el("div", { class: "field", "aria-hidden": "true" }, ...Array.from({ length: 9 }, (_, i) => el("i", { class: "plus", style: `--x:${[8, 22, 71, 88, 93, 15, 64, 47, 80][i]}%;--y:${[18, 76, 12, 40, 83, 48, 90, 6, 64][i]}%` }))),
-      el("header", { class: "hud" },
-        el("div", { class: "brand" }, el("span", { class: "mark" }, el("i"), el("i"), el("i"), el("i")), el("b", {}, "RICELTRIS"), el("span", {}, `v${a.version}`)),
-        el("div", { class: "readout" }, el("span", {}, el("i", { class: "dot" }), "P2P · no server"), el("span", {}, "Rust core · WASM")),
-        resume),
-      el("div", { class: "rig" },
-        el("nav", { class: "mcards" }, cards,
-          el("div", { class: "bag" }, el("span", {}, "Bag"), seg(["7", "14", "Rnd"], s.randomizer, (i) => { app.set("randomizer", i); this.redraw(); }))),
-        el("div", { class: "disc" },
-          el("div", { class: "ring r1" }), el("div", { class: "ring r2" }), el("div", { class: "ring r3" }),
-          el("i", { class: "tri t1" }), el("i", { class: "tri t2" }),
-          el("div", { class: "well" }, board),
-          el("div", { class: "pill" }, el("span", { class: "sig" }, "Last"), last, el("span", { class: "runs" }, runs)),
-          el("div", { class: "dtext" }, name, sub),
-          el("div", { class: "dbtns" }, start,
-            el("button", { class: "dbtn", onclick: () => this.show("lan") }, icon("lan", "ico"), el("span", {}, "LAN Room"), el("kbd", {}, "L")))),
-        el("div", { class: "tiles" }, tiles)),
-      el("footer", { class: "badge" },
-        el("div", { class: "avatar" }, el("canvas", { width: 64, height: 64 })),
-        el("div", { class: "who" }, el("label", {}, "Operator"), nameField, el("span", {}, "Runs ", totalRuns))));
-    const av = root.querySelector(".avatar canvas").getContext("2d");
-    const t = app.wasm.piece_cells(MODES[this.selected].tint || 6);
-    for (let i = 0; i < t.length; i += 2) drawBlock(av, 8 + t[i] * 12, 20 + t[i + 1] * 12, 12, 12, MODES[this.selected].tint, app.skin);
-    root.addEventListener("pointermove", (e) => {
-      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      const r = root.getBoundingClientRect();
-      root.style.setProperty("--sx", ((e.clientX - r.left) / r.width - 0.5).toFixed(3));
-      root.style.setProperty("--sy", ((e.clientY - r.top) / r.height - 0.5).toFixed(3));
+    modeRecords().then((r) => {
+      records = r;
+      runsPill.textContent = String(Object.values(r).reduce((n, x) => n + x.runs, 0));
+      if (left.isConnected) select(this.selected);
     });
+    const settingsTab = (t) => () => { this.settingsTab = t; this.show("settings"); };
+    const TILES = [
+      ["Handling", "settings", settingsTab(0)], ["Controls", "controls", settingsTab(1)],
+      ["Skins", "skins", settingsTab(4)], ["Sound", "sound", settingsTab(3)],
+      ["Replays", "replays", () => this.show("replays")], ["Scoring", "scoring", () => this.show("scoring")],
+      ["LAN Room", "lan", () => this.show("lan")], ["About", "about", () => this.show("about")],
+    ];
+    const tiles = TILES.map(([label, ic, go], i) => el("button", { class: "tile", style: `--r:${i >> 1};--c:${i & 1}`, onclick: go }, icon(ic), el("span", {}, label)));
+    const nameField = el("input", { type: "text", value: s.name, maxlength: 16, "aria-label": "player name", "data-key": "console-name",
+      onchange: (e) => { app.set("name", e.target.value.trim() || s.name); youTag.textContent = s.name; } });
+    const notice = app.canResume()
+      ? el("button", { class: "notice live", onclick: () => app.resume() }, el("span", { class: "ntag" }, "In progress"), el("b", {}, "Resume"), el("span", {}, app.resumeSummary()))
+      : el("button", { class: "notice", onclick: () => this.show("lan") }, el("span", { class: "ntag" }, "LAN"), el("b", {}, "Play a friend"), el("span", {}, "One room code, no server"));
+    const frame = el("div", { class: "frame", role: "button", tabindex: 0, "aria-label": "start the selected mode",
+      onclick: () => app.start(this.selected), onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { app.start(this.selected); e.preventDefault(); } } },
+      el("i", { class: "corner tl" }), el("i", { class: "corner tr" }), el("i", { class: "corner bl" }), el("i", { class: "corner br" }),
+      el("i", { class: "mark ml" }), el("i", { class: "mark mr" }),
+      el("div", { class: "well" }, boards,
+        el("div", { class: "fhead" }, name, sub),
+        el("div", { class: "fplay" }, el("i"), "Click the board to play")));
+    const root = el("section", { class: "console" },
+      el("div", { class: "stage" },
+        el("i", { class: "plus", style: "left:3%;top:4%" }), el("i", { class: "plus", style: "left:60%;top:7%" }), el("i", { class: "plus", style: "left:93%;top:46%" }),
+        el("i", { class: "plus", style: "left:28%;top:93%" }), el("i", { class: "plus", style: "left:78%;top:95%" }), el("i", { class: "plus", style: "left:36%;top:15%" }),
+        el("i", { class: "sweep s1" }), el("i", { class: "sweep s2" }),
+        el("header", { class: "topl" },
+          el("div", { class: "brand" }, el("span", { class: "logo" }, el("i"), el("i"), el("i"), el("i")), el("b", {}, "RICELTRIS"), el("span", {}, `v${a.version}`)),
+          el("nav", { class: "quick" },
+            el("button", { title: "Settings", onclick: settingsTab(0) }, icon("settings")),
+            el("button", { title: "Replays", onclick: () => this.show("replays") }, icon("replays")),
+            el("button", { title: "About", onclick: () => this.show("about") }, icon("about")))),
+        el("div", { class: "pills" },
+          el("span", { class: "pill" }, el("small", {}, "Last"), lastPill),
+          el("span", { class: "pill" }, el("small", {}, "Runs"), runsPill),
+          el("span", { class: "pill bag" }, el("small", {}, "Bag"), seg(["7", "14", "Rnd"], s.randomizer, (i) => { app.set("randomizer", i); this.redraw(); }))),
+        notice,
+        el("nav", { class: "cards" }, cards),
+        frame,
+        el("div", { class: "under" }, start,
+          el("button", { class: "go alt", onclick: () => this.show("lan") }, icon("lan", "ico"), el("span", {}, "LAN Room"), el("kbd", {}, "L"))),
+        el("div", { class: "tiles" }, tiles),
+        el("footer", { class: "badge" },
+          el("div", { class: "avatar" }, el("canvas", { width: 64, height: 64 })),
+          el("div", { class: "who" }, el("label", {}, "Player"), nameField, el("i", { class: "bar" }))),
+        el("div", { class: "foot" }, el("span", {}, el("i", { class: "dot" }), "P2P · no server"), el("span", {}, "Rust core · WASM"))));
+    const av = root.querySelector(".avatar canvas").getContext("2d");
+    const t = app.wasm.piece_cells(6);
+    for (let i = 0; i < t.length; i += 2) drawBlock(av, 8 + t[i] * 12, 20 + t[i + 1] * 12, 12, 12, 6, app.skin);
+    const stage = root.querySelector(".stage");
+    const fit = () => {
+      if (!stage.isConnected) { removeEventListener("resize", fit); return; }
+      const wide = innerWidth >= 900 && innerWidth / innerHeight >= 1.15;
+      root.classList.toggle("fitted", wide);
+      stage.style.transform = wide ? `scale(${Math.min(innerWidth / 1600, innerHeight / 900)})` : "";
+    };
+    addEventListener("resize", fit);
+    requestAnimationFrame(fit);
+    fit();
     this.consoleKeys = (e) => {
       if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return false;
       if (e.code === "ArrowDown" || e.code === "ArrowUp") {
@@ -302,7 +328,7 @@ export class Pages {
         cards[i].focus();
         return true;
       }
-      if (e.code === "Enter" && !(document.activeElement?.tagName === "BUTTON" && !document.activeElement.classList.contains("mcard"))) {
+      if (e.code === "Enter" && !(document.activeElement?.tagName === "BUTTON" && !document.activeElement.classList.contains("card"))) {
         app.start(this.selected);
         return true;
       }
