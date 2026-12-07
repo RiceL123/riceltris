@@ -182,6 +182,7 @@ pub struct Game {
     events: Vec<GameEvent>,
 
     input: InputState,
+    pressed_at_ms: [f64; GameAction::COUNT],
     shift_dir: i32,
     das_held_ms: f64,
     arr_acc_ms: f64,
@@ -222,6 +223,7 @@ impl Game {
             events: Vec::new(),
             input: InputState::default(),
             shift_dir: 0,
+            pressed_at_ms: [f64::NEG_INFINITY; GameAction::COUNT],
             das_held_ms: 0.0,
             arr_acc_ms: 0.0,
             gravity_acc_ms: 0.0,
@@ -281,6 +283,9 @@ impl Game {
     pub fn push_input(&mut self, ev: ActionEvent) {
         self.record(Op::Input(ev));
         let Some(edge) = self.input.apply(ev) else { return };
+        if edge == Edge::Pressed {
+            self.pressed_at_ms[ev.action as usize] = self.stats.elapsed_ms;
+        }
         if ev.action == GameAction::Restart {
             if edge == Edge::Pressed {
                 self.restart();
@@ -866,6 +871,32 @@ impl Game {
         }
     }
 
+    pub fn input_lit(&self, action: GameAction, window_ms: f64) -> bool {
+        self.input.is_held(action) || self.stats.elapsed_ms - self.pressed_at_ms[action as usize] < window_ms
+    }
+
+    pub fn placing_tops_out(&self) -> bool {
+        if self.state != GameState::Playing {
+            return false;
+        }
+        let mut board = self.board.clone();
+        let piece = self.active.dropped(&board);
+        board.place(&piece);
+        let cleared = board.clear_full_rows().len();
+        if cleared == 0 {
+            if piece.cells().all(|(_, y)| y < (BUFFER_HEIGHT - LEEWAY_ROWS) as i32) {
+                return true;
+            }
+            for _ in 0..self.pending_garbage() {
+                if board.row(0).iter().any(|&c| c != cell::EMPTY) {
+                    return true;
+                }
+                board.push_garbage_row(0);
+            }
+        }
+        self.preview(1).first().is_some_and(|&next| !ActivePiece::spawn(next).fits(&board))
+    }
+
     pub fn active(&self) -> &ActivePiece {
         &self.active
     }
@@ -1321,5 +1352,30 @@ mod tests {
         assert_eq!(t["T-Spin Mini Double"], 1);
         assert_eq!(combo_bonus(5), 2);
         assert_eq!(combo_bonus(40), 4);
+    }
+
+    #[test]
+    fn warns_when_placing_would_top_out() {
+        let mut g = Game::new(zen(), 3);
+        g.tick(0.01);
+        assert!(!g.placing_tops_out());
+        for y in BUFFER_HEIGHT..TOTAL_HEIGHT {
+            for x in 0..WIDTH {
+                if x != y % WIDTH {
+                    g.board.set(x as i32, y as i32, cell::GARBAGE);
+                }
+            }
+        }
+        assert!(g.placing_tops_out());
+    }
+
+    #[test]
+    fn input_lit_stays_on_briefly_after_a_tap() {
+        let mut g = Game::new(zen(), 3);
+        g.tick(0.01);
+        press(&mut g, GameAction::Hold);
+        assert!(g.input_lit(GameAction::Hold, 100.0));
+        g.tick(0.2);
+        assert!(!g.input_lit(GameAction::Hold, 100.0));
     }
 }

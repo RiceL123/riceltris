@@ -18,6 +18,7 @@ const PANEL = NEXT_COL + SIDE;
 const GAP = 3;
 const PIECE = 0.8;
 const STATS_ROW = 15;
+const REPLAY_ROWS = 2;
 const OVERLAY = [
   [["rotate_ccw", "↺"], ["rotate_cw", "↻"], ["rotate_180", "⟲"], ["hold", "H"]],
   [["move_left", "←"], ["soft_drop", "↓"], ["move_right", "→"], ["hard_drop", "⤓"]],
@@ -138,10 +139,13 @@ export class GameScreen {
     if (!sameBytes(board, this.board)) { this.board = board; this.dirty = true; }
     this.flashes = this.flashes.filter((f) => now - f[1] < FLASH_MS);
     const due = now - this.drawnAt >= IDLE_REDRAW_MS;
-    if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state) this.stats = feed.stats();
+    if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state || feed.inReplay()) this.stats = feed.stats();
+    app.syncFinish();
+    if (this.stats.danger && !this.wasDanger && !feed.inReplay()) app.audio.play("danger");
+    this.wasDanger = this.stats.danger;
     const animating = this.flashes.length || opps.some((o) => this.opp[o.id].flashes.length || now - this.opp[o.id].callout.at < CALLOUT_MS)
       || now - this.callout.at < CALLOUT_MS || now - this.goAt < 600 || now - this.finesseAt < CALLOUT_MS
-      || this.stats.state === "countdown" || feed.inReplay() || app.touchHeld();
+      || this.stats.state === "countdown" || feed.inReplay() || app.touchHeld() || this.stats.danger;
     if (this.dirty || animating) {
       this.history = feed.history();
       this.oppHistory = opps.length === 1 ? opps[0].history() : new Float32Array();
@@ -166,12 +170,13 @@ export class GameScreen {
     const usableH = cssH * (1 - reserve);
     const gridCols = n >= 2 ? Math.ceil(n / 2) : 0;
     const cols = n === 1 ? 2 * PANEL + GAP : n >= 2 ? PANEL + 2 + gridCols * 13 : portrait ? 40 : PANEL;
-    const rows = portrait ? 27 : 25;
+    const top = this.app.feed.inReplay() ? REPLAY_ROWS : 0;
+    const rows = (portrait ? 27 : 25) + top;
     let cw = Math.floor(Math.min(usableW / cols, usableH / (rows * 2)) * this.dpr) / this.dpr;
     cw = Math.max(3, cw);
     const ch = cw * 2;
     const ox = cssW * sideL + Math.floor((usableW - cols * cw) / 2);
-    const oy = Math.floor((usableH - rows * ch) / 2);
+    const oy = Math.floor((usableH - rows * ch) / 2) + top * ch;
     return { cssW, cssH, cw, ch, ox, oy, cols, rows, portrait, touchTop: cssH * (1 - reserve) };
   }
 
@@ -268,7 +273,7 @@ export class GameScreen {
     const solo = !this.opps.length && !this.app.feed.inReplay();
     const field = this.player(0, s, { board: this.board, flashes: this.flashes, callout: this.callout, history: this.history }, now, null);
     if (now - this.finesseAt < CALLOUT_MS) this.text(SIDE / 2, 11, "FINESSE", C.bad, { align: "center", bold: true, display: true });
-    if (solo) this.overlay(0, 12, now);
+    if ((solo || this.app.feed.inReplay()) && this.app.settings.input_hud) this.overlay(0, 12, now, this.app.feed.inReplay() ? s.inputs : null);
     this.overlays(field, s, now, false);
     if (this.opps.length === 1) {
       const o = this.opps[0];
@@ -284,6 +289,8 @@ export class GameScreen {
     this.holdBox(base, 1, SIDE, s);
     this.calloutText(base, 6.5, SIDE, view.callout, now);
     const field = this.boardAt(base + BOARD_COL, 0, view.board, view.flashes, s, now, o?.name);
+    if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
+    if (!o && s.danger) this.danger(field, now);
     this.meter(base + BOARD_COL - 1, s.pending, field);
     const next = this.nextBox(base + NEXT_COL, 1, SIDE, o ? (s.next ?? []).slice(0, 5) : s.next);
     this.graphs(base + NEXT_COL, next + 2, SIDE, view.history, o ? C.accent : C.text);
@@ -296,6 +303,8 @@ export class GameScreen {
     this.holdBox(0, 1, 9, s);
     this.nextBox(31, 1, 9, s.next.slice(0, 4));
     const field = this.boardAt(bcol, 0, this.board, this.flashes, s, now);
+    if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
+    if (s.danger) this.danger(field, now);
     this.meter(bcol - 1, s.pending, field);
     this.calloutText(0, 6.5, 9, this.callout, now);
     this.statsArea = { col: 0, row: 24, w: 40, h: 1.8, portrait: true };
@@ -421,12 +430,36 @@ export class GameScreen {
     this.ctx.globalAlpha = 1;
   }
 
-  overlay(col, row, now) {
+  finishLine(f, left) {
+    if (left <= 0 || left > f.h) return;
+    const ctx = this.ctx;
+    const y = Math.round(f.y + (f.h - left) * f.cell);
+    const w = f.cell * this.W;
+    ctx.fillStyle = C.accent;
+    for (let x = 0; x < w; x += f.cell / 2) ctx.fillRect(f.x + x, y - 1, f.cell / 4, 2);
+    this.tag(f.x + w + this.L.cw * 0.6, y, `${left}`, C.accent, C.ink);
+  }
+
+  danger(f, now) {
+    const ctx = this.ctx;
+    const k = 0.5 + 0.5 * Math.sin(now / 110);
+    const w = f.cell * this.W;
+    const h = f.cell * f.h;
+    ctx.fillStyle = `rgba(240,80,60,${0.06 + 0.08 * k})`;
+    ctx.fillRect(f.x, f.y, w, h);
+    ctx.strokeStyle = `rgba(240,80,60,${0.55 + 0.45 * k})`;
+    ctx.lineWidth = Math.max(2, this.L.cw * 0.35);
+    ctx.strokeRect(f.x - ctx.lineWidth / 2, f.y - ctx.lineWidth / 2, w + ctx.lineWidth, h + ctx.lineWidth);
+    ctx.lineWidth = 1;
+    this.tag(f.x + w / 2, f.y + f.cell * 1.2, "DANGER", C.bad, C.ink, "center");
+  }
+
+  overlay(col, row, now, replayed) {
     const input = this.app.input;
     OVERLAY.forEach((line, r) => {
       line.forEach(([action, glyph], i) => {
         const c = col + i * 3;
-        const lit = input.lit(action, now);
+        const lit = replayed ? replayed.includes(action) : input.lit(action, now);
         const { cw, ch, ox, oy } = this.L;
         this.ctx.fillStyle = lit ? ACTION_COLORS[action] : C.panel;
         this.ctx.fillRect(ox + c * cw, oy + (row + r) * ch + 1, cw * 2.6, ch - 2);
@@ -516,7 +549,7 @@ export class GameScreen {
 
   overlays(f, s, now, bot) {
     const mid = Math.floor(f.h / 2);
-    const retry = this.app.touchOn ? "tap to retry" : "R to retry";
+    const retry = this.app.touchOn ? "tap to retry" : this.app.lastReplay ? "R retry · W watch replay" : "R to retry";
     const net = this.app.net?.room;
     if (!bot && this.app.paused() && (s.state === "playing" || s.state === "countdown")) {
       this.banner(f, mid, "PAUSED", C.accent, C.ink);
@@ -544,12 +577,25 @@ export class GameScreen {
   }
 
   replayBar(info) {
-    const { cols } = this.L;
+    const { cols, cw, ch, ox, oy } = this.L;
+    const ctx = this.ctx;
     const state = info.paused ? "PAUSED" : info.finished ? "END" : "REPLAY";
-    const w = 46;
-    const filled = Math.round((info.position_ms / Math.max(1, info.duration_ms)) * 20);
-    const line = `${state}  ${fmtTime(info.position_ms)} / ${fmtTime(info.duration_ms)}  ${"█".repeat(filled)}${"░".repeat(20 - filled)}  ${info.speed}×`;
-    this.text(cols / 2, -0.6, line.slice(0, w + 20), C.accent, { align: "center", bold: true });
+    const y = -REPLAY_ROWS + 0.4;
+    const tagW = this.tag(ox + cw, oy + y * ch + ch / 2, state, C.accent, C.ink);
+    const times = `${fmtTime(info.position_ms)} / ${fmtTime(info.duration_ms)}`;
+    const speed = `${info.speed}×`;
+    const left = ox + cw * 2 + tagW;
+    this.text((left - ox) / cw, y, times, C.text, { bold: true });
+    const barX = left + (times.length + 2) * cw;
+    const barR = ox + (cols - speed.length - 2) * cw;
+    const barY = oy + y * ch + ch * 0.4;
+    ctx.fillStyle = C.panel;
+    ctx.fillRect(barX, barY, Math.max(0, barR - barX), ch * 0.2);
+    ctx.fillStyle = C.accent;
+    ctx.fillRect(barX, barY, Math.max(0, barR - barX) * Math.min(1, info.position_ms / Math.max(1, info.duration_ms)), ch * 0.2);
+    this.text(cols - 1, y, speed, C.accent, { bold: true, align: "right" });
+    const keys = this.app.touchOn ? "← → seek · ↓ pause · ↻ ↺ speed" : "Space pause · ← → 5 s · ↑ ↓ speed · R restart · Esc exit";
+    this.text(cols / 2, y + 0.9, keys, C.dim, { align: "center", scale: 0.8 });
   }
 
   renderTouch(L) {

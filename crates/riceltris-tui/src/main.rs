@@ -39,6 +39,7 @@ pub enum Item {
     Volume,
     SoundPack,
     Skin,
+    InputDisplay,
     BotPps,
     Cc(CcField),
     ResetCc,
@@ -56,7 +57,7 @@ pub fn menu_items() -> Vec<Item> {
     v.extend((0..settings::MODES.len()).map(Item::Mode));
     v.push(Item::Multiplayer);
     v.push(Item::Randomizer);
-    v.extend([Item::Das, Item::Arr, Item::Sdf, Item::Volume, Item::SoundPack, Item::Skin, Item::BotPps]);
+    v.extend([Item::Das, Item::Arr, Item::Sdf, Item::Volume, Item::SoundPack, Item::Skin, Item::InputDisplay, Item::BotPps]);
     v.extend(CC_FIELDS.map(Item::Cc));
     v.push(Item::ResetCc);
     v.extend(GameAction::ALL.map(Item::Bind));
@@ -83,6 +84,8 @@ pub struct Menu {
 pub struct App {
     pub settings: Settings,
     pub notice: Option<String>,
+    pub last_replay: Option<std::path::PathBuf>,
+    was_danger: bool,
     pub game: Game,
     pub releases: bool,
     pub menu: Option<Menu>,
@@ -169,6 +172,8 @@ impl App {
         let mut app = Self {
             audio,
             replay: None,
+            last_replay: None,
+            was_danger: false,
             replay_list: None,
             about: None,
             about_max: std::cell::Cell::new(u16::MAX),
@@ -530,8 +535,32 @@ impl App {
             Some(o) => replays::save(self.game(), o.duel_opponent().and_then(|p| o.room.board(p))),
             None => replays::save(&self.game, self.bot.as_ref().map(|b| &b.game)),
         };
-        if let Err(e) = result {
-            self.notice = Some(e);
+        match result {
+            Ok(path) => self.last_replay = self.online.is_none().then_some(path),
+            Err(e) => self.notice = Some(e),
+        }
+    }
+
+    fn warn_danger(&mut self) {
+        let danger = self.replay.is_none() && self.game().placing_tops_out();
+        if danger && !self.was_danger {
+            self.audio.play(riceltris_core::sfx::Cue { name: "danger", variant: 0 });
+        }
+        self.was_danger = danger;
+    }
+
+    pub fn can_watch_last(&self) -> bool {
+        self.last_replay.is_some()
+            && self.online.is_none()
+            && self.replay.is_none()
+            && matches!(self.game.state(), GameState::Finished | GameState::TopOut)
+    }
+
+    fn watch_last(&mut self) {
+        let Some(path) = self.last_replay.clone() else { return };
+        match replays::load(&path) {
+            Ok(rep) => self.start_replay(rep),
+            Err(e) => self.notice = Some(e),
         }
     }
 
@@ -696,6 +725,7 @@ impl App {
                 return;
             }
             Some(Item::Sdf) => st.sdf = settings::step_sdf(st.sdf, dir),
+            Some(Item::InputDisplay) => st.input_display = !st.input_display,
             Some(Item::Volume) => {
                 st.volume = (st.volume + d * if fine { 1.0 } else { 10.0 }).clamp(0.0, 100.0);
                 self.audio.set_volume(st.volume as f32 / 100.0);
@@ -756,7 +786,7 @@ impl App {
                     self.open_lobby();
                 }
             }
-            Some(Item::Randomizer) => self.adjust(1, false),
+            Some(Item::Randomizer | Item::InputDisplay) => self.adjust(1, false),
             Some(Item::Mode(i)) => {
                 self.settings.mode = settings::MODES[i].0.into();
                 self.save();
@@ -889,7 +919,12 @@ impl App {
             return;
         }
         let Some(name) = key_name(ev.code) else { return };
-        let Some(action) = self.settings.key_action(&name) else { return };
+        let action = self.settings.key_action(&name);
+        if action.is_none() && ev.kind == KeyEventKind::Press && matches!(ev.code, KeyCode::Char('w' | 'W')) && self.can_watch_last() {
+            self.watch_last();
+            return;
+        }
+        let Some(action) = action else { return };
         if !self.releases {
             if ev.kind == KeyEventKind::Press {
                 self.emulated_press(&name, action);
@@ -1104,6 +1139,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()>
         }
         last_tick = now;
         app.drain_events();
+        app.warn_danger();
         if last_draw.is_none_or(|t| now - t >= DRAW_EVERY) {
             terminal.draw(|f| ui::draw(f, app))?;
             last_draw = Some(now);

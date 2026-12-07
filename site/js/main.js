@@ -47,6 +47,8 @@ class App {
     document.getElementById("resume").onclick = () => this.resume();
     document.getElementById("menu-button").onclick = () => this.openMenu();
     document.getElementById("settings-button").onclick = () => this.toggleDrawer();
+    document.getElementById("watch-button").onclick = () => this.watchLast();
+    document.getElementById("retry-button").onclick = () => this.retry();
     addEventListener("paste", (e) => this.pastedCode(e));
     const invite = location.hash.match(/^#join=(RT1-[A-Za-z0-9_-]+)/);
     const q = URL_MODES.indexOf(new URLSearchParams(location.search).get("mode") || "");
@@ -211,12 +213,33 @@ class App {
     const now = Math.floor(Date.now() / 1000);
     const key = `${now}-${URL_MODES[this.settings.mode] || "lan"}`;
     try {
-      await files.put("replays", key, this.session.replay_text(now));
+      this.lastReplay = this.session.replay_text(now);
+      await files.put("replays", key, this.lastReplay);
       const keys = (await files.keys("replays")).sort();
       for (const k of keys.slice(0, Math.max(0, keys.length - REPLAY_KEEP))) await files.delete("replays", k);
     } catch (e) {
       console.warn("could not save replay", e);
     }
+  }
+
+  canWatchLast() {
+    const st = this.screen.stats.state;
+    return this.playing && !!this.lastReplay && !this.net.room && !this.session.in_replay() && (st === "finished" || st === "top_out");
+  }
+
+  syncFinish() {
+    const show = this.canWatchLast();
+    const bar = document.getElementById("finish");
+    if (bar.hidden === show) bar.hidden = !show;
+  }
+
+  watchLast() {
+    if (this.canWatchLast()) this.watch(this.lastReplay);
+  }
+
+  retry() {
+    this.input.push("restart", true, 0);
+    this.input.push("restart", false, 0);
   }
 
   watch(text) {
@@ -248,6 +271,7 @@ class App {
         return;
       }
       if (e.code === "Tab" && !this.input.bound(e.code)) { this.openDrawer(); e.preventDefault(); return; }
+      if (e.code === "KeyW" && !this.input.bound(e.code) && this.canWatchLast()) { this.watchLast(); e.preventDefault(); return; }
       if (e.code === "Escape") {
         const watching = this.session.in_replay();
         if (watching) this.session.stop_replay();
@@ -309,7 +333,7 @@ class App {
       document.getElementById("touch").hidden = false;
       this.audio.unlock();
       for (const t of e.changedTouches) {
-        if (t.target.closest?.("#stage-bar, #drawer")) return;
+        if (t.target.closest?.("#stage-bar, #drawer, #finish")) return;
         const action = hit(t.clientX, t.clientY);
         if (!action && ["finished", "top_out"].includes(this.screen.stats.state) && !this.session.in_replay()) {
           this.input.touch("restart", true, t.identifier);

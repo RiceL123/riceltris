@@ -458,9 +458,10 @@ export class Pages {
       table.append(tr);
     }
     const reset = btn("Reset to defaults", () => { resetKeys(s); this.app.save(); this.redraw(); }, "small");
-    if (compact) return [box("Bindings", table, el("div", { class: "bar" }, reset)), box("Keyboard", kb), box("Controller", pad), legend];
-    return [el("div", { class: "grid", style: "grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);margin-top:22px" },
-      box("Keyboard", kb), box("Controller", pad)), legend,
+    const hud = box("Input display",
+      row("Show", seg(["Off", "On"], s.input_hud ? 1 : 0, (i) => { this.app.set("input_hud", i === 1); this.redraw(); }), "the buttons you press, beside the board in solo play and replays"));
+    if (compact) return [hud, box("Bindings", table, el("div", { class: "bar" }, reset)), box("Keyboard", kb), box("Controller", pad), legend];
+    return [hud, box("Keyboard", kb), box("Controller", pad), legend,
     box("Bindings", table, el("div", { class: "bar" }, reset, el("span", { class: "muted" }, "Click a binding and press a key or button to add it; up to four each.")))];
   }
 
