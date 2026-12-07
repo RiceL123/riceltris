@@ -490,6 +490,12 @@ table.t td.n.zero { color: var(--hair); }
 
 #stage-bar { position: absolute; top: 10px; right: 12px; display: flex; gap: 6px; z-index: 1; }
 #stage.drawer-open #stage-bar { right: calc(var(--drawer-w) + 12px); }
+#brush { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 4px; padding: 6px; background: #121316; border: 1px solid #2c2f35; z-index: 1; }
+#brush::before { content: "PAINT"; font: 700 11px/1 var(--display); letter-spacing: 0.14em; color: #8b8e96; text-align: center; padding: 2px 0 4px; }
+#brush button { width: 34px; height: 34px; padding: 3px; background: none; border: 1px solid transparent; cursor: pointer; }
+#brush button canvas { width: 100%; height: 100%; display: block; }
+#brush button:hover { border-color: #5a5d66; }
+#brush button.on { border-color: var(--yellow); background: #24262b; }
 #finish { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 1; }
 #stage.drawer-open #finish { left: calc((100% - var(--drawer-w)) / 2); }
 #finish .chip-btn { font-size: 14px; padding: 8px 14px; }

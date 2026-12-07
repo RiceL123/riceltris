@@ -6,12 +6,15 @@ import { GameScreen, ACTION_COLORS } from "./game.js";
 import { Pages, MODES } from "./pages.js";
 import { Net } from "./net.js";
 import { SessionFeed } from "./feeds.js";
+import { drawBlock } from "./blocks.js";
 
 const URL_MODES = ["sprint", "blitz", "cheese100", "zen", "versus"];
 const TOUCH_LAYOUT = [
   ["hard_drop", "⤓", 1, 0, "left"], ["move_left", "←", 0, 1, "left"], ["soft_drop", "↓", 1, 1, "left"], ["move_right", "→", 2, 1, "left"],
   ["hold", "H", 0, 0, "right"], ["rotate_180", "⟲", 1, 0, "right"], ["rotate_ccw", "↺", 0, 1, "right"], ["rotate_cw", "↻", 1, 1, "right"],
 ];
+
+const BRUSHES = [[8, "Garbage (8)"], [1, "I (1)"], [2, "J (2)"], [3, "L (3)"], [4, "O (4)"], [5, "S (5)"], [6, "T (6)"], [7, "Z (7)"], [0, "Erase (0 or right-click)"]];
 
 class App {
   constructor() {
@@ -44,6 +47,7 @@ class App {
     this.startWorker();
     this.bindKeys();
     this.buildTouch();
+    this.buildBrush();
     document.getElementById("resume").onclick = () => this.resume();
     document.getElementById("menu-button").onclick = () => this.openMenu();
     document.getElementById("settings-button").onclick = () => this.toggleDrawer();
@@ -120,7 +124,71 @@ class App {
     const choices = await this.skinChoices();
     const pick = choices.find((c) => c.id === this.settings.skin) || choices[0];
     this.skin = (await pick.load()) || (await choices[0].load());
+    this.renderBrush();
     this.screen.dirty = true;
+  }
+
+  buildBrush() {
+    this.brush = 8;
+    const bar = document.getElementById("brush");
+    bar.append(...BRUSHES.map(([k, label]) => {
+      const b = document.createElement("button");
+      b.title = label;
+      b.dataset.k = k;
+      b.append(Object.assign(document.createElement("canvas"), { width: 40, height: 40 }));
+      b.onclick = () => { this.brush = k; this.renderBrush(); };
+      return b;
+    }));
+    const canvas = this.screen.canvas;
+    let painting = null;
+    const paintAt = (e) => {
+      const r = canvas.getBoundingClientRect();
+      const cell = this.screen.cellAt(e.clientX - r.left, e.clientY - r.top);
+      if (cell && this.session.paint(cell.x, cell.y, painting)) this.screen.dirty = true;
+      return cell;
+    };
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!this.canPaint() || (e.button !== 0 && e.button !== 2)) return;
+      painting = e.button === 2 ? 0 : this.brush;
+      if (!paintAt(e)) { painting = null; return; }
+      canvas.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    canvas.addEventListener("pointermove", (e) => { if (painting !== null) paintAt(e); });
+    const stop = () => { painting = null; };
+    canvas.addEventListener("pointerup", stop);
+    canvas.addEventListener("pointercancel", stop);
+    canvas.addEventListener("contextmenu", (e) => { if (this.canPaint()) e.preventDefault(); });
+  }
+
+  renderBrush() {
+    if (!this.skin) return;
+    for (const b of document.querySelectorAll("#brush button")) {
+      const k = Number(b.dataset.k);
+      b.classList.toggle("on", k === this.brush);
+      const c = b.firstChild;
+      const ctx = c.getContext("2d");
+      ctx.clearRect(0, 0, c.width, c.height);
+      if (k) drawBlock(ctx, 4, 4, 32, 32, k, this.skin);
+      else {
+        ctx.strokeStyle = "#8b8e96";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(6, 6, 28, 28);
+        ctx.beginPath();
+        ctx.moveTo(10, 10); ctx.lineTo(30, 30); ctx.moveTo(30, 10); ctx.lineTo(10, 30);
+        ctx.stroke();
+      }
+    }
+  }
+
+  canPaint() {
+    return this.playing && !this.net.room && !this.session.in_replay() && !!this.screen.stats.paint;
+  }
+
+  syncBrush() {
+    const show = this.canPaint();
+    const bar = document.getElementById("brush");
+    if (bar.hidden === show) bar.hidden = !show;
   }
 
   start(i) {
@@ -272,6 +340,8 @@ class App {
       }
       if (e.code === "Tab" && !this.input.bound(e.code)) { this.openDrawer(); e.preventDefault(); return; }
       if (e.code === "KeyW" && !this.input.bound(e.code) && this.canWatchLast()) { this.watchLast(); e.preventDefault(); return; }
+      const digit = /^Digit([0-8])$/.exec(e.code);
+      if (digit && !this.input.bound(e.code) && this.canPaint()) { this.brush = Number(digit[1]); this.renderBrush(); e.preventDefault(); return; }
       if (e.code === "Escape") {
         const watching = this.session.in_replay();
         if (watching) this.session.stop_replay();
@@ -333,7 +403,7 @@ class App {
       document.getElementById("touch").hidden = false;
       this.audio.unlock();
       for (const t of e.changedTouches) {
-        if (t.target.closest?.("#stage-bar, #drawer, #finish")) return;
+        if (t.target.closest?.("#stage-bar, #drawer, #finish, #brush")) return;
         const action = hit(t.clientX, t.clientY);
         if (!action && ["finished", "top_out"].includes(this.screen.stats.state) && !this.session.in_replay()) {
           this.input.touch("restart", true, t.identifier);

@@ -141,6 +141,7 @@ export class GameScreen {
     const due = now - this.drawnAt >= IDLE_REDRAW_MS;
     if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state || feed.inReplay()) this.stats = feed.stats();
     app.syncFinish();
+    app.syncBrush();
     if (this.stats.danger && !this.wasDanger && !feed.inReplay()) app.audio.play("danger");
     this.wasDanger = this.stats.danger;
     const animating = this.flashes.length || opps.some((o) => this.opp[o.id].flashes.length || now - this.opp[o.id].callout.at < CALLOUT_MS)
@@ -290,6 +291,7 @@ export class GameScreen {
     this.calloutText(base, 6.5, SIDE, view.callout, now);
     const field = this.boardAt(base + BOARD_COL, 0, view.board, view.flashes, s, now, o?.name);
     if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
+    if (!o) this.mine = field;
     if (!o && s.danger) this.danger(field, now);
     this.meter(base + BOARD_COL - 1, s.pending, field);
     const next = this.nextBox(base + NEXT_COL, 1, SIDE, o ? (s.next ?? []).slice(0, 5) : s.next);
@@ -303,6 +305,7 @@ export class GameScreen {
     this.holdBox(0, 1, 9, s);
     this.nextBox(31, 1, 9, s.next.slice(0, 4));
     const field = this.boardAt(bcol, 0, this.board, this.flashes, s, now);
+    this.mine = field;
     if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
     if (s.danger) this.danger(field, now);
     this.meter(bcol - 1, s.pending, field);
@@ -428,6 +431,15 @@ export class GameScreen {
     this.ctx.globalAlpha = a;
     c.lines.forEach(([t, color], i) => this.text(col + w / 2, row + i * 1.1, t, color, { align: "center", bold: true, display: true, scale: i === 0 ? 1.35 : 1.1 }));
     this.ctx.globalAlpha = 1;
+  }
+
+  cellAt(px, py) {
+    const f = this.mine;
+    if (!f) return null;
+    const above = this.H - f.h;
+    const x = Math.floor((px - f.x) / f.cell);
+    const y = Math.floor((py - f.y) / f.cell) + above;
+    return x >= 0 && x < this.W && y >= 0 && y < this.H ? { x, y } : null;
   }
 
   finishLine(f, left) {

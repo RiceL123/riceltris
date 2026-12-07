@@ -219,7 +219,7 @@ fn draw_boards(f: &mut Frame, app: &App, whole: Rect) {
     let [next, graphs, info] = Layout::vertical([
         Constraint::Length(5 * (mini_rows + 1) + 2),
         Constraint::Min(0),
-        Constraint::Length(if app.releases { 3 } else { 6 }),
+        Constraint::Length(if app.releases { 3 } else { 6 } + if app.can_paint() { 3 } else { 0 }),
     ])
     .areas(right);
 
@@ -236,6 +236,7 @@ fn draw_boards(f: &mut Frame, app: &App, whole: Rect) {
         danger: app.game().placing_tops_out(),
     };
     draw_board(f, &you, board, sz.cell);
+    app.board_origin.set(Some((board.x + 1, board.y, sz.cell)));
     draw_meter(f, app.game().pending_garbage(), meter, sz.cell);
     if let Some(bot_game) = opp {
         let s = bot_game.stats();
@@ -960,6 +961,12 @@ fn draw_info(f: &mut Frame, app: &App, area: Rect) {
     ];
     for name in app.pads.names() {
         lines.push(Line::from(format!("pad: {name}")).fg(Color::Rgb(120, 200, 120)));
+    }
+    if app.can_paint() {
+        let swatch = if app.brush == cell::EMPTY { Span::raw(" erase ") } else { Span::styled("    ", Style::new().bg(cell_color(app.brush))) };
+        lines.push(Line::from(vec![Span::styled("PAINT ", Style::new().fg(GOLD).bold()), swatch]));
+        lines.push(Line::from("drag: paint").fg(DIM));
+        lines.push(Line::from("right: erase · 0-8").fg(DIM));
     }
     if !app.releases {
         lines.push(Line::from("no key-ups from").fg(ORANGE));

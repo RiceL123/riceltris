@@ -12,6 +12,7 @@ pub enum Op {
     Garbage(u32),
     DeclareWin,
     Place { piece: ActivePiece, spun: bool },
+    Paint { x: u8, y: u8, value: u8 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +41,9 @@ impl Op {
             Op::DeclareWin => g.declare_win(),
             Op::Place { piece, spun } => {
                 g.place_piece(piece, spun);
+            }
+            Op::Paint { x, y, value } => {
+                g.paint(x, y, value);
             }
         }
     }
@@ -273,6 +277,7 @@ fn op_text(op: &Op) -> String {
         Op::Place { piece, spun } => {
             format!("p {} {} {} {} {}", piece.kind as u8, piece.rot, piece.x, piece.y, spun as u8)
         }
+        Op::Paint { x, y, value } => format!("d {x} {y} {value}"),
     }
 }
 
@@ -296,6 +301,10 @@ fn parse_op<'a>(w: &mut impl Iterator<Item = &'a str>) -> Option<Op> {
             let (k, rot, x, y, spun) = (n()?, n()?, n()?, n()?, n()?);
             let piece = ActivePiece { kind: PieceKind::from_u8(k as u8)?, rot: rot as u8, x: x as i32, y: y as i32 };
             Op::Place { piece, spun: spun != 0.0 }
+        }
+        "d" => {
+            let (x, y, v) = (n()?, n()?, n()?);
+            Op::Paint { x: x as u8, y: y as u8, value: v as u8 }
         }
         _ => return None,
     })

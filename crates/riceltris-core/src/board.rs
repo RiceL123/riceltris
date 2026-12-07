@@ -48,6 +48,12 @@ impl Board {
         }
     }
 
+    pub fn clear_bomb(&mut self, y: usize) {
+        if let Some(b) = self.bombs.get_mut(y) {
+            *b = None;
+        }
+    }
+
     pub fn place(&mut self, piece: &ActivePiece) {
         for (x, y) in piece.cells() {
             self.set(x, y, piece.kind as u8);

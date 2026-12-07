@@ -85,6 +85,7 @@ fn stats_json(g: &Game) -> Value {
         "cheese": matches!(g.config().mode, GameMode::Cheese { .. }),
         "blitz": matches!(g.config().mode, GameMode::Blitz { .. }),
         "sprint": matches!(g.config().mode, GameMode::Sprint { .. }),
+        "paint": g.can_paint(),
         "danger": g.placing_tops_out(),
         "inputs": GameAction::ALL.iter().filter(|&&a| g.input_lit(a, INPUT_LIT_MS)).map(|a| a.id()).collect::<Vec<_>>(),
         "score": s.score,
@@ -196,6 +197,10 @@ impl Session {
             self.game.push_input(ActionEvent { action, pressed, source_id: source });
             self.collect();
         }
+    }
+
+    pub fn paint(&mut self, x: u8, y: u8, value: u8) -> bool {
+        self.replay.is_none() && self.game.paint(x, y, value)
     }
 
     pub fn release_all(&mut self) {

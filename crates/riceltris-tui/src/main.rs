@@ -13,7 +13,8 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyEvent,
+    KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
     KeyboardEnhancementFlags, ModifierKeyCode, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
@@ -86,6 +87,10 @@ pub struct App {
     pub notice: Option<String>,
     pub last_replay: Option<std::path::PathBuf>,
     was_danger: bool,
+    pub board_origin: std::cell::Cell<Option<(u16, u16, usize)>>,
+    pub brush: u8,
+    painting: Option<u8>,
+    mouse_on: bool,
     pub game: Game,
     pub releases: bool,
     pub menu: Option<Menu>,
@@ -174,6 +179,10 @@ impl App {
             replay: None,
             last_replay: None,
             was_danger: false,
+            board_origin: std::cell::Cell::new(None),
+            brush: riceltris_core::board::cell::GARBAGE,
+            painting: None,
+            mouse_on: false,
             replay_list: None,
             about: None,
             about_max: std::cell::Cell::new(u16::MAX),
@@ -539,6 +548,45 @@ impl App {
             Ok(path) => self.last_replay = self.online.is_none().then_some(path),
             Err(e) => self.notice = Some(e),
         }
+    }
+
+    pub fn can_paint(&self) -> bool {
+        self.online.is_none() && self.replay.is_none() && self.menu.is_none() && self.replay_list.is_none() && self.game.can_paint()
+    }
+
+    fn on_mouse(&mut self, ev: MouseEvent) {
+        if !self.can_paint() {
+            self.painting = None;
+            return;
+        }
+        match ev.kind {
+            MouseEventKind::Down(MouseButton::Left) => self.painting = Some(self.brush),
+            MouseEventKind::Down(MouseButton::Right) => self.painting = Some(riceltris_core::board::cell::EMPTY),
+            MouseEventKind::Drag(_) => {}
+            _ => {
+                self.painting = None;
+                return;
+            }
+        }
+        let (Some(value), Some((x0, y0, size))) = (self.painting, self.board_origin.get()) else { return };
+        let (Some(dx), Some(dy)) = (ev.column.checked_sub(x0), ev.row.checked_sub(y0)) else { return };
+        let (x, y) = (dx as usize / size, dy as usize * 2 / size);
+        if x < riceltris_core::WIDTH && y < riceltris_core::EXPORT_HEIGHT {
+            self.game.paint(x as u8, y as u8, value);
+        }
+    }
+
+    fn sync_mouse(&mut self) -> io::Result<()> {
+        let want = self.can_paint();
+        if want != self.mouse_on {
+            self.mouse_on = want;
+            if want {
+                execute!(io::stdout(), EnableMouseCapture)?;
+            } else {
+                execute!(io::stdout(), DisableMouseCapture)?;
+            }
+        }
+        Ok(())
     }
 
     fn warn_danger(&mut self) {
@@ -920,6 +968,12 @@ impl App {
         }
         let Some(name) = key_name(ev.code) else { return };
         let action = self.settings.key_action(&name);
+        if let (None, KeyEventKind::Press, KeyCode::Char(c @ '0'..='8')) = (action, ev.kind, ev.code)
+            && self.can_paint()
+        {
+            self.brush = c as u8 - b'0';
+            return;
+        }
         if action.is_none() && ev.kind == KeyEventKind::Press && matches!(ev.code, KeyCode::Char('w' | 'W')) && self.can_watch_last() {
             self.watch_last();
             return;
@@ -1090,7 +1144,7 @@ fn main() -> io::Result<()> {
     }
     let result = run(&mut terminal, &mut app);
     app.leave_online();
-    let _ = execute!(io::stdout(), DisableBracketedPaste);
+    let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
     let popped = if enhanced { execute!(io::stdout(), PopKeyboardEnhancementFlags) } else { Ok(()) };
     ratatui::restore();
     result?;
@@ -1112,6 +1166,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()>
                 match event::read()? {
                     Event::Key(k) => app.on_key(k),
                     Event::Paste(text) => app.on_paste(&text),
+                    Event::Mouse(m) => app.on_mouse(m),
                     _ => {}
                 }
                 if app.quit || !event::poll(Duration::ZERO)? {
@@ -1140,6 +1195,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()>
         last_tick = now;
         app.drain_events();
         app.warn_danger();
+        app.sync_mouse()?;
         if last_draw.is_none_or(|t| now - t >= DRAW_EVERY) {
             terminal.draw(|f| ui::draw(f, app))?;
             last_draw = Some(now);

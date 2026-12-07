@@ -970,6 +970,27 @@ impl Game {
         true
     }
 
+    pub fn can_paint(&self) -> bool {
+        self.config.mode == GameMode::Zen && matches!(self.state, GameState::Playing | GameState::Countdown)
+    }
+
+    pub fn paint(&mut self, x: u8, y: u8, value: u8) -> bool {
+        let (bx, by) = (x as i32, EXPORT_TOP as i32 + y as i32);
+        if !self.can_paint()
+            || (x as usize) >= WIDTH
+            || (y as usize) >= EXPORT_HEIGHT
+            || value > cell::GARBAGE
+            || self.board.get(bx, by) == Some(value)
+            || self.active.cells().any(|c| c == (bx, by))
+        {
+            return false;
+        }
+        self.record(Op::Paint { x, y, value });
+        self.board.set(bx, by, value);
+        self.board.clear_bomb(by as usize);
+        true
+    }
+
     pub fn release_all(&mut self) {
         self.record(Op::ReleaseAll);
         self.input.clear();
@@ -1377,5 +1398,30 @@ mod tests {
         assert!(g.input_lit(GameAction::Hold, 100.0));
         g.tick(0.2);
         assert!(!g.input_lit(GameAction::Hold, 100.0));
+    }
+
+    #[test]
+    fn zen_paints_cells_and_replays_them() {
+        let mut g = Game::new(zen(), 9);
+        g.tick(0.01);
+        assert!(g.paint(0, 21, cell::GARBAGE));
+        assert!(g.paint(1, 21, 3));
+        assert!(!g.paint(1, 21, 3));
+        assert!(g.paint(1, 21, cell::EMPTY));
+        assert!(!g.paint(WIDTH as u8, 21, 1));
+        let bytes = g.board_bytes();
+        assert_eq!(bytes[21 * WIDTH], cell::GARBAGE);
+        assert_eq!(bytes[21 * WIDTH + 1], cell::EMPTY);
+        let rep = crate::replay::Replay::from_text(&crate::replay::Replay::record(&g, None).to_text()).unwrap();
+        let mut pb = crate::replay::Playback::new(rep);
+        pb.seek(1e9);
+        assert_eq!(pb.game.board_bytes()[21 * WIDTH], cell::GARBAGE);
+    }
+
+    #[test]
+    fn painting_is_zen_only() {
+        let mut g = Game::new(Config { countdown_steps: 0, ..Config::default() }, 9);
+        g.tick(0.01);
+        assert!(!g.paint(0, 21, cell::GARBAGE));
     }
 }
