@@ -1,6 +1,6 @@
 use riceltris_core::{ActionEvent, Config, Game, GameAction, GameEvent, GameState};
 
-use super::{HOST_LINK, LinkId, Passthrough, PlayerId, Room, RoomEvent, RoomPhase};
+use super::{HOST_LINK, LinkId, Passthrough, PlayerId, Room, RoomEvent, RoomPhase, RoomSettings};
 
 const PEER_LINK: LinkId = 1;
 
@@ -46,6 +46,15 @@ impl Match {
 
     pub fn passthrough(&self) -> Passthrough {
         self.room.passthrough()
+    }
+
+    pub fn settings(&self) -> &RoomSettings {
+        self.room.settings()
+    }
+
+    /// Host only; takes effect from the next round.
+    pub fn set_settings(&mut self, settings: RoomSettings) -> Result<(), String> {
+        self.room.set_settings(settings)
     }
 
     pub fn is_host(&self) -> bool {

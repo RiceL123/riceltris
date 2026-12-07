@@ -6,11 +6,29 @@ const ACTION_COLORS := {
 	"hard_drop": Color("ef4f62"), "rotate_ccw": Color("f59b3d"), "rotate_cw": Color("f2d04b"),
 	"rotate_180": Color("b05de0"), "hold": Color("ff7ac8"), "restart": Color("aab3c5"),
 }
+const ACTION_ORDER := ["move_left", "move_right", "soft_drop", "hard_drop", "rotate_ccw", "rotate_cw", "rotate_180", "hold", "restart"]
+const ACTION_LABELS := {
+	"move_left": "Move left", "move_right": "Move right", "soft_drop": "Soft drop",
+	"hard_drop": "Hard drop", "rotate_ccw": "Rotate CCW", "rotate_cw": "Rotate CW",
+	"rotate_180": "Rotate 180", "hold": "Hold", "restart": "Retry",
+}
 
-const KEYBOARD := [
-	[[KEY_ESCAPE, "Esc", 1.0], [0, "", 0.5], [KEY_F1, "F1", 1.0], [KEY_F2, "F2", 1.0], [KEY_F3, "F3", 1.0], [KEY_F4, "F4", 1.0],
-		[0, "", 0.5], [KEY_F5, "F5", 1.0], [KEY_F6, "F6", 1.0], [KEY_F7, "F7", 1.0], [KEY_F8, "F8", 1.0],
-		[0, "", 0.5], [KEY_F9, "F9", 1.0], [KEY_F10, "F10", 1.0], [KEY_F11, "F11", 1.0], [KEY_F12, "F12", 1.0]],
+const PLATE := Color("17181b")
+const PLATE_EDGE := Color("2c2f35")
+const KEY := Color("24262b")
+const KEY_EDGE := Color("0d0e10")
+const KEY_LABEL := Color("7e818a")
+const DIM := 0.28
+
+const U := 40.0
+const G := 4.0
+const KB_SIZE := Vector2(18.25 * U + 28, 6.4 * U + 28)
+const PAD_SIZE := Vector2(620, 330)
+
+const F_ROW := [[0.0, KEY_ESCAPE, "Esc"], [2.0, KEY_F1, "F1"], [3.0, KEY_F2, "F2"], [4.0, KEY_F3, "F3"], [5.0, KEY_F4, "F4"],
+	[6.5, KEY_F5, "F5"], [7.5, KEY_F6, "F6"], [8.5, KEY_F7, "F7"], [9.5, KEY_F8, "F8"],
+	[11.0, KEY_F9, "F9"], [12.0, KEY_F10, "F10"], [13.0, KEY_F11, "F11"], [14.0, KEY_F12, "F12"]]
+const ROWS := [
 	[[KEY_QUOTELEFT, "`", 1.0], [KEY_1, "1", 1.0], [KEY_2, "2", 1.0], [KEY_3, "3", 1.0], [KEY_4, "4", 1.0], [KEY_5, "5", 1.0],
 		[KEY_6, "6", 1.0], [KEY_7, "7", 1.0], [KEY_8, "8", 1.0], [KEY_9, "9", 1.0], [KEY_0, "0", 1.0], [KEY_MINUS, "-", 1.0],
 		[KEY_EQUAL, "=", 1.0], [KEY_BACKSPACE, "Bksp", 2.0]],
@@ -23,32 +41,41 @@ const KEYBOARD := [
 	[[KEY_SHIFT, "Shift", 2.25], [KEY_Z, "Z", 1.0], [KEY_X, "X", 1.0], [KEY_C, "C", 1.0], [KEY_V, "V", 1.0], [KEY_B, "B", 1.0],
 		[KEY_N, "N", 1.0], [KEY_M, "M", 1.0], [KEY_COMMA, ",", 1.0], [KEY_PERIOD, ".", 1.0], [KEY_SLASH, "/", 1.0],
 		[KEY_SHIFT, "Shift", 2.75]],
-	[[KEY_CTRL, "Ctrl", 1.25], [KEY_META, "Super", 1.25], [KEY_ALT, "Alt", 1.25], [KEY_SPACE, "Space", 6.25],
-		[KEY_ALT, "Alt", 1.25], [KEY_META, "Super", 1.25], [KEY_MENU, "Menu", 1.25], [KEY_CTRL, "Ctrl", 1.25]],
+	[[KEY_CTRL, "Ctrl", 1.25], [KEY_META, "Meta", 1.25], [KEY_ALT, "Alt", 1.25], [KEY_SPACE, "", 6.25],
+		[KEY_ALT, "Alt", 1.25], [KEY_META, "Meta", 1.25], [KEY_MENU, "Menu", 1.25], [KEY_CTRL, "Ctrl", 1.25]],
 ]
-const ARROWS := [[KEY_UP, "↑", 1, 0], [KEY_LEFT, "←", 0, 1], [KEY_DOWN, "↓", 1, 1], [KEY_RIGHT, "→", 2, 1]]
-const MAIN_UNITS := 15.0
-const TOTAL_UNITS := 18.5
+const ARROWS := [[KEY_UP, "↑", 16.25, 4], [KEY_LEFT, "←", 15.25, 5], [KEY_DOWN, "↓", 16.25, 5], [KEY_RIGHT, "→", 17.25, 5]]
 
 var pad := false
 var focus_action := ""
+var _scale := 1.0
+var _origin := Vector2.ZERO
+var _hits: Array = []
 
 
 func _init(is_pad: bool) -> void:
 	pad = is_pad
-	custom_minimum_size = Vector2(0, 230 if is_pad else 210)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_filter = Control.MOUSE_FILTER_PASS
+	resized.connect(_fit)
+
+
+func _fit() -> void:
+	var base := PAD_SIZE if pad else KB_SIZE
+	var h := floorf(size.x * base.y / base.x)
+	if absf(custom_minimum_size.y - h) > 0.5:
+		custom_minimum_size.y = h
 
 
 func set_focus_action(action: String) -> void:
-	focus_action = action
-	queue_redraw()
+	if action != focus_action:
+		focus_action = action
+		queue_redraw()
 
 
-func _actions_for(match_fn: Callable) -> Array:
+func _owners(match_fn: Callable) -> Array:
 	var out := []
-	for action in ACTION_COLORS:
+	for action in ACTION_ORDER:
 		for e in InputMap.action_get_events(action):
 			if match_fn.call(e):
 				out.append(action)
@@ -56,99 +83,179 @@ func _actions_for(match_fn: Callable) -> Array:
 	return out
 
 
-func _cap(r: Rect2, label: String, actions: Array, font_size: int) -> void:
-	var focused := focus_action != "" and focus_action in actions
-	var dimmed := focus_action != "" and not focused
-	var fill := Style.RAISED
-	var border := Style.LINE
-	var text := Style.MUTED
-	if not actions.is_empty():
-		var c: Color = ACTION_COLORS[actions[0]]
-		fill = Color(c, 0.18 if dimmed else (0.55 if focused else 0.32))
-		border = Color(c, 0.4) if dimmed else c
-		text = Style.TEXT
-	draw_rect(r, fill)
-	draw_rect(r, border, false, 2.0 if focused else 1.0)
-	if actions.size() > 1:
-		var w := r.size.x / actions.size()
-		for i in actions.size():
-			draw_rect(Rect2(r.position.x + i * w, r.end.y - 4, w, 4), ACTION_COLORS[actions[i]])
-	draw_string(Style.font(600), Vector2(r.position.x, r.get_center().y + font_size * 0.35), label,
-		HORIZONTAL_ALIGNMENT_CENTER, r.size.x, font_size, text)
+func _key_owners(code: Key) -> Array:
+	return _owners(func(e: InputEvent) -> bool:
+		return e is InputEventKey and (e.physical_keycode == code or (e.physical_keycode == KEY_NONE and e.keycode == code)))
 
 
-func _key_actions(code: Key) -> Array:
-	return _actions_for(func(e): return e is InputEventKey and (e.physical_keycode == code or (e.physical_keycode == KEY_NONE and e.keycode == code)))
+func _button_owners(b: JoyButton) -> Array:
+	return _owners(func(e: InputEvent) -> bool: return e is InputEventJoypadButton and e.button_index == b)
 
 
-func _button_actions(b: JoyButton) -> Array:
-	return _actions_for(func(e): return e is InputEventJoypadButton and e.button_index == b)
+func _axis_owners(axis: JoyAxis, sign: float) -> Array:
+	return _owners(func(e: InputEvent) -> bool:
+		return e is InputEventJoypadMotion and e.axis == axis and signf(e.axis_value) == sign)
 
 
-func _axis_actions(axis: JoyAxis, sign: float) -> Array:
-	return _actions_for(func(e): return e is InputEventJoypadMotion and e.axis == axis and signf(e.axis_value) == sign)
+func _p(v: Vector2) -> Vector2:
+	return _origin + v * _scale
+
+
+func _get_tooltip(at: Vector2) -> String:
+	for h in _hits:
+		if (h[0] as Rect2).has_point(at):
+			var names: Array[String] = []
+			for a in h[1]:
+				names.append(ACTION_LABELS[a])
+			return ", ".join(names)
+	return ""
 
 
 func _draw() -> void:
+	var base := PAD_SIZE if pad else KB_SIZE
+	_scale = minf(size.x / base.x, size.y / base.y)
+	_origin = ((size - base * _scale) / 2.0).floor()
+	_hits = []
+	var plate := Rect2(_origin, base * _scale)
+	draw_rect(plate, PLATE)
+	var c := 18.0 * _scale
+	draw_polyline(PackedVector2Array([plate.position, Vector2(plate.end.x - c, plate.position.y), Vector2(plate.end.x, plate.position.y + c),
+		plate.end, Vector2(plate.position.x, plate.end.y), plate.position]), PLATE_EDGE, maxf(1.0, 2.0 * _scale))
 	if pad:
 		_draw_pad()
 	else:
 		_draw_keyboard()
 
 
+func _alpha(acts: Array) -> float:
+	return DIM if not acts.is_empty() and focus_action != "" and not acts.has(focus_action) else 1.0
+
+
+func _key(pos: Vector2, w: float, h: float, acts: Array, label: String) -> void:
+	var a := _alpha(acts)
+	var bound := not acts.is_empty()
+	var tl := _p(pos)
+	var sz := Vector2(w, h) * _scale
+	var lip := maxf(1.0, 3.0 * _scale)
+	var fill: Color = ACTION_COLORS[acts[0]] if bound else KEY
+	draw_rect(Rect2(tl + Vector2(0, lip), sz - Vector2(0, lip)), Color(0, 0, 0, 0.35 * a) if bound else KEY_EDGE)
+	draw_rect(Rect2(tl, sz - Vector2(0, lip)), Color(fill, a))
+	if bound:
+		draw_rect(Rect2(tl, Vector2(sz.x, lip)), Color(1, 1, 1, 0.25 * a))
+	var fs := maxi(6, roundi(11 * _scale))
+	if label != "":
+		Style.text(self, tl + Vector2(6, 15) * _scale, label, fs, Color(Style.INK if bound else KEY_LABEL, a), Style.MONO, 600)
+	if bound:
+		var g := 20.0 * _scale
+		Icons.action(self, acts[0], Rect2(tl + Vector2(sz.x / 2.0 - g / 2.0, sz.y - lip - g - 2 * _scale), Vector2(g, g)), Color(Style.INK, a))
+		_hits.append([Rect2(tl, sz), acts])
+
+
 func _draw_keyboard() -> void:
-	var u := floorf(minf(size.x / TOTAL_UNITS, size.y / 6.6))
-	var gap := maxf(2.0, u * 0.08)
-	var origin := Vector2((size.x - TOTAL_UNITS * u) / 2.0, 0)
-	var fs := int(u * 0.3)
-	for row in KEYBOARD.size():
+	var o := Vector2(14, 14)
+	for k in F_ROW:
+		_key(o + Vector2(k[0] * U, 0), U - G, U - G, _key_owners(k[1]), k[2])
+	for r in ROWS.size():
 		var x := 0.0
-		var y := row * u + (u * 0.25 if row > 0 else 0.0)
-		for k in KEYBOARD[row]:
-			var w: float = k[2] * u
-			if k[0] != 0:
-				_cap(Rect2(origin + Vector2(x, y), Vector2(w - gap, u - gap)), k[1], _key_actions(k[0]), fs)
-			x += w
-	var ax := origin.x + (MAIN_UNITS + 0.5) * u
-	var ay := origin.y + 4.25 * u
-	for a in ARROWS:
-		_cap(Rect2(Vector2(ax + a[2] * u, ay + a[3] * u), Vector2(u - gap, u - gap)), a[1], _key_actions(a[0]), int(u * 0.4))
+		var y := (r + 1.4) * U
+		for k in ROWS[r]:
+			_key(o + Vector2(x * U, y), k[2] * U - G, U - G, _key_owners(k[0]), k[1])
+			x += k[2]
+	for k in ARROWS:
+		_key(o + Vector2(k[2] * U, (k[3] + 0.4) * U), U - G, U - G, _key_owners(k[0]), k[1])
+
+
+func _part(acts: Array, pts: PackedVector2Array, label: String, at: Vector2, glyph_size := 18.0) -> void:
+	var a := _alpha(acts)
+	var bound := not acts.is_empty()
+	var scr := PackedVector2Array()
+	for p in pts:
+		scr.append(_p(p))
+	draw_colored_polygon(scr, Color(ACTION_COLORS[acts[0]] if bound else Color("2e3137"), a))
+	scr.append(scr[0])
+	draw_polyline(scr, Color(KEY_EDGE if bound else Color("44474f"), a), maxf(1.0, 1.5 * _scale))
+	var c := _p(at)
+	if bound:
+		var g := glyph_size * _scale
+		Icons.action(self, acts[0], Rect2(c - Vector2(g, g) / 2.0, Vector2(g, g)), Color(Style.INK, a))
+		var bb := Rect2(scr[0], Vector2.ZERO)
+		for p in scr:
+			bb = bb.expand(p)
+		_hits.append([bb, acts])
+	elif label != "":
+		var fs := maxi(6, roundi(12 * _scale))
+		Style.text(self, Vector2(c.x - 40 * _scale, c.y + Style.baseline(fs, Style.MONO, 700)), label, fs, KEY_LABEL,
+			Style.MONO, 700, 0.0, HORIZONTAL_ALIGNMENT_CENTER, 80 * _scale)
+
+
+func _poly(pts: Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in pts:
+		out.append(Vector2(p[0], p[1]))
+	return out
+
+
+func _diamond(c: Vector2, r: float) -> PackedVector2Array:
+	return PackedVector2Array([c + Vector2(0, -r), c + Vector2(r, 0), c + Vector2(0, r), c + Vector2(-r, 0)])
+
+
+func _oct(c: Vector2, r: float) -> PackedVector2Array:
+	var k := r * 0.41
+	return PackedVector2Array([c + Vector2(-k, -r), c + Vector2(k, -r), c + Vector2(r, -k), c + Vector2(r, k),
+		c + Vector2(k, r), c + Vector2(-k, r), c + Vector2(-r, k), c + Vector2(-r, -k)])
+
+
+func _stick(c: Vector2, r: float, ax: JoyAxis, ay: JoyAxis, press: JoyButton, label: String) -> void:
+	var w := r * 0.54
+	var n := r * 1.3
+	var tip := r * 1.77
+	_part(_axis_owners(ay, -1.0), _poly([[c.x - w, c.y - n], [c.x + w, c.y - n], [c.x, c.y - tip]]), "", c + Vector2(0, -n - 4), 12)
+	_part(_axis_owners(ay, 1.0), _poly([[c.x - w, c.y + n], [c.x + w, c.y + n], [c.x, c.y + tip]]), "", c + Vector2(0, n + 4), 12)
+	_part(_axis_owners(ax, -1.0), _poly([[c.x - n, c.y - w], [c.x - n, c.y + w], [c.x - tip, c.y]]), "", c + Vector2(-n - 4, 0), 12)
+	_part(_axis_owners(ax, 1.0), _poly([[c.x + n, c.y - w], [c.x + n, c.y + w], [c.x + tip, c.y]]), "", c + Vector2(n + 4, 0), 12)
+	_part(_button_owners(press), _oct(c, r), label, c)
 
 
 func _draw_pad() -> void:
-	var h := size.y
-	var w := minf(size.x, h * 2.0)
-	var o := Vector2((size.x - w) / 2.0, 0)
-	var s := w / 400.0
-	var p := func(x: float, y: float) -> Vector2: return o + Vector2(x, y) * s
-	var body := PackedVector2Array([p.call(80, 40), p.call(320, 40), p.call(372, 100), p.call(392, 200), p.call(350, 222),
-		p.call(290, 160), p.call(110, 160), p.call(50, 222), p.call(8, 200), p.call(28, 100)])
-	draw_colored_polygon(body, Style.SURFACE)
-	draw_polyline(body + PackedVector2Array([body[0]]), Style.LINE, 1.5)
-	var fs := int(13 * s)
-	_cap(Rect2(p.call(70, 2), Vector2(70, 16) * s), "LT", _axis_actions(JOY_AXIS_TRIGGER_LEFT, 1.0), fs)
-	_cap(Rect2(p.call(260, 2), Vector2(70, 16) * s), "RT", _axis_actions(JOY_AXIS_TRIGGER_RIGHT, 1.0), fs)
-	_cap(Rect2(p.call(70, 21), Vector2(70, 16) * s), "LB", _button_actions(JOY_BUTTON_LEFT_SHOULDER), fs)
-	_cap(Rect2(p.call(260, 21), Vector2(70, 16) * s), "RB", _button_actions(JOY_BUTTON_RIGHT_SHOULDER), fs)
-	_cap(Rect2(p.call(160, 66), Vector2(36, 16) * s), "Back", _button_actions(JOY_BUTTON_BACK), int(10 * s))
-	_cap(Rect2(p.call(204, 66), Vector2(36, 16) * s), "Start", _button_actions(JOY_BUTTON_START), int(10 * s))
-	var d := 22.0
-	var dc := Vector2(145, 138)
-	_cap(Rect2(p.call(dc.x - d / 2, dc.y - d * 1.5), Vector2(d, d) * s), "↑", _button_actions(JOY_BUTTON_DPAD_UP), fs)
-	_cap(Rect2(p.call(dc.x - d / 2, dc.y + d * 0.5), Vector2(d, d) * s), "↓", _button_actions(JOY_BUTTON_DPAD_DOWN), fs)
-	_cap(Rect2(p.call(dc.x - d * 1.5, dc.y - d / 2), Vector2(d, d) * s), "←", _button_actions(JOY_BUTTON_DPAD_LEFT), fs)
-	_cap(Rect2(p.call(dc.x + d * 0.5, dc.y - d / 2), Vector2(d, d) * s), "→", _button_actions(JOY_BUTTON_DPAD_RIGHT), fs)
-	var fc := Vector2(305, 92)
-	for f in [[JOY_BUTTON_Y, "Y", 0, -1], [JOY_BUTTON_A, "A", 0, 1], [JOY_BUTTON_X, "X", -1, 0], [JOY_BUTTON_B, "B", 1, 0]]:
-		_cap(Rect2(p.call(fc.x + f[2] * d - d / 2, fc.y + f[3] * d - d / 2), Vector2(d, d) * s), f[1], _button_actions(f[0]), fs)
-	_stick(p.call(92, 92), 22 * s, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_BUTTON_LEFT_STICK, "L", fs)
-	_stick(p.call(255, 140), 22 * s, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, JOY_BUTTON_RIGHT_STICK, "R", fs)
+	var body := _poly([[150, 92], [250, 80], [370, 80], [470, 92], [540, 132], [585, 262], [560, 300], [500, 300], [440, 240],
+		[180, 240], [120, 300], [60, 300], [35, 262], [80, 132]])
+	var scr := PackedVector2Array()
+	for p in body:
+		scr.append(_p(p))
+	draw_colored_polygon(scr, Color("202226"))
+	scr.append(scr[0])
+	draw_polyline(scr, Style.INK_LINE, maxf(1.0, 2.0 * _scale))
+	var bridge := PackedVector2Array()
+	for p in _poly([[250, 80], [370, 80], [380, 100], [240, 100]]):
+		bridge.append(_p(p))
+	draw_colored_polygon(bridge, Style.INK_3)
 
+	_part(_axis_owners(JOY_AXIS_TRIGGER_LEFT, 1.0), _poly([[150, 44], [232, 36], [236, 62], [150, 70]]), "LT", Vector2(192, 54))
+	_part(_axis_owners(JOY_AXIS_TRIGGER_RIGHT, 1.0), _poly([[470, 44], [388, 36], [384, 62], [470, 70]]), "RT", Vector2(428, 54))
+	_part(_button_owners(JOY_BUTTON_LEFT_SHOULDER), _poly([[136, 76], [240, 66], [244, 82], [150, 94]]), "LB", Vector2(192, 80), 14)
+	_part(_button_owners(JOY_BUTTON_RIGHT_SHOULDER), _poly([[484, 76], [380, 66], [376, 82], [470, 94]]), "RB", Vector2(428, 80), 14)
 
-func _stick(c: Vector2, r: float, ax: JoyAxis, ay: JoyAxis, press: JoyButton, label: String, fs: int) -> void:
-	_cap(Rect2(c - Vector2(r, r) * 0.55, Vector2(r, r) * 1.1), label, _button_actions(press), fs)
-	for dir in [[ax, -1.0, Vector2(-1, 0)], [ax, 1.0, Vector2(1, 0)], [ay, -1.0, Vector2(0, -1)], [ay, 1.0, Vector2(0, 1)]]:
-		var acts := _axis_actions(dir[0], dir[1])
-		var seg_c: Vector2 = c + dir[2] * r * 0.85
-		var seg := Rect2(seg_c - Vector2(r, r) * 0.24, Vector2(r, r) * 0.48)
-		_cap(seg, "", acts, fs)
+	_stick(Vector2(160, 150), 26, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_BUTTON_LEFT_STICK, "LS")
+
+	var d := Vector2(240, 220)
+	var a := 15.0
+	var l := 38.0
+	_part(_button_owners(JOY_BUTTON_DPAD_UP), _poly([[d.x - a, d.y - a], [d.x - a, d.y - l], [d.x + a, d.y - l], [d.x + a, d.y - a], [d.x, d.y - 4]]), "↑", d + Vector2(0, -26))
+	_part(_button_owners(JOY_BUTTON_DPAD_DOWN), _poly([[d.x + a, d.y + a], [d.x + a, d.y + l], [d.x - a, d.y + l], [d.x - a, d.y + a], [d.x, d.y + 4]]), "↓", d + Vector2(0, 26))
+	_part(_button_owners(JOY_BUTTON_DPAD_LEFT), _poly([[d.x - a, d.y + a], [d.x - l, d.y + a], [d.x - l, d.y - a], [d.x - a, d.y - a], [d.x - 4, d.y]]), "←", d + Vector2(-26, 0))
+	_part(_button_owners(JOY_BUTTON_DPAD_RIGHT), _poly([[d.x + a, d.y - a], [d.x + l, d.y - a], [d.x + l, d.y + a], [d.x + a, d.y + a], [d.x + 4, d.y]]), "→", d + Vector2(26, 0))
+
+	var f := Vector2(460, 150)
+	var s := 32.0
+	_part(_button_owners(JOY_BUTTON_Y), _diamond(f + Vector2(0, -s), 17), "Y", f + Vector2(0, -s), 16)
+	_part(_button_owners(JOY_BUTTON_X), _diamond(f + Vector2(-s, 0), 17), "X", f + Vector2(-s, 0), 16)
+	_part(_button_owners(JOY_BUTTON_B), _diamond(f + Vector2(s, 0), 17), "B", f + Vector2(s, 0), 16)
+	_part(_button_owners(JOY_BUTTON_A), _diamond(f + Vector2(0, s), 17), "A", f + Vector2(0, s), 16)
+
+	_stick(Vector2(380, 220), 22, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, JOY_BUTTON_RIGHT_STICK, "RS")
+
+	_part(_button_owners(JOY_BUTTON_BACK), _poly([[268, 136], [298, 136], [298, 150], [268, 150]]), "", Vector2(283, 143), 12)
+	_part(_button_owners(JOY_BUTTON_START), _poly([[322, 136], [352, 136], [352, 150], [322, 150]]), "", Vector2(337, 143), 12)
+	var fs := maxi(6, roundi(9 * _scale))
+	for t in [["BACK", 283.0], ["START", 337.0]]:
+		Style.text(self, _p(Vector2(t[1] - 30, 168)), t[0], fs, KEY_LABEL, Style.MONO, 500, 0.0, HORIZONTAL_ALIGNMENT_CENTER, 60 * _scale)

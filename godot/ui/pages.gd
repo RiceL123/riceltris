@@ -1,38 +1,45 @@
 class_name Pages
 extends CanvasLayer
 
-const MODE_CARDS := [
-	["40L Sprint", "Clear 40 lines as fast as you can", 1],
-	["Cheese 10", "Dig through 10 garbage rows", 3],
-	["Cheese 18", "Dig through 18 garbage rows", 5],
-	["Cheese 100", "A hundred rows of garbage", 2],
-	["Zen", "No goal, no clock pressure", 6],
-	["Versus", "Battle Cold Clear, garbage and all", 7],
-]
 const RANDOMIZERS := ["7-bag", "14-bag", "Random"]
-const TABS := ["play", "replays", "scoring", "settings", "about"]
-const TAB_LABELS := {"play": "Play", "replays": "Replays", "scoring": "Scoring", "settings": "Settings", "about": "About"}
-const SETTING_TABS := ["Handling", "Controls", "Cold Clear", "Sound & Skin"]
+const TABS := ["play", "lan", "replays", "scoring", "settings", "about"]
+const TAB_LABELS := {"play": "Play", "lan": "LAN", "replays": "Replays", "scoring": "Scoring", "settings": "Settings", "about": "About"}
+const SETTING_TABS := [["Handling", "handling"], ["Controls", "controls"], ["Cold Clear", "bot"], ["Sound", "sound"], ["Skin", "skin"]]
+const DRAWER_TABS := [["Handling", "handling"], ["Controls", "controls"], ["Sound", "sound"], ["Skin", "skin"]]
 const NODE_LADDER := [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000]
-const MAX_WIDTH := 980.0
+const MAX_WIDTH := 1104.0
+const BAR_H := 56.0
+const DRAWER_MAX := 420.0
 
 var app: Node
 var current := "play"
 var settings_tab := 0
+var drawer_tab := 0
+var drawer_open := false
 var capture_action := ""
 var capture_kind := "key"
 
 var _root: Control
-var _bar: PanelContainer
-var _title: Label
+var _paper: Control
+var _bar: Control
 var _nav := {}
 var _resume: Button
 var _margin: MarginContainer
 var _scroll: ScrollContainer
 var _page: VBoxContainer
+var _console: Console
+var _drawer: Control
+var _drawer_scroll: ScrollContainer
+var _drawer_body: VBoxContainer
+var _drawer_tabs: HBoxContainer
+var _drawer_live: Label
 var _bind_buttons := {}
 var _diagrams: Array = []
+var _legend: Array = []
 var _lan_input := ""
+var _rules_error := ""
+var _map_draft := ""
+var _map_seen := ""
 var _bot_steppers := {}
 
 
@@ -42,18 +49,19 @@ func _init(owner_app: Node) -> void:
 
 
 func _ready() -> void:
+	var theme := Style.theme()
 	_root = Control.new()
-	_root.theme = Style.theme()
+	_root.theme = theme
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_root)
-	var bg := ColorRect.new()
-	bg.color = Style.BG
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_root.add_child(bg)
+	_paper = Control.new()
+	_paper.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_paper.draw.connect(func() -> void: Style.paper(_paper, Rect2(Vector2.ZERO, _paper.size), 32))
+	_root.add_child(_paper)
 	var column := VBoxContainer.new()
 	column.set_anchors_preset(Control.PRESET_FULL_RECT)
 	column.add_theme_constant_override("separation", 0)
-	_root.add_child(column)
+	_paper.add_child(column)
 	column.add_child(_top_bar())
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -63,99 +71,133 @@ func _ready() -> void:
 	_margin = MarginContainer.new()
 	_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.add_child(_margin)
+	_build_drawer(theme)
 	get_viewport().size_changed.connect(_on_resize)
 	_on_resize()
 
 
+static func draw_mark(ci: CanvasItem, at: Vector2) -> void:
+	ci.draw_rect(Rect2(at, Vector2(37, 28)), Style.YELLOW)
+	for c in [[1, 0], [0, 1], [1, 1], [2, 1]]:
+		ci.draw_rect(Rect2(at + Vector2(6 + c[0] * 9, 6 + c[1] * 9), Vector2(7, 7)), Style.INK)
+
+
 func _top_bar() -> Control:
-	var bar := PanelContainer.new()
-	_bar = bar
+	_bar = Control.new()
+	_bar.custom_minimum_size.y = BAR_H
+	var version: String = RiceltrisGame.about().version
+	_bar.draw.connect(func() -> void:
+		_bar.draw_rect(Rect2(Vector2.ZERO, _bar.size), Style.INK)
+		draw_mark(_bar, Vector2(20, 14))
+		Style.text(_bar, Vector2(69, 36), "RICELTRIS", 22, Style.ON_INK, Style.DISPLAY, 700, 0.14)
+		if not narrow():
+			var x := 69 + Style.text_width("RICELTRIS", 22, Style.DISPLAY, 700, 0.14) + 12
+			Style.text(_bar, Vector2(x, 40), "v" + version, 10, Style.MUTE_ON_INK, Style.MONO, 500, 0.08))
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	bar.add_child(row)
-	row.add_child(_wordmark())
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(spacer)
-	var group := ButtonGroup.new()
-	for tab in TABS:
+	row.set_anchors_preset(Control.PRESET_FULL_RECT)
+	row.alignment = BoxContainer.ALIGNMENT_END
+	row.add_theme_constant_override("separation", 0)
+	_bar.add_child(row)
+	for i in TABS.size():
+		var tab: String = TABS[i]
 		var b := Button.new()
-		b.text = TAB_LABELS[tab]
-		b.toggle_mode = true
-		b.button_group = group
-		b.add_theme_stylebox_override("normal", Style.box(Color(0, 0, 0, 0)))
-		b.add_theme_stylebox_override("hover", Style.box(Style.RAISED))
-		b.add_theme_stylebox_override("pressed", Style.box(Style.RAISED))
-		b.add_theme_color_override("font_color", Style.MUTED)
-		b.add_theme_color_override("font_pressed_color", Style.ACCENT)
-		b.add_theme_color_override("font_hover_pressed_color", Style.ACCENT)
-		b.add_theme_font_override("font", Style.font(600))
-		b.pressed.connect(func(): show_page(tab))
+		b.focus_mode = Control.FOCUS_ALL
+		for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+			b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+		var idx := "%02d" % (i + 1)
+		var label: String = TAB_LABELS[tab].to_upper()
+		b.draw.connect(func() -> void:
+			var on := current == tab
+			var col := Style.YELLOW if on else (Color.WHITE if b.is_hovered() or b.has_focus() else Color("b9bac0"))
+			var x := 16.0
+			var y := BAR_H / 2.0 + Style.baseline(16, Style.DISPLAY, 600)
+			if not narrow():
+				Style.text(b, Vector2(x, y - 1), idx, 10, Style.YELLOW if on else Style.MUTE_ON_INK, Style.MONO, 500)
+				x += Style.text_width(idx, 10, Style.MONO, 500) + 7
+			Style.text(b, Vector2(x, y), label, 16, col, Style.DISPLAY, 600, 0.1)
+			if on:
+				b.draw_rect(Rect2(12, BAR_H - 4, b.size.x - 24, 4), Style.YELLOW)
+			if b.has_focus():
+				b.draw_rect(Rect2(6, 10, b.size.x - 12, BAR_H - 20), Style.YELLOW, false, 1.0))
+		b.pressed.connect(func() -> void: show_page(tab))
 		row.add_child(b)
 		_nav[tab] = b
-	_resume = Button.new()
-	_resume.text = "Resume"
-	_resume.add_theme_stylebox_override("normal", Style.box(Style.ACCENT))
-	_resume.add_theme_stylebox_override("hover", Style.box(Style.ACCENT.lightened(0.15)))
-	_resume.add_theme_color_override("font_color", Style.ACCENT_TEXT)
-	_resume.add_theme_color_override("font_hover_color", Style.ACCENT_TEXT)
-	_resume.add_theme_font_override("font", Style.font(700))
-	_resume.pressed.connect(func(): app.resume())
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 14
+	_resume = Kit.btn("Resume", func() -> void: app.resume(), Kit.PRIMARY)
+	_resume.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(gap)
 	row.add_child(_resume)
-	return bar
+	var tail := Control.new()
+	tail.custom_minimum_size.x = 14
+	row.add_child(tail)
+	return _bar
 
 
-func _wordmark() -> Control:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	var mark := Control.new()
-	mark.custom_minimum_size = Vector2(26, 26)
-	mark.draw.connect(func():
-		var s := 8.0
-		for c in [[0, 1, 6], [1, 1, 6], [2, 1, 6], [1, 0, 6]]:
-			mark.draw_rect(Rect2(c[0] * s + 1, c[1] * s + 5, s - 1, s - 1), Style.ACCENT))
-	row.add_child(mark)
-	_title = Style.label("riceltris", 22, Style.TEXT, 700)
-	row.add_child(_title)
-	return row
+func _nav_sizes() -> void:
+	for tab in _nav:
+		var b: Button = _nav[tab]
+		var w := Style.text_width(TAB_LABELS[tab].to_upper(), 16, Style.DISPLAY, 600, 0.1) + 32
+		if not narrow():
+			w += Style.text_width("00", 10, Style.MONO, 500) + 7
+		b.custom_minimum_size = Vector2(w, BAR_H)
+		b.queue_redraw()
 
 
 func _on_resize() -> void:
-	var w := get_viewport().get_visible_rect().size.x
-	var side := maxf(16.0, (w - MAX_WIDTH) / 2.0)
+	var vp := get_viewport().get_visible_rect().size
+	var side := maxf(16.0 if narrow() else 28.0, (vp.x - MAX_WIDTH) / 2.0)
 	_margin.add_theme_constant_override("margin_left", int(side))
 	_margin.add_theme_constant_override("margin_right", int(side))
-	_margin.add_theme_constant_override("margin_top", 28)
-	_margin.add_theme_constant_override("margin_bottom", 40)
-	var compact := narrow()
-	_title.visible = not compact
-	_bar.add_theme_stylebox_override("panel", Style.box(Style.SURFACE, Style.LINE, 0, Vector2(8 if compact else 20, 10)))
-	for tab in _nav:
-		var b: Button = _nav[tab]
-		b.add_theme_font_size_override("font_size", 14 if compact else 16)
-		for st in ["normal", "hover", "pressed"]:
-			var box: StyleBoxFlat = b.get_theme_stylebox(st).duplicate()
-			box.content_margin_left = 8 if compact else 14
-			box.content_margin_right = 8 if compact else 14
-			b.add_theme_stylebox_override(st, box)
-	if visible:
-		_build()
+	_margin.add_theme_constant_override("margin_top", 36)
+	_margin.add_theme_constant_override("margin_bottom", 80)
+	_nav_sizes()
+	_drawer.offset_left = -drawer_width()
+	if is_open() or drawer_open:
+		rebuild()
 
 
 func narrow() -> bool:
-	return get_viewport().get_visible_rect().size.x < 720
+	return get_viewport().get_visible_rect().size.x < 900
+
+
+func content_width() -> float:
+	var vp := get_viewport().get_visible_rect().size.x
+	return minf(MAX_WIDTH, vp - 2 * (16.0 if narrow() else 28.0))
+
+
+func drawer_width() -> float:
+	var vp := get_viewport().get_visible_rect().size.x
+	return vp if vp < 720 else minf(DRAWER_MAX, vp * 0.44)
+
+
+func is_open() -> bool:
+	return _root.visible
 
 
 func open(page := "") -> void:
-	visible = true
+	close_drawer()
+	_root.visible = true
 	show_page(page if page != "" else current)
+
+
+func close() -> void:
+	_root.visible = false
+	if _console:
+		_console.queue_free()
+		_console = null
+	if _page:
+		_page.queue_free()
+		_page = null
 
 
 func show_page(page: String) -> void:
 	current = page
-	(_nav[page if _nav.has(page) else "play"] as Button).button_pressed = true
+	for tab in _nav:
+		(_nav[tab] as Button).queue_redraw()
 	_resume.visible = app.has_game_to_resume()
-	_build()
+	_build_page()
+	_scroll.scroll_vertical = 0
 	_focus_first.call_deferred()
 
 
@@ -167,486 +209,568 @@ func back() -> void:
 	if capture_action != "":
 		capture_action = ""
 		_refresh_binds()
-	elif current == "lan" and not app.net.get("active", false):
-		show_page("play")
-	elif current != "play" and current != "lan":
+	elif current != "play":
 		show_page("play")
 	elif app.has_game_to_resume():
 		app.resume()
 
 
+func refresh(page: String) -> void:
+	if is_open() and current == page:
+		rebuild()
+
+
+func handle_console_key(e: InputEventKey) -> bool:
+	return _console != null and is_open() and current == "play" and _console.handle_key(e)
+
+
 func _focus_first() -> void:
+	if _console:
+		_console.focus_selected()
+		return
+	if not _page:
+		return
 	for c in _page.find_children("*", "Button", true, false):
-		if (c as Button).focus_mode != Control.FOCUS_NONE and not (c as Button).disabled and c.is_visible_in_tree():
-			(c as Button).grab_focus()
+		var b := c as Button
+		if b.focus_mode != Control.FOCUS_NONE and not b.disabled and b.is_visible_in_tree():
+			b.grab_focus()
 			return
 
 
-func _build() -> void:
-	if _page:
-		_margin.remove_child(_page)
-		_page.queue_free()
+func _surface() -> Control:
+	return _drawer_body if drawer_open and not is_open() else _page
+
+
+func _focus_index(scope: Control) -> int:
+	var f := get_viewport().gui_get_focus_owner()
+	if scope == null or f == null or not scope.is_ancestor_of(f):
+		return -1
+	var i := 0
+	for c in scope.find_children("*", "Control", true, false):
+		if (c as Control).focus_mode != Control.FOCUS_NONE:
+			if c == f:
+				return i
+			i += 1
+	return -1
+
+
+func _restore_focus(scope: Control, index: int) -> void:
+	if index < 0:
+		return
+	var i := 0
+	for c in scope.find_children("*", "Control", true, false):
+		if (c as Control).focus_mode != Control.FOCUS_NONE:
+			if i == index:
+				(c as Control).grab_focus()
+				return
+			i += 1
+
+
+func rebuild() -> void:
+	if drawer_open and not is_open():
+		_build_drawer_body()
+	elif is_open():
+		var scroll := _scroll.scroll_vertical
+		_build_page()
+		_scroll.set_deferred("scroll_vertical", scroll)
+
+
+func _reset_state() -> void:
 	_bind_buttons = {}
 	_diagrams = []
+	_legend = []
 	_bot_steppers = {}
+
+
+func _build_page() -> void:
+	var focus := _focus_index(_page)
+	if _page:
+		_page.get_parent().remove_child(_page)
+		_page.queue_free()
+		_page = null
+	if _console:
+		_root.remove_child(_console)
+		_console.queue_free()
+		_console = null
+	_reset_state()
+	_paper.visible = current != "play"
+	if current == "play":
+		_console = Console.new(app, self)
+		_root.add_child(_console)
+		return
 	_page = VBoxContainer.new()
-	_page.add_theme_constant_override("separation", 14)
+	_page.add_theme_constant_override("separation", 22)
 	_margin.add_child(_page)
 	match current:
-		"play": _build_play()
 		"replays": _build_replays()
 		"settings": _build_settings()
 		"scoring": _build_scoring()
 		"lan": _build_lan()
 		"about": _build_about()
-	_scroll.scroll_vertical = 0
+	_restore_focus.call_deferred(_page, focus)
 
 
-func _heading(text: String, sub := "") -> void:
-	_page.add_child(Style.label(text, 34, Style.TEXT, 700))
-	if sub != "":
-		var l := Style.label(sub, 16, Style.MUTED, 400)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_page.add_child(l)
+func _head(idx: String, section: String, title: String, lede: String) -> void:
+	_page.add_child(Kit.head(idx, section, title, lede, content_width()))
 
 
-func _section(text: String, parent: Control = null) -> void:
-	var l := Style.label(text.to_upper(), 13, Style.MUTED, 700)
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 6
-	(parent if parent else _page).add_child(gap)
-	(parent if parent else _page).add_child(l)
+func _build_drawer(theme: Theme) -> void:
+	_drawer = Control.new()
+	_drawer.theme = theme
+	_drawer.visible = false
+	_drawer.anchor_left = 1.0
+	_drawer.anchor_right = 1.0
+	_drawer.anchor_bottom = 1.0
+	_drawer.offset_right = 0
+	add_child(_drawer)
+	var bg := Control.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.draw.connect(func() -> void:
+		Style.paper(bg, Rect2(Vector2.ZERO, bg.size), 24)
+		bg.draw_rect(Rect2(0, 0, 4, bg.size.y), Style.YELLOW))
+	_drawer.add_child(bg)
+	var column := VBoxContainer.new()
+	column.set_anchors_preset(Control.PRESET_FULL_RECT)
+	column.offset_left = 4
+	column.add_theme_constant_override("separation", 0)
+	_drawer.add_child(column)
+	var head := PanelContainer.new()
+	head.add_theme_stylebox_override("panel", Style.box(Style.INK, Style.INK, 0, Vector2(18, 12)))
+	var hrow := HBoxContainer.new()
+	hrow.add_theme_constant_override("separation", 10)
+	head.add_child(hrow)
+	var title := Style.label("SETTINGS", 22, Style.ON_INK, Style.DISPLAY, 700, 0.1)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hrow.add_child(title)
+	_drawer_live = Style.label("GAME PAUSED", 10, Style.YELLOW, Style.MONO, 500, 0.14)
+	_drawer_live.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hrow.add_child(_drawer_live)
+	hrow.add_child(chip("Close", "Tab", func() -> void: app.close_drawer()))
+	column.add_child(head)
+	var tabs_margin := MarginContainer.new()
+	for side in ["left", "right"]:
+		tabs_margin.add_theme_constant_override("margin_" + side, 18)
+	tabs_margin.add_theme_constant_override("margin_top", 14)
+	_drawer_tabs = HBoxContainer.new()
+	_drawer_tabs.add_theme_constant_override("separation", 0)
+	tabs_margin.add_child(_drawer_tabs)
+	column.add_child(tabs_margin)
+	_drawer_scroll = ScrollContainer.new()
+	_drawer_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_drawer_scroll.follow_focus = true
+	_drawer_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(_drawer_scroll)
+	var m := MarginContainer.new()
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for side in ["left", "right"]:
+		m.add_theme_constant_override("margin_" + side, 18)
+	m.add_theme_constant_override("margin_top", 18)
+	m.add_theme_constant_override("margin_bottom", 30)
+	_drawer_scroll.add_child(m)
+	_drawer_body = VBoxContainer.new()
+	_drawer_body.add_theme_constant_override("separation", 18)
+	m.add_child(_drawer_body)
 
 
-func _segmented(labels: Array, selected: int, on_pick: Callable) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	var group := ButtonGroup.new()
-	for i in labels.size():
-		var b := Button.new()
-		b.text = labels[i]
-		b.toggle_mode = true
-		b.button_group = group
-		b.button_pressed = i == selected
-		b.custom_minimum_size.x = 96
-		b.pressed.connect(func(): on_pick.call(i))
-		row.add_child(b)
-	return row
-
-
-func _build_play() -> void:
-	_heading("Play")
-	if app.has_game_to_resume():
-		_page.add_child(_card("Continue", app.resume_summary(), Style.ACCENT, func(): app.resume(), true))
-	var grid := GridContainer.new()
-	grid.columns = 1 if narrow() else 3
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 12)
-	_page.add_child(grid)
-	for i in MODE_CARDS.size():
-		var m: Array = MODE_CARDS[i]
-		grid.add_child(_card(m[0], m[1], Style.PIECES[m[2]], func(): app.start_mode(i), int(app.cfg.mode) == i))
-	_section("Against a friend")
-	var lan := GridContainer.new()
-	lan.columns = 1 if narrow() else 3
-	_page.add_child(lan)
-	var live: bool = app.net.get("active", false)
-	lan.add_child(_card("LAN Match", "Back to your match" if live else "Same network, no server: swap two codes", Style.ACCENT, func(): show_page("lan"), live))
-	_section("Pieces")
-	_page.add_child(_segmented(RANDOMIZERS, int(app.cfg.randomizer), func(i):
-		app.set_setting("randomizer", i)))
-
-
-func refresh(page: String) -> void:
-	if visible and current == page:
-		_build()
-
-
-func _code_box(code: String) -> Control:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	var field := LineEdit.new()
-	field.text = code
-	field.editable = false
-	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	field.add_theme_font_override("font", Style.font(600))
-	field.add_theme_stylebox_override("read_only", Style.box(Style.FIELD, Style.ACCENT, 1, Vector2(12, 10)))
-	field.add_theme_color_override("font_uneditable_color", Style.ACCENT)
-	field.focus_entered.connect(func(): field.select_all())
-	row.add_child(field)
-	var copy := Button.new()
-	copy.text = "Copy"
-	copy.pressed.connect(func():
-		DisplayServer.clipboard_set(code)
-		copy.text = "Copied")
-	row.add_child(copy)
-	return row
-
-
-func _paste_row(placeholder: String, action: String, on_submit: Callable) -> Control:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	var field := LineEdit.new()
-	field.placeholder_text = placeholder
-	field.text = _lan_input
-	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	field.add_theme_stylebox_override("normal", Style.box(Style.FIELD, Style.LINE, 1, Vector2(12, 10)))
-	field.add_theme_stylebox_override("focus", Style.box(Style.FIELD, Style.ACCENT, 1, Vector2(12, 10)))
-	field.text_changed.connect(func(t): _lan_input = t)
-	row.add_child(field)
-	var go := Button.new()
-	go.text = action
-	go.add_theme_stylebox_override("normal", Style.box(Style.ACCENT))
-	go.add_theme_stylebox_override("hover", Style.box(Style.ACCENT.lightened(0.15)))
-	go.add_theme_color_override("font_color", Style.ACCENT_TEXT)
-	go.add_theme_color_override("font_hover_color", Style.ACCENT_TEXT)
-	var submit := func():
-		var code := field.text.strip_edges()
-		if code != "":
-			on_submit.call(code)
-			_lan_input = ""
-			_build()
-	go.pressed.connect(submit)
-	field.text_submitted.connect(func(_t): submit.call())
-	row.add_child(go)
-	return row
-
-
-func _text_field(value: String, placeholder: String, on_change: Callable) -> LineEdit:
-	var field := LineEdit.new()
-	field.text = value
-	field.placeholder_text = placeholder
-	field.custom_minimum_size.x = 200
-	field.add_theme_stylebox_override("normal", Style.box(Style.FIELD, Style.LINE, 1, Vector2(12, 8)))
-	field.add_theme_stylebox_override("focus", Style.box(Style.FIELD, Style.ACCENT, 1, Vector2(12, 8)))
-	field.text_changed.connect(on_change)
-	return field
-
-
-func _step(n: int, text: String) -> Label:
-	return Style.label("%d   %s" % [n, text], 16, Style.TEXT, 600)
-
-
-func _build_lan() -> void:
-	_heading("LAN Match", "Play a friend on the same network. Nothing goes through a server: one of you hosts, you swap two codes, done.")
-	var st: Dictionary = app.net
-	var active: bool = st.get("active", false)
-	var panel := PanelContainer.new()
-	_page.add_child(panel)
-	var body := VBoxContainer.new()
-	body.add_theme_constant_override("separation", 12)
-	panel.add_child(body)
-	if not active and app.net_role == "":
-		var g := _grid(body)
-		_row(g, "Your name", _text_field(app.cfg.name, "Player", func(t): app.set_setting("name", t)), "shown to your opponent")
-		_row(g, "Passthrough", _segmented(["Full", "Zero"], int(app.cfg.passthrough), func(i): app.set_setting("passthrough", i)),
-			"Full: attacks fired together both land")
-		if RiceltrisGame.net_native():
-			_row(g, "Host port", _text_field(str(app.cfg.host_port) if int(app.cfg.host_port) > 0 else "", "random", func(t):
-				app.set_setting("host_port", clampi(int(t), 0, 65535) if t.is_valid_int() else 0)), "forward this UDP port to play over the internet")
-			_row(g, "Public IP", _text_field(app.cfg.public_ip, "LAN only", func(t): app.set_setting("public_ip", t.strip_edges())),
-				"your router's internet address; VPN addresses are added automatically")
-		else:
-			_row(g, "Your address", _text_field(app.cfg.public_ip, "optional", func(t): app.set_setting("public_ip", t.strip_edges())),
-				"your VPN IP (WireGuard, Tailscale) when both players are in browsers")
-			var note := Style.label("Over the internet, a desktop or terminal player with a forwarded port has to host; browsers can join them.", 14, Style.MUTED, 400)
-			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			body.add_child(note)
-		var choose := HBoxContainer.new()
-		choose.add_theme_constant_override("separation", 12)
-		body.add_child(choose)
-		choose.add_child(_card("Host", "Get a code to send to your friend", Style.PIECES[1], func():
-			app.net_host()
-			_build()))
-		choose.add_child(_card("Join", "Paste the code your friend sent", Style.PIECES[3], func():
-			app.net_role = "join"
-			app.net_code = ""
-			_build()))
-	elif app.net_role == "host" and st.get("phase", "connecting") == "connecting" or app.net_role == "host" and not active:
-		if RiceltrisGame.net_native():
-			body.add_child(_step(1, "Send this code to your friend; they paste it and are in"))
-			body.add_child(_code_box(app.net_code) if app.net_code != "" else Style.label("Preparing a code…", 15, Style.MUTED, 500))
-			if app.net_addresses != "":
-				var by_address := Style.label("Desktop and terminal players can also type an address: %s" % app.net_addresses, 14, Style.MUTED, 400)
-				by_address.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				body.add_child(by_address)
-			body.add_child(Style.label("Waiting for your friend to join…", 15, Style.MUTED, 500))
-		else:
-			body.add_child(_step(1, "Send this code to your friend"))
-			body.add_child(_code_box(app.net_code) if app.net_code != "" else Style.label("Preparing a code…", 15, Style.MUTED, 500))
-			body.add_child(_step(2, "Paste the code they send back"))
-			body.add_child(_paste_row("RT1-…", "Connect", func(c): app.net_accept(c)))
-	elif app.net_role == "join" and not active and app.net_code == "" and not app.net_lite:
-		body.add_child(_step(1, "Paste the code from the host"))
-		body.add_child(_paste_row("RT1-… or IP:port" if RiceltrisGame.net_native() else "RT1-…", "Join", func(c): app.net_join(c)))
-	elif app.net_role == "join" and app.net_lite and st.get("phase", "connecting") == "connecting":
-		body.add_child(Style.label("Connecting to the host…", 15, Style.MUTED, 500))
-	elif app.net_role == "join" and st.get("phase", "connecting") == "connecting":
-		body.add_child(_step(2, "Send this code back to the host"))
-		body.add_child(_code_box(app.net_code) if app.net_code != "" else Style.label("Preparing a code…", 15, Style.MUTED, 500))
-		body.add_child(Style.label("Waiting for the host to connect…", 15, Style.MUTED, 500))
-	else:
-		var phase: String = st.get("phase", "")
-		var text: String = {"waiting": "Connected to %s. Starting…" % st.get("peer_name", ""), "playing": "Playing %s" % st.get("peer_name", ""),
-			"round_over": "Round over: %s. Press Retry for a rematch." % st.get("outcome", ""), "closed": "Disconnected: %s" % st.get("reason", "")}.get(phase, phase)
-		body.add_child(Style.label(text, 17, Style.TEXT, 600))
-		if active:
-			body.add_child(Style.label("Round %d   you %d - %d %s" % [st.round, st.score_you, st.score_them, st.peer_name], 15, Style.MUTED, 500))
-	if app.net_error != "":
-		var err := Style.label(app.net_error, 15, Style.BAD, 500)
-		err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		body.add_child(err)
-	if active or app.net_role != "":
-		var leave := Button.new()
-		leave.text = "Leave match" if active else "Cancel"
-		leave.add_theme_color_override("font_color", Style.BAD)
-		leave.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		leave.pressed.connect(func():
-			app.net_leave()
-			_lan_input = ""
-			_build())
-		body.add_child(leave)
-
-
-func _card(title: String, sub: String, tint: Color, on_press: Callable, highlight := false) -> Button:
+static func chip(text: String, key: String, on_press: Callable) -> Button:
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(0, 96)
-	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var normal := Style.box(Style.RAISED, tint, 0, Vector2(20, 16))
-	normal.border_width_left = 6
-	if highlight:
-		normal.border_width_top = 1
-		normal.border_width_right = 1
-		normal.border_width_bottom = 1
-	var hover := normal.duplicate()
-	hover.bg_color = Style.RAISED.lightened(0.07)
-	b.add_theme_stylebox_override("normal", normal)
-	b.add_theme_stylebox_override("hover", hover)
-	b.add_theme_stylebox_override("pressed", hover)
-	b.add_theme_stylebox_override("focus", Style.box(Color(0, 0, 0, 0), Style.ACCENT, 2))
+	b.focus_mode = Control.FOCUS_ALL
+	for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+		b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	var label := text.to_upper()
+	var w := 10 + Style.text_width(label, 13, Style.DISPLAY, 600, 0.1) + (8 + Style.text_width(key.to_upper(), 10, Style.MONO, 600) + 8 if key != "" else 0.0) + 8
+	b.custom_minimum_size = Vector2(w, 27)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.draw.connect(func() -> void:
+		var hot := b.is_hovered() or b.has_focus()
+		var r := Rect2(Vector2.ZERO, b.size)
+		b.draw_rect(r, Style.YELLOW if hot else Style.PANEL)
+		b.draw_rect(Rect2(0.5, 0.5, r.size.x - 1, r.size.y - 1), Style.YELLOW if hot else Color("2c2f35"), false, 1.0)
+		var y := b.size.y / 2.0 + Style.baseline(13, Style.DISPLAY, 600)
+		Style.text(b, Vector2(10, y), label, 13, Style.INK if hot else Color("a5a7ae"), Style.DISPLAY, 600, 0.1)
+		if key != "":
+			var kw := Style.text_width(key.to_upper(), 10, Style.MONO, 600) + 8
+			var kr := Rect2(b.size.x - 8 - kw, 6, kw, b.size.y - 12)
+			b.draw_rect(kr, Style.INK if hot else Color("24262b"))
+			Style.text(b, Vector2(kr.position.x, b.size.y / 2.0 + Style.baseline(10, Style.MONO, 600)), key.to_upper(), 10,
+				Style.YELLOW if hot else Color("d9d8d2"), Style.MONO, 600, 0.0, HORIZONTAL_ALIGNMENT_CENTER, kw))
 	b.pressed.connect(on_press)
-	var vb := VBoxContainer.new()
-	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
-	vb.offset_left = 24
-	vb.offset_top = 16
-	vb.offset_right = -16
-	vb.add_theme_constant_override("separation", 4)
-	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var t := Style.label(title, 22, Style.TEXT, 700)
-	var s := Style.label(sub, 14, Style.MUTED, 400)
-	s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	for l in [t, s]:
-		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		vb.add_child(l)
-	b.add_child(vb)
 	return b
 
 
-func _build_replays() -> void:
-	_heading("Replays", "Every finished round is kept here.")
-	var entries: Array = app.replay_entries()
-	if entries.is_empty():
-		var p := PanelContainer.new()
-		p.add_child(Style.label("Nothing yet. Finish a round and it shows up here.", 16, Style.MUTED, 400))
-		_page.add_child(p)
+func open_drawer() -> void:
+	if drawer_open:
 		return
-	for e in entries:
-		var row := PanelContainer.new()
-		row.add_theme_stylebox_override("panel", Style.box(Style.RAISED, Style.LINE, 0, Vector2(18, 12)))
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 10)
-		row.add_child(h)
-		var text := VBoxContainer.new()
-		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		text.add_theme_constant_override("separation", 2)
-		text.add_child(Style.label(e.info.mode, 18, Style.TEXT, 700))
-		var detail := Style.label("%s   %s" % [e.info.result, app.ago(e.info.date)], 14, Style.MUTED, 400)
-		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		text.add_child(detail)
-		h.add_child(text)
-		var watch := Button.new()
-		watch.text = "Watch"
-		watch.add_theme_stylebox_override("normal", Style.box(Style.ACCENT))
-		watch.add_theme_stylebox_override("hover", Style.box(Style.ACCENT.lightened(0.15)))
-		watch.add_theme_color_override("font_color", Style.ACCENT_TEXT)
-		watch.add_theme_color_override("font_hover_color", Style.ACCENT_TEXT)
-		watch.pressed.connect(func(): app.watch_replay(e.text))
-		h.add_child(watch)
-		if OS.has_feature("web"):
-			var dl := Button.new()
-			dl.text = "Download"
-			dl.pressed.connect(func(): app.download_replay(e.file, e.text))
-			h.add_child(dl)
-		var del := Button.new()
-		del.text = "Delete"
-		del.add_theme_color_override("font_color", Style.BAD)
-		del.pressed.connect(func():
-			app.delete_replay(e.file)
-			_build())
-		h.add_child(del)
-		_page.add_child(row)
+	drawer_open = true
+	_drawer.offset_left = -drawer_width()
+	_drawer.visible = true
+	_build_drawer_body()
+	_drawer_scroll.scroll_vertical = 0
+
+
+func close_drawer() -> void:
+	if not drawer_open:
+		return
+	capture_action = ""
+	drawer_open = false
+	_drawer.visible = false
+	var f := get_viewport().gui_get_focus_owner()
+	if f and _drawer.is_ancestor_of(f):
+		f.release_focus()
+	for c in _drawer_body.get_children():
+		c.queue_free()
+	_reset_state()
+
+
+func set_drawer_live(paused: bool) -> void:
+	_drawer_live.text = "GAME PAUSED" if paused else "LIVE · GAME RUNNING"
+
+
+func focus_drawer() -> bool:
+	if not drawer_open:
+		return false
+	var f := get_viewport().gui_get_focus_owner()
+	if f and _drawer.is_ancestor_of(f):
+		return false
+	for c in _drawer_tabs.get_children():
+		if (c as Button).button_pressed:
+			(c as Button).grab_focus()
+			return true
+	return false
+
+
+func _drawer_tab_list() -> Array:
+	return DRAWER_TABS + [["Room", "room"]] if app.net.get("active", false) else DRAWER_TABS
+
+
+func cycle_drawer_tab(d: int) -> void:
+	var n := _drawer_tab_list().size()
+	drawer_tab = (drawer_tab + d + n) % n
+	_build_drawer_body()
+	_drawer_tabs.get_child(drawer_tab).grab_focus()
+
+
+func _tab_row(row: HBoxContainer, tabs: Array, selected: int, numbered: bool, on_pick: Callable) -> void:
+	for c in row.get_children():
+		row.remove_child(c)
+		c.queue_free()
+	var group := ButtonGroup.new()
+	for i in tabs.size():
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = i == selected
+		b.focus_mode = Control.FOCUS_ALL
+		for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+			b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+		var idx := "%02d" % (i + 1)
+		var label: String = str(tabs[i][0]).to_upper()
+		var size := 16 if numbered else 14
+		var w := Style.text_width(label, size, Style.DISPLAY, 600, 0.1) + (36.0 if numbered else 20.0)
+		if numbered:
+			w += Style.text_width(idx, 10, Style.MONO, 500) + 6
+		b.custom_minimum_size = Vector2(w, 40 if numbered else 34)
+		if not numbered:
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.draw.connect(func() -> void:
+			var on := b.button_pressed
+			if on:
+				b.draw_rect(Rect2(Vector2.ZERO, b.size), Style.INK)
+			var col := Style.YELLOW if on else (Style.INK if b.is_hovered() or b.has_focus() else Style.MUTE)
+			var tw := Style.text_width(label, size, Style.DISPLAY, 600, 0.1)
+			var x := (b.size.x - tw) / 2.0
+			var y := b.size.y / 2.0 + Style.baseline(size, Style.DISPLAY, 600) + 1
+			if numbered:
+				x = 18.0
+				Style.text(b, Vector2(x, y - 1), idx, 10, col, Style.MONO, 500)
+				x += Style.text_width(idx, 10, Style.MONO, 500) + 6
+			Style.text(b, Vector2(x, y), label, size, col, Style.DISPLAY, 600, 0.1)
+			if b.has_focus():
+				b.draw_rect(Rect2(2, 2, b.size.x - 4, b.size.y - 4), Style.YELLOW if on else Style.INK, false, 1.0))
+		b.pressed.connect(func() -> void: on_pick.call(i))
+		row.add_child(b)
+
+
+func _build_drawer_body() -> void:
+	var focus := _focus_index(_drawer)
+	var scroll := _drawer_scroll.scroll_vertical
+	for c in _drawer_body.get_children():
+		_drawer_body.remove_child(c)
+		c.queue_free()
+	_reset_state()
+	if not _drawer_tabs.draw.is_connected(_draw_tab_rule):
+		_drawer_tabs.draw.connect(_draw_tab_rule)
+	var tabs := _drawer_tab_list()
+	drawer_tab = mini(drawer_tab, tabs.size() - 1)
+	_tab_row(_drawer_tabs, tabs, drawer_tab, false, func(i: int) -> void:
+		drawer_tab = i
+		_build_drawer_body()
+		_drawer_scroll.scroll_vertical = 0)
+	match tabs[drawer_tab][1]:
+		"handling": _build_handling(_drawer_body, true)
+		"controls": _build_controls(_drawer_body, true)
+		"sound": _build_sound(_drawer_body, true)
+		"skin": _build_skin(_drawer_body, true)
+		"room": _build_rules(_drawer_body, true)
+	_drawer_scroll.set_deferred("scroll_vertical", scroll)
+	_restore_focus.call_deferred(_drawer, focus)
+
+
+func _draw_tab_rule() -> void:
+	_drawer_tabs.draw_rect(Rect2(0, _drawer_tabs.size.y - 2, _drawer_tabs.size.x, 2), Style.INK)
 
 
 func _build_settings() -> void:
-	_heading("Settings")
-	_page.add_child(_segmented(SETTING_TABS, settings_tab, func(i):
+	_head("05", "Configuration", "Settings", "Saved on this computer. Everything except Cold Clear can also be changed mid-game with Tab, in a panel beside the board.")
+	var strip := HBoxContainer.new()
+	strip.add_theme_constant_override("separation", 0)
+	strip.draw.connect(func() -> void: strip.draw_rect(Rect2(0, strip.size.y - 2, strip.size.x, 2), Style.INK))
+	_tab_row(strip, SETTING_TABS, settings_tab, true, func(i: int) -> void:
 		settings_tab = i
-		_build()
-		_focus_first.call_deferred()))
-	var panel := PanelContainer.new()
-	_page.add_child(panel)
-	var body := VBoxContainer.new()
-	body.add_theme_constant_override("separation", 10)
-	panel.add_child(body)
-	match settings_tab:
-		0: _build_handling(body)
-		1: _build_controls(body)
-		2: _build_bot(body)
-		3: _build_sound_skin(body)
+		_build_page())
+	_page.add_child(strip)
+	match SETTING_TABS[settings_tab][1]:
+		"handling": _build_handling(_page, false)
+		"controls": _build_controls(_page, false)
+		"bot": _build_bot(_page)
+		"sound": _build_sound(_page, false)
+		"skin": _build_skin(_page, false)
 
 
-func _grid(parent: Control) -> GridContainer:
-	var g := GridContainer.new()
-	g.columns = 2 if narrow() else 3
-	g.add_theme_constant_override("h_separation", 18)
-	g.add_theme_constant_override("v_separation", 10)
-	parent.add_child(g)
-	return g
-
-
-func _row(g: GridContainer, label: String, control: Control, hint := "") -> void:
-	var l := Style.label(label, 16, Style.TEXT, 600)
-	l.custom_minimum_size.x = 120
-	g.add_child(l)
-	g.add_child(control)
-	if g.columns == 3:
-		g.add_child(Style.label(hint, 14, Style.MUTED, 400))
-
-
-func _stepper(lo: float, hi: float, value: float, step: float, on_change: Callable) -> Stepper:
+func _stepper(lo: float, hi: float, value: float, step: float, fmt: Callable, on_change: Callable) -> Stepper:
 	var s := Stepper.new()
 	s.lo = lo
 	s.hi = hi
 	s.step = step
-	var decimals := 0 if step >= 1.0 else (1 if step >= 0.1 else 2)
-	s.fmt = func(v: float) -> String: return ("%." + str(decimals) + "f") % v
+	s.fmt = fmt
 	s.set_value_no_signal(value)
 	s.value_changed.connect(on_change)
 	return s
 
 
-func _build_handling(body: Control) -> void:
-	var g := _grid(body)
-	_row(g, "DAS", _stepper(0, 500, app.cfg.das, 1, func(v): app.set_setting("das", v)), "ms before auto-shift")
-	_row(g, "ARR", _stepper(0, 100, app.cfg.arr, 1, func(v): app.set_setting("arr", v)), "ms per column, 0 is instant")
-	var sdf := _stepper(1, app.SDF_INSTANT, app.cfg.sdf, 1, func(v): app.set_setting("sdf", v))
+func _build_handling(body: Control, compact: bool) -> void:
+	var box := Box.new("Handling", false, compact)
+	var ms := func(v: float) -> String: return "%d ms" % int(v)
+	box.body.add_child(Kit.row("DAS", _stepper(0, 500, app.cfg.das, 1, ms, func(v: float) -> void: app.set_setting("das", v)),
+		"delay before auto-shift", compact))
+	box.body.add_child(Kit.row("ARR", _stepper(0, 100, app.cfg.arr, 1, func(v: float) -> String: return "instant" if v <= 0 else "%d ms" % int(v),
+		func(v: float) -> void: app.set_setting("arr", v)), "time per column while shifting", compact))
+	var sdf := _stepper(1, app.SDF_INSTANT, app.cfg.sdf, 1, func(v: float) -> String: return "instant" if v >= app.SDF_INSTANT else "%d×" % int(v),
+		func(v: float) -> void: app.set_setting("sdf", v))
 	sdf.ladder = app.SDF_STEPS
-	sdf.fmt = func(v: float) -> String: return "∞" if v >= app.SDF_INSTANT else "%d×" % int(v)
-	sdf.set_value_no_signal(app.cfg.sdf)
-	_row(g, "SDF", sdf, "soft drop speed")
-	_section("Pieces", body)
-	body.add_child(_segmented(RANDOMIZERS, int(app.cfg.randomizer), func(i): app.set_setting("randomizer", i)))
+	box.body.add_child(Kit.row("SDF", sdf, "soft drop speed", compact))
+	body.add_child(box)
+	var order := Box.new("Piece order", false, compact)
+	order.body.add_child(Kit.seg(RANDOMIZERS, int(app.cfg.randomizer), func(i: int) -> void:
+		app.set_setting("randomizer", i)
+		rebuild()))
+	order.body.add_child(Kit.gap(10))
+	order.body.add_child(Kit.muted("Applies from the next game."))
+	body.add_child(order)
 
 
-func _build_controls(body: Control) -> void:
-	var diagrams := BoxContainer.new()
-	diagrams.vertical = narrow()
-	diagrams.add_theme_constant_override("separation", 18)
-	body.add_child(diagrams)
+func _build_controls(body: Control, compact: bool) -> void:
 	var keyboard := InputDiagram.new(false)
 	var controller := InputDiagram.new(true)
-	keyboard.size_flags_stretch_ratio = 1.6
-	diagrams.add_child(keyboard)
-	diagrams.add_child(controller)
 	_diagrams = [keyboard, controller]
-	var g := GridContainer.new()
-	g.columns = 4
-	g.add_theme_constant_override("h_separation", 8)
-	g.add_theme_constant_override("v_separation", 8)
-	body.add_child(g)
-	for h in ["", "Keyboard", "Controller", ""]:
-		g.add_child(Style.label(h, 13, Style.MUTED, 700))
+	var kb_box := Box.new("Keyboard", false, compact)
+	kb_box.body.add_child(keyboard)
+	var pad_box := Box.new("Controller", false, compact)
+	pad_box.body.add_child(controller)
+	var legend := HFlowContainer.new()
+	legend.add_theme_constant_override("h_separation", 18)
+	legend.add_theme_constant_override("v_separation", 6)
 	for action in app.ACTION_ORDER:
+		var item := HBoxContainer.new()
+		item.add_theme_constant_override("separation", 7)
+		var sw := ColorRect.new()
+		sw.color = InputDiagram.ACTION_COLORS[action]
+		sw.custom_minimum_size = Vector2(12, 12)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		item.add_child(sw)
+		var l := Style.caps(app.ACTION_LABELS[action], 13, Style.INK, 600, 0.08)
+		item.add_child(l)
+		item.set_meta("action", action)
+		item.set_meta("label", l)
+		legend.add_child(item)
+		_legend.append(item)
+	var table := _bindings_table(compact)
+	var bindings := Box.new("Bindings", false, compact)
+	bindings.body.add_child(table)
+	var reset := Kit.btn("Reset to defaults", func() -> void:
+		app.default_bindings()
+		app.save_settings()
+		_refresh_binds(), "", true)
+	var bar_items: Array = [reset]
+	if not compact:
+		bar_items.append(Kit.muted("Click a binding and press a key or button to add it; up to four each."))
+	bindings.body.add_child(Kit.bar(bar_items))
+	if compact:
+		body.add_child(bindings)
+		body.add_child(kb_box)
+		body.add_child(pad_box)
+		body.add_child(legend)
+	else:
+		var row := BoxContainer.new()
+		row.vertical = narrow()
+		row.add_theme_constant_override("separation", 16)
+		kb_box.size_flags_stretch_ratio = 1.45
+		row.add_child(kb_box)
+		row.add_child(pad_box)
+		body.add_child(row)
+		body.add_child(legend)
+		body.add_child(bindings)
+	_refresh_binds()
+
+
+func _bindings_table(compact: bool) -> Control:
+	var table := VBoxContainer.new()
+	table.add_theme_constant_override("separation", 0)
+	var ratios := [0.5, 1.4, 1.0] if compact else [1.1, 1.4, 1.0, 0.4]
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	var titles := ["Action", "Keyboard", "Controller", ""]
+	for i in ratios.size():
+		var l := Style.caps(titles[i], 12, Style.MUTE, 600, 0.14)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.size_flags_stretch_ratio = ratios[i]
+		head.add_child(l)
+	var hm := MarginContainer.new()
+	hm.add_theme_constant_override("margin_left", 10)
+	hm.add_theme_constant_override("margin_bottom", 6)
+	hm.add_child(head)
+	hm.draw.connect(func() -> void: hm.draw_rect(Rect2(0, hm.size.y - 1, hm.size.x, 1), Style.INK))
+	table.add_child(hm)
+	for action in app.ACTION_ORDER:
+		var m := MarginContainer.new()
+		m.add_theme_constant_override("margin_left", 10)
+		m.add_theme_constant_override("margin_top", 6)
+		m.add_theme_constant_override("margin_bottom", 6)
+		m.mouse_filter = Control.MOUSE_FILTER_PASS
+		m.tooltip_text = app.ACTION_LABELS[action]
+		var last: bool = action == app.ACTION_ORDER[app.ACTION_ORDER.size() - 1]
+		m.draw.connect(func() -> void:
+			if not last:
+				m.draw_rect(Rect2(0, m.size.y - 1, m.size.x, 1), Style.HAIR))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		m.add_child(row)
 		var name_row := HBoxContainer.new()
 		name_row.add_theme_constant_override("separation", 10)
+		name_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_row.size_flags_stretch_ratio = ratios[0]
 		var icon := Control.new()
-		icon.custom_minimum_size = Vector2(28, 28)
+		icon.custom_minimum_size = Vector2(24, 24)
 		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		icon.draw.connect(func():
+		icon.draw.connect(func() -> void:
 			var r := Rect2(Vector2.ZERO, icon.size)
-			var col: Color = InputDiagram.ACTION_COLORS[action]
-			icon.draw_rect(r, Color(col, 0.18))
-			icon.draw_rect(r, col, false, 1.0)
-			Icons.action(icon, action, r, col))
+			icon.draw_rect(r, InputDiagram.ACTION_COLORS[action])
+			Icons.action(icon, action, r, Style.INK))
 		name_row.add_child(icon)
-		var l := Style.label(app.ACTION_LABELS[action], 16, Style.TEXT, 600)
-		l.custom_minimum_size.x = 110
-		name_row.add_child(l)
-		g.add_child(name_row)
-		for kind in ["key", "pad"]:
+		if not compact:
+			var l := Style.label(app.ACTION_LABELS[action], 15, Style.INK)
+			l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			name_row.add_child(l)
+		row.add_child(name_row)
+		for k in 2:
+			var kind := "key" if k == 0 else "pad"
 			var b := Button.new()
-			b.custom_minimum_size.x = 120 if narrow() else 200
-			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			b.clip_text = true
-			b.pressed.connect(func():
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.size_flags_stretch_ratio = ratios[1 + k]
+			b.focus_mode = Control.FOCUS_ALL
+			for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+				b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+			b.custom_minimum_size.y = 30
+			b.tooltip_text = "Click, then press a %s to add it" % ("key" if kind == "key" else "controller button")
+			var caps := HFlowContainer.new()
+			caps.add_theme_constant_override("h_separation", 4)
+			caps.add_theme_constant_override("v_separation", 4)
+			caps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			caps.set_anchors_preset(Control.PRESET_FULL_RECT)
+			caps.offset_left = 4
+			caps.offset_top = 3
+			caps.offset_right = -4
+			b.add_child(caps)
+			b.set_meta("caps", caps)
+			b.draw.connect(func() -> void:
+				var listening: bool = capture_action == action and capture_kind == kind
+				var r := Rect2(Vector2(0.5, 0.5), b.size - Vector2(1, 1))
+				if listening:
+					b.draw_rect(r, Style.YELLOW)
+					b.draw_rect(r, Style.INK, false, 1.0)
+				elif b.is_hovered() or b.has_focus():
+					for side in [[r.position, Vector2(r.end.x, r.position.y)], [Vector2(r.position.x, r.end.y), r.end],
+							[r.position, Vector2(r.position.x, r.end.y)], [Vector2(r.end.x, r.position.y), r.end]]:
+						b.draw_dashed_line(side[0], side[1], Style.INK, 1.0, 3.0))
+			b.pressed.connect(func() -> void:
 				capture_action = action
 				capture_kind = kind
 				_refresh_binds())
 			for sig in [b.mouse_entered, b.focus_entered]:
-				sig.connect(func(): _highlight(action))
+				sig.connect(func() -> void: _highlight(action))
 			for sig in [b.mouse_exited, b.focus_exited]:
-				sig.connect(func(): _highlight(capture_action))
-			g.add_child(b)
+				sig.connect(func() -> void: _highlight(capture_action))
+			row.add_child(b)
 			_bind_buttons[action + ":" + kind] = b
-		var c := Button.new()
-		c.text = "Clear"
-		c.add_theme_color_override("font_color", Style.MUTED)
-		c.pressed.connect(func():
-			InputMap.action_erase_events(action)
-			app.save_settings()
-			_refresh_binds())
-		g.add_child(c)
-	var reset := Button.new()
-	reset.text = "Reset to defaults"
-	reset.size_flags_horizontal = Control.SIZE_SHRINK_END
-	reset.pressed.connect(func():
-		app.default_bindings()
-		app.save_settings()
-		_refresh_binds())
-	body.add_child(reset)
-	_refresh_binds()
+		if not compact:
+			var clear := Kit.btn("Clear", func() -> void:
+				InputMap.action_erase_events(action)
+				app.save_settings()
+				_refresh_binds(), Kit.GHOST, true)
+			clear.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			clear.size_flags_stretch_ratio = ratios[3]
+			clear.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			row.add_child(clear)
+		m.mouse_entered.connect(func() -> void: _highlight(action))
+		m.mouse_exited.connect(func() -> void: _highlight(capture_action))
+		table.add_child(m)
+	return table
 
 
 func _highlight(action: String) -> void:
 	for d in _diagrams:
 		if is_instance_valid(d):
 			d.set_focus_action(action)
+	for item in _legend:
+		if is_instance_valid(item):
+			var on: bool = action == "" or item.get_meta("action") == action
+			(item.get_meta("label") as Label).add_theme_color_override("font_color", Style.INK if on else Style.MUTE)
 
 
 func _refresh_binds() -> void:
 	_highlight(capture_action)
+	for d in _diagrams:
+		if is_instance_valid(d):
+			d.queue_redraw()
 	for action in app.ACTION_ORDER:
 		for kind in ["key", "pad"]:
 			var key: String = action + ":" + kind
 			if not _bind_buttons.has(key):
 				return
-			var parts: Array[String] = []
-			for e in InputMap.action_get_events(action):
-				if app.is_pad(e) == (kind == "pad"):
-					parts.append(app.event_label(e))
 			var b: Button = _bind_buttons[key]
+			var caps: HFlowContainer = b.get_meta("caps")
+			for c in caps.get_children():
+				caps.remove_child(c)
+				c.queue_free()
 			if capture_action == action and capture_kind == kind:
-				b.text = "Press a %s" % ("button" if kind == "pad" else "key")
-				b.add_theme_color_override("font_color", Style.ACCENT)
+				var l := Style.label("press a %s…" % ("button" if kind == "pad" else "key"), 13, Style.INK, Style.SANS, 600)
+				caps.add_child(l)
 			else:
-				b.text = "   ".join(parts) if parts.size() > 0 else "—"
-				b.remove_theme_color_override("font_color")
+				var any := false
+				for e in InputMap.action_get_events(action):
+					if app.is_pad(e) == (kind == "pad"):
+						caps.add_child(Kit.keycap(app.event_label(e)))
+						any = true
+				if not any:
+					caps.add_child(Style.label("—", 14, Style.MUTE))
+			b.custom_minimum_size.y = maxf(30, caps.get_combined_minimum_size().y + 6)
+			b.queue_redraw()
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or capture_action == "":
+	if capture_action == "":
 		return
-	if event.is_action_pressed("menu"):
+	if event is InputEventKey and event.pressed and event.physical_keycode == KEY_ESCAPE:
 		capture_action = ""
 		_refresh_binds()
 		get_viewport().set_input_as_handled()
@@ -661,282 +785,593 @@ func _input(event: InputEvent) -> void:
 
 
 func _build_bot(body: Control) -> void:
-	var g := _grid(body)
-	var turn := CheckButton.new()
-	turn.text = "Turn-based"
-	turn.button_pressed = app.cfg.bot_turn_based
-	var pps := _stepper(0.2, 10, app.cfg.bot_pps, 0.1, func(v): app.set_setting("bot_pps", v))
-	pps.disabled = app.cfg.bot_turn_based
-	turn.toggled.connect(func(on):
-		app.set_setting("bot_turn_based", on)
-		pps.disabled = on)
-	_row(g, "Pace", turn, "one piece for each of yours")
-	_row(g, "Speed", pps, "pieces per second when not turn-based")
-	_row(g, "Think", _stepper(0, 5000, app.cfg.bot_think, 50, func(v): app.set_setting("bot_think", v)), "ms pause before each move")
-	_section("Engine", body)
-	var g2 := _grid(body)
-	var current: Dictionary = app.game.get_bot_params()
+	var pace := Box.new("Pace")
+	pace.body.add_child(Kit.row("Pace", Kit.seg(["Turn-based", "Real-time"], 0 if app.cfg.bot_turn_based else 1, func(i: int) -> void:
+		app.set_setting("bot_turn_based", i == 0)
+		rebuild()), "turn-based: one piece for each of yours"))
+	pace.body.add_child(Kit.row("Speed", _stepper(0.2, 10, app.cfg.bot_pps, 0.1, func(v: float) -> String: return "%.1f pps" % v,
+		func(v: float) -> void: app.set_setting("bot_pps", v)), "when real-time"))
+	pace.body.add_child(Kit.row("Think", _stepper(0, 5000, app.cfg.bot_think, 50, func(v: float) -> String: return "%d ms" % int(v),
+		func(v: float) -> void: app.set_setting("bot_think", v)), "pause before each move"))
+	body.add_child(pace)
+	var engine := Box.new("Engine weights")
+	var current_params: Dictionary = app.game.get_bot_params()
 	for p in app.BOT_PARAMS:
 		var key: String = p[0]
-		var s := _stepper(p[2], p[3], current[key], p[4], func(v): app.set_bot_param(key, v))
+		var step: float = p[4]
+		var decimals := 0 if step >= 1.0 else (1 if step >= 0.1 else 2)
+		var fmt := func(v: float) -> String: return ("%." + str(decimals) + "f") % v
+		if key == "node_limit":
+			var cap := "1M" if RiceltrisGame.bot_external() else "3M"
+			fmt = func(v: float) -> String: return cap + " (max)" if v <= 0 else ("%dk" % int(v / 1000))
+		var s := _stepper(p[2], p[3], current_params[key], step, fmt, func(v: float) -> void: app.set_bot_param(key, v))
 		if key == "node_limit":
 			s.ladder = NODE_LADDER
-			var cap := "1M" if RiceltrisGame.bot_external() else "3M"
-			s.fmt = func(v: float) -> String: return cap + " (max)" if v <= 0 else ("%dk" % int(v / 1000))
-			s.set_value_no_signal(current[key])
 		_bot_steppers[key] = s
-		_row(g2, p[1], s, p[5])
-	var reset := Button.new()
-	reset.text = "Reset engine"
-	reset.size_flags_horizontal = Control.SIZE_SHRINK_END
-	reset.pressed.connect(func():
+		engine.body.add_child(Kit.row(p[1], s, p[5]))
+	engine.body.add_child(Kit.bar([Kit.btn("Reset engine", func() -> void:
 		app.reset_bot_params()
 		var defaults: Dictionary = app.game.get_bot_params()
 		for key in _bot_steppers:
-			_bot_steppers[key].set_value_no_signal(defaults[key]))
-	body.add_child(reset)
+			_bot_steppers[key].set_value_no_signal(defaults[key]), "", true)]))
+	body.add_child(engine)
 
 
-func _build_sound_skin(body: Control) -> void:
-	var g := _grid(body)
-	_row(g, "Volume", _stepper(0, 100, app.cfg.volume, 5, func(v):
-		app.set_setting("volume", v)
-		app.play_cue("rotate", 0)), "0 mutes")
-	var voices := []
-	for v in RiceltrisGame.sound_voices():
-		voices.append([v, "" if v == "Classic" else "voice:" + v])
-	_row(g, "Sounds", _choice(voices, app.SOUND_DIR, true, "sound_pack", func():
+func _build_sound(body: Control, compact: bool) -> void:
+	var box := Box.new("Sound", false, compact)
+	box.body.add_child(Kit.row("Volume", _stepper(0, 100, app.cfg.volume, 5, func(v: float) -> String: return "muted" if v <= 0 else "%d%%" % int(v),
+		func(v: float) -> void:
+			app.set_setting("volume", v)
+			app.play_cue("rotate", 0)), "", compact))
+	var voices := Array(RiceltrisGame.sound_voices())
+	var pack: String = app.cfg.sound_pack
+	var voice_now := -1
+	if pack == "":
+		voice_now = voices.find("Classic")
+	elif pack.begins_with("voice:"):
+		voice_now = voices.find(pack.trim_prefix("voice:"))
+	box.body.add_child(Kit.row("Voice", Kit.seg(voices, voice_now, func(i: int) -> void:
+		app.set_setting("sound_pack", "" if voices[i] == "Classic" else "voice:" + voices[i])
 		app.load_sound_pack()
-		app.play_cue("line_clear", 4)), "or your own pack: harddrop.ogg, ...")
-	_skin_grid(body)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	body.add_child(row)
-	for pair in [["skin", app.SKIN_DIR], ["sounds", app.SOUND_DIR]]:
-		var b := Button.new()
-		if OS.has_feature("web"):
-			b.text = "Import %s" % pair[0]
-			b.pressed.connect(func(): app.web_import(pair[0]))
-		else:
-			b.text = "Open %s folder" % pair[0]
-			b.pressed.connect(func():
-				DirAccess.make_dir_recursive_absolute(pair[1])
-				OS.shell_open(ProjectSettings.globalize_path(pair[1])))
-		row.add_child(b)
+		app.play_cue("line_clear", 4)
+		rebuild()), "built-in synthesized sounds", compact))
+	var packs := ["None"]
+	if DirAccess.dir_exists_absolute(app.SOUND_DIR):
+		packs.append_array(Array(DirAccess.get_directories_at(app.SOUND_DIR)))
+	var pack_now := packs.find(pack) if voice_now < 0 else 0
+	box.body.add_child(Kit.row("Pack", Kit.seg(packs, pack_now, func(i: int) -> void:
+		app.set_setting("sound_pack", "" if i == 0 else packs[i])
+		app.load_sound_pack()
+		app.play_cue("line_clear", 4)
+		rebuild()), "a folder of files named like TETR.IO PLUS packs: harddrop.ogg, clearquad.wav…", compact))
+	box.body.add_child(Kit.bar([_folder_button("sounds", app.SOUND_DIR)]))
+	body.add_child(box)
 
 
-func _skin_grid(body: Control) -> void:
-	_section("Skin", body)
+func _folder_button(kind: String, dir: String) -> Button:
+	if OS.has_feature("web"):
+		return Kit.btn("Import %s" % kind, func() -> void: app.web_import(kind), "", true)
+	return Kit.btn("Open %s folder" % kind, func() -> void:
+		DirAccess.make_dir_recursive_absolute(dir)
+		OS.shell_open(ProjectSettings.globalize_path(dir)), "", true)
+
+
+func _build_skin(body: Control, compact: bool) -> void:
+	var box := Box.new("Skin", false, compact)
 	var grid := GridContainer.new()
-	grid.columns = 2 if narrow() else 4
-	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 10)
-	body.add_child(grid)
+	var w := drawer_width() - 80 if compact else content_width() - 44
+	grid.columns = clampi(int((w + 12) / 192.0), 2, 5)
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
 	for value in app.skin_choices():
 		grid.add_child(_skin_card(value, app.skin_data(value), value == app.cfg.skin))
+	box.body.add_child(grid)
+	box.body.add_child(Kit.bar([_folder_button("skin" if OS.has_feature("web") else "skins", app.SKIN_DIR),
+		Kit.muted("Jstris (9:1) or TETR.IO legacy (372×30) strips")]))
+	body.add_child(box)
 
 
 func _skin_card(value: String, d: Dictionary, selected: bool) -> Button:
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(0, 128)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var normal := Style.box(Style.RAISED, Style.ACCENT if selected else Style.LINE, 2 if selected else 1)
-	var hover := Style.box(Style.RAISED.lightened(0.06), Style.ACCENT if selected else Style.MUTED, 2 if selected else 1)
-	b.add_theme_stylebox_override("normal", normal)
-	b.add_theme_stylebox_override("hover", hover)
-	b.add_theme_stylebox_override("pressed", hover)
-	b.add_theme_stylebox_override("focus", Style.box(Color(0, 0, 0, 0), Style.TEXT, 2))
+	b.custom_minimum_size = Vector2(150, 0)
+	b.focus_mode = Control.FOCUS_ALL
+	for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+		b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	b.tooltip_text = d.get("error", "")
-	b.pressed.connect(func():
+	b.resized.connect(func() -> void:
+		var h := roundf(b.size.x * 150.0 / 360.0) + 30
+		if absf(b.custom_minimum_size.y - h) > 0.5:
+			b.custom_minimum_size.y = h)
+	b.pressed.connect(func() -> void:
 		app.set_setting("skin", value)
 		app.load_skin()
-		var scroll := _scroll.scroll_vertical
-		_build()
-		_scroll.set_deferred("scroll_vertical", scroll))
-	var preview := Control.new()
-	preview.set_anchors_preset(Control.PRESET_FULL_RECT)
-	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	preview.draw.connect(func():
+		rebuild())
+	b.draw.connect(func() -> void:
+		var w := b.size.x
+		var ph := b.size.y - 30
+		b.draw_rect(Rect2(0, 0, w, ph), Style.INK_2)
+		b.draw_rect(Rect2(0.5, 0.5, w - 1, b.size.y - 1), Style.INK_3, false, 1.0)
 		if d.has("error"):
-			preview.draw_string(Style.font(500), Vector2(14, 40), "Unreadable", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Style.BAD)
+			Style.text(b, Vector2(14, 34), "Unreadable", 14, Style.BAD, Style.SANS, 600)
 		else:
-			var cell := floorf(minf(22.0, (preview.size.x - 28) / 9.0))
-			Blocks.piece(preview, 6, Vector2(14, 14), cell, d.style, d.colors, false, d.tex, d.src)
-			Blocks.draw(preview, Rect2(Vector2(14 + 5 * cell, 14 + cell), Vector2(cell, cell)), 6, d.style, d.colors, true, false, d.tex, d.src)
+			var k := w / 360.0
+			var cell := 30 * k
+			Blocks.piece(b, 6, Vector2(20, 22) * k, cell, d.style, d.colors, false, d.tex, d.src)
+			for g in [5, 6]:
+				Blocks.draw(b, Rect2(Vector2(20 * k + g * cell, 22 * k + cell), Vector2(cell, cell)), 6, d.style, d.colors, true, false, d.tex, d.src)
 			for i in 8:
-				var k := i + 1 if i < 7 else 8
-				Blocks.draw(preview, Rect2(Vector2(14 + i * cell, 22 + 2 * cell), Vector2(cell, cell)) , k, d.style, d.colors, false, false, d.tex, d.src)
-		preview.draw_string(Style.font(700), Vector2(14, preview.size.y - 14), d.get("name", value), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Style.TEXT)
+				Blocks.draw(b, Rect2(Vector2((20 + i * 40) * k, 100 * k), Vector2(36, 36) * k), i + 1, d.style, d.colors, false, false, d.tex, d.src)
+		var strip := Rect2(0, ph, w, 30)
+		b.draw_rect(strip, Style.YELLOW if selected else Style.PAPER_3)
+		b.draw_rect(Rect2(0, ph, w, 1), Style.HAIR)
+		Style.text(b, Vector2(10, ph + 15 + Style.baseline(14, Style.DISPLAY, 600)), str(d.get("name", value)).to_upper(), 14, Style.INK,
+			Style.DISPLAY, 600, 0.08)
 		if selected:
-			preview.draw_string(Style.font(700), Vector2(0, preview.size.y - 14), "IN USE", HORIZONTAL_ALIGNMENT_RIGHT, preview.size.x - 14, 12, Style.ACCENT))
-	b.add_child(preview)
+			Style.text(b, Vector2(0, ph + 15 + Style.baseline(11, Style.MONO, 600)), "■ IN USE", 11, Style.INK, Style.MONO, 600, 0.0,
+				HORIZONTAL_ALIGNMENT_RIGHT, w - 10)
+			b.draw_rect(Rect2(-1.5, -1.5, w + 3, b.size.y + 3), Style.YELLOW, false, 3.0)
+		elif b.is_hovered() or b.has_focus():
+			b.draw_rect(Rect2(-3, -3, w + 6, b.size.y + 6), Style.INK, false, 2.0))
 	return b
 
 
-func _choice(builtins: Array, dir: String, dirs: bool, key: String, on_change: Callable) -> OptionButton:
-	var o := OptionButton.new()
-	o.custom_minimum_size.x = 150
-	var values: Array = []
-	var refresh := func():
-		o.clear()
-		values.clear()
-		for b in builtins:
-			o.add_item(b[0])
-			values.append(b[1])
-			if b[1] == app.cfg[key]:
-				o.select(o.item_count - 1)
-		var names := PackedStringArray()
-		if DirAccess.dir_exists_absolute(dir):
-			names = DirAccess.get_directories_at(dir) if dirs else DirAccess.get_files_at(dir)
-		for n in names:
-			if dirs or n.get_extension().to_lower() in ["png", "jpg", "jpeg", "webp"]:
-				o.add_item(n)
-				values.append(n)
-				if n == app.cfg[key]:
-					o.select(o.item_count - 1)
-	refresh.call()
-	o.pressed.connect(refresh)
-	o.item_selected.connect(func(i):
-		app.set_setting(key, values[i])
-		on_change.call())
-	return o
+func _build_replays() -> void:
+	_head("03", "Archive", "Replays", "Every finished round is kept on this computer, the latest %d. Watch with ← → to seek, ↑ ↓ for speed, Space to pause." % app.REPLAY_KEEP)
+	var box := Box.new("Saved rounds")
+	var entries: Array = app.replay_entries()
+	if entries.is_empty():
+		box.body.add_child(Kit.muted("Nothing yet. Finish a round and it is saved here.", 15))
+	else:
+		var head := HBoxContainer.new()
+		head.add_theme_constant_override("separation", 12)
+		for t in [["Mode", 1.2], ["Result", 1.4], ["When", 1.0], ["", 1.4]]:
+			var l := Style.caps(t[0], 12, Style.MUTE, 600, 0.14)
+			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l.size_flags_stretch_ratio = t[1]
+			head.add_child(l)
+		var hm := MarginContainer.new()
+		hm.add_theme_constant_override("margin_left", 10)
+		hm.add_theme_constant_override("margin_bottom", 6)
+		hm.add_child(head)
+		hm.draw.connect(func() -> void: hm.draw_rect(Rect2(0, hm.size.y - 1, hm.size.x, 1), Style.INK))
+		box.body.add_child(hm)
+		for i in entries.size():
+			var e: Dictionary = entries[i]
+			var m := MarginContainer.new()
+			m.add_theme_constant_override("margin_left", 10)
+			m.add_theme_constant_override("margin_top", 6)
+			m.add_theme_constant_override("margin_bottom", 6)
+			var last := i == entries.size() - 1
+			m.draw.connect(func() -> void:
+				if not last:
+					m.draw_rect(Rect2(0, m.size.y - 1, m.size.x, 1), Style.HAIR))
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 12)
+			m.add_child(row)
+			var cells: Array[Label] = [Style.caps(e.info.mode, 16, Style.INK, 600, 0.06), Style.label(e.info.result, 14, Style.INK, Style.MONO, 600),
+				Style.label(app.ago(e.info.date), 14, Style.MUTE)]
+			var ratios := [1.2, 1.4, 1.0]
+			for k in 3:
+				cells[k].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				cells[k].size_flags_stretch_ratio = ratios[k]
+				cells[k].size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				cells[k].clip_text = true
+				row.add_child(cells[k])
+			var actions := HBoxContainer.new()
+			actions.alignment = BoxContainer.ALIGNMENT_END
+			actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			actions.size_flags_stretch_ratio = 1.4
+			actions.add_theme_constant_override("separation", 6)
+			actions.add_child(Kit.btn("Watch", func() -> void: app.watch_replay(e.text), "", true))
+			if OS.has_feature("web"):
+				actions.add_child(Kit.btn("Save", func() -> void: app.download_replay(e.file, e.text), Kit.GHOST, true))
+			actions.add_child(Kit.btn("Delete", func() -> void:
+				app.delete_replay(e.file)
+				rebuild(), Kit.DANGER, true))
+			row.add_child(actions)
+			box.body.add_child(m)
+	if not OS.has_feature("web"):
+		box.body.add_child(Kit.bar([_folder_button("replays", app.REPLAY_DIR)]))
+	_page.add_child(box)
 
 
 func _build_scoring() -> void:
 	var sc: Dictionary = RiceltrisGame.scoring()
-	_heading("Scoring", "Lines sent to your opponent. Attacks first cancel garbage waiting on your own board; the rest is sent.")
+	_head("04", "Reference", "Scoring", "Lines sent to your opponent. Attacks cancel garbage waiting on your own board first; whatever is left is sent.")
 	var cols := BoxContainer.new()
 	cols.vertical = narrow()
 	cols.add_theme_constant_override("separation", 16)
 	_page.add_child(cols)
-	var clears := PanelContainer.new()
-	clears.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cols.add_child(clears)
-	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 6)
-	clears.add_child(cv)
-	cv.add_child(Style.label("CLEARS", 13, Style.MUTED, 700))
-	for row in sc.rows:
+	var clears := Box.new("Clears")
+	clears.body.add_child(_score_head())
+	for i in sc.rows.size():
+		var row: Array = sc.rows[i]
 		var name: String = row[0]
-		var tint := Style.PIECES[6] if name.begins_with("T-Spin") else (Style.PIECES[1] if name == "Quad" else (Style.PIECES[5] if name.begins_with("Other") else Style.TEXT))
-		cv.add_child(_score_row(name, int(row[1]), tint))
+		var tint: Color = Style.INK
+		if name.begins_with("T-Spin"):
+			tint = app.skin_colors[6]
+		elif name == "Quad":
+			tint = app.skin_colors[1]
+		elif name.begins_with("Other"):
+			tint = app.skin_colors[5]
+		clears.body.add_child(_score_row(name, "", int(row[1]), tint, i == sc.rows.size() - 1))
+	cols.add_child(clears)
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 16)
 	cols.add_child(right)
-	var bonus := PanelContainer.new()
+	var bonus := Box.new("Bonuses")
+	bonus.body.add_child(_score_row("Back-to-back", "quads or spins in a row", int(sc.b2b), Color(0, 0, 0, 0), false, "+"))
+	bonus.body.add_child(_score_row("All clear", "empty the board", int(sc.all_clear), Color(0, 0, 0, 0), true, "+"))
 	right.add_child(bonus)
-	var bv := VBoxContainer.new()
-	bv.add_theme_constant_override("separation", 6)
-	bonus.add_child(bv)
-	bv.add_child(Style.label("BONUSES", 13, Style.MUTED, 700))
-	bv.add_child(_score_row("Back-to-back (quad or spin in a row)", int(sc.b2b), Style.ACCENT, "+"))
-	bv.add_child(_score_row("All clear", int(sc.all_clear), Style.PIECES[6], "+"))
-	var combo := PanelContainer.new()
-	right.add_child(combo)
-	var kv := VBoxContainer.new()
-	kv.add_theme_constant_override("separation", 6)
-	combo.add_child(kv)
-	kv.add_child(Style.label("COMBO BONUS", 13, Style.MUTED, 700))
+	var combo := Box.new("Combo bonus")
 	var table: PackedInt32Array = sc.combo
-	var bars := HBoxContainer.new()
-	bars.add_theme_constant_override("separation", 4)
-	kv.add_child(bars)
 	var top := 1
 	for v in table:
 		top = maxi(top, v)
-	for i in table.size():
-		var col := VBoxContainer.new()
-		col.add_theme_constant_override("separation", 4)
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var bar := Control.new()
-		bar.custom_minimum_size = Vector2(18, 70)
-		var v: int = table[i]
-		bar.draw.connect(func():
-			var h := bar.size.y * float(v) / top
-			bar.draw_rect(Rect2(0, bar.size.y - h, bar.size.x, h), Style.PIECES[3])
-			bar.draw_string(Style.font(700), Vector2(0, bar.size.y - h - 4), "+%d" % v, HORIZONTAL_ALIGNMENT_CENTER, bar.size.x, 12, Style.TEXT))
-		col.add_child(bar)
-		var l := Style.label(str(i) + ("+" if i == table.size() - 1 else ""), 12, Style.MUTED, 600)
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		col.add_child(l)
-		bars.add_child(col)
-	kv.add_child(Style.label("combo count: clears in a row, counted from 0", 13, Style.MUTED, 400))
+	var chart := Control.new()
+	chart.custom_minimum_size.y = 160
+	chart.draw.connect(func() -> void:
+		var n := table.size()
+		var gap := 4.0
+		var w := (chart.size.x - gap * (n - 1)) / n
+		for i in n:
+			var v: int = table[i]
+			var x := i * (w + gap)
+			var h := 110.0 * v / top
+			var bottom := chart.size.y - 18
+			var hot := v >= top
+			if v > 0:
+				chart.draw_rect(Rect2(x, bottom - h, w, h), Style.YELLOW if hot else Style.INK)
+				if hot:
+					chart.draw_rect(Rect2(x + 0.5, bottom - h + 0.5, w - 1, h - 1), Style.INK, false, 1.0)
+				Style.text(chart, Vector2(x, bottom - h - 5), "+%d" % v, 12, Style.INK, Style.MONO, 700, 0.0, HORIZONTAL_ALIGNMENT_CENTER, w)
+			Style.text(chart, Vector2(x, chart.size.y - 2), str(i) + ("+" if i == n - 1 else ""), 11, Style.MUTE, Style.MONO, 600, 0.0,
+				HORIZONTAL_ALIGNMENT_CENTER, w))
+	combo.body.add_child(chart)
+	combo.body.add_child(Kit.gap(10))
+	combo.body.add_child(Kit.muted("Extra lines by combo count: consecutive pieces that each clear at least one line."))
+	right.add_child(combo)
 
 
-func _score_row(name: String, lines: int, tint: Color, prefix := "") -> Control:
+func _score_head() -> Control:
 	var row := HBoxContainer.new()
-	var swatch := ColorRect.new()
-	swatch.color = tint
-	swatch.custom_minimum_size = Vector2(4, 22)
-	row.add_child(swatch)
-	var gap := Control.new()
-	gap.custom_minimum_size.x = 8
-	row.add_child(gap)
-	var l := Style.label(name, 16, Style.TEXT, 500)
-	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(l)
-	var v := Style.label("%s%d" % [prefix, lines], 18, Style.ACCENT if lines > 0 else Style.MUTED, 700)
-	v.custom_minimum_size.x = 40
-	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var a := Style.caps("Clear", 12, Style.MUTE, 600, 0.14)
+	a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(a)
+	row.add_child(Style.caps("Lines", 12, Style.MUTE, 600, 0.14))
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_left", 10)
+	m.add_theme_constant_override("margin_right", 10)
+	m.add_theme_constant_override("margin_bottom", 6)
+	m.add_child(row)
+	m.draw.connect(func() -> void: m.draw_rect(Rect2(0, m.size.y - 1, m.size.x, 1), Style.INK))
+	return m
+
+
+func _score_row(name: String, sub: String, lines: int, tint: Color, last: bool, prefix := "") -> Control:
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_left", 10)
+	m.add_theme_constant_override("margin_right", 10)
+	m.add_theme_constant_override("margin_top", 7)
+	m.add_theme_constant_override("margin_bottom", 7)
+	m.draw.connect(func() -> void:
+		if not last:
+			m.draw_rect(Rect2(0, m.size.y - 1, m.size.x, 1), Style.HAIR))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	m.add_child(row)
+	if tint.a > 0:
+		var sw := ColorRect.new()
+		sw.color = tint
+		sw.custom_minimum_size = Vector2(10, 10)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(sw)
+	var text := VBoxContainer.new()
+	text.add_theme_constant_override("separation", 0)
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.add_child(Style.label(name, 15))
+	if sub != "":
+		text.add_child(Style.label(sub, 13, Style.MUTE))
+	row.add_child(text)
+	var v := Style.label("%s%d" % [prefix, lines], 15, Style.INK if lines > 0 else Style.HAIR, Style.MONO, 700)
+	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(v)
-	return row
+	return m
 
 
 func _build_about() -> void:
 	var a: Dictionary = RiceltrisGame.about()
-	_heading("About", "%s %s is a competitive falling-block puzzle game for the browser, the desktop and the terminal." % [a.name, a.version])
-	_section("Opponent")
-	_page.add_child(_credit_card(a.bot, true))
-	_section("Built with")
+	_head("06", "Credits", "About", "A falling-block puzzle game for the desktop, the browser and the terminal. Rules, replays and netcode live in one Rust core; this window is a Godot shell around it, with no server behind it.")
+	var opp := Box.new("Opponent", true)
+	var line := HFlowContainer.new()
+	line.add_theme_constant_override("h_separation", 24)
+	var bot := LinkButton.new()
+	bot.text = str(a.bot.name).to_upper()
+	bot.underline = LinkButton.UNDERLINE_MODE_NEVER
+	bot.add_theme_font_override("font", Style.font(Style.DISPLAY, 700))
+	bot.add_theme_font_size_override("font_size", 44)
+	bot.add_theme_color_override("font_color", Color.WHITE)
+	bot.add_theme_color_override("font_hover_color", Style.YELLOW)
+	bot.add_theme_color_override("font_focus_color", Color.WHITE)
+	bot.pressed.connect(func() -> void: OS.shell_open(a.bot.url))
+	line.add_child(bot)
+	var info := Style.label("%s · by %s · %s" % [a.bot.role, a.bot.author, a.bot.license], 15, Color("a9abb2"))
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(info)
+	opp.body.add_child(line)
+	_page.add_child(opp)
+	_page.add_child(Kit.h2("Built with"))
+	var frame := PanelContainer.new()
+	frame.add_theme_stylebox_override("panel", Style.box(Style.HAIR, Style.HAIR, 0, Vector2(1, 1)))
 	var grid := GridContainer.new()
-	grid.columns = 1 if narrow() else 2
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 12)
-	_page.add_child(grid)
+	grid.columns = clampi(int(content_width() / 250.0), 1, 4)
+	grid.add_theme_constant_override("h_separation", 1)
+	grid.add_theme_constant_override("v_separation", 1)
+	frame.add_child(grid)
 	for c in a.libraries:
-		grid.add_child(_credit_card(c, false))
-	_section("Languages")
-	var langs := HBoxContainer.new()
-	langs.add_theme_constant_override("separation", 8)
+		grid.add_child(_credit(c))
+	_page.add_child(frame)
+	_page.add_child(Kit.h2("Languages"))
+	var langs := HFlowContainer.new()
+	langs.add_theme_constant_override("h_separation", 10)
 	for l in a.languages:
-		var chip := PanelContainer.new()
-		chip.add_theme_stylebox_override("panel", Style.box(Style.RAISED, Style.LINE, 1, Vector2(14, 6)))
-		chip.add_child(Style.label(l, 15, Style.TEXT, 600))
-		langs.add_child(chip)
+		langs.add_child(Kit.tag(l, 14))
 	_page.add_child(langs)
-	_section("License")
-	var lic := LinkButton.new()
-	lic.text = "%s licensed, source on GitHub" % a.license
-	lic.add_theme_font_override("font", Style.font(500))
-	lic.pressed.connect(func(): OS.shell_open(a.repository))
+	_page.add_child(Kit.h2("License"))
+	var lic := HFlowContainer.new()
+	lic.add_child(Style.label("%s. Source: " % a.license, 15))
+	var link := LinkButton.new()
+	link.text = a.repository
+	link.underline = LinkButton.UNDERLINE_MODE_ALWAYS
+	link.pressed.connect(func() -> void: OS.shell_open(a.repository))
+	lic.add_child(link)
+	lic.add_child(Style.label(" · v%s" % a.version, 15))
 	_page.add_child(lic)
 
 
-func _credit_card(c: Dictionary, big: bool) -> Control:
+func _credit(c: Dictionary) -> Control:
 	var p := PanelContainer.new()
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	p.add_theme_stylebox_override("panel", Style.box(Style.RAISED, Style.ACCENT if big else Style.LINE, 1, Vector2(18, 14)))
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 4)
-	p.add_child(vb)
-	var top := HBoxContainer.new()
+	p.add_theme_stylebox_override("panel", Style.box(Style.PAPER_3, Style.PAPER_3, 0, Vector2(14, 12)))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 2)
+	p.add_child(v)
 	var name := LinkButton.new()
-	name.text = c.name
+	name.text = str(c.name).to_upper()
 	name.underline = LinkButton.UNDERLINE_MODE_ON_HOVER
-	name.add_theme_font_override("font", Style.font(700))
-	name.add_theme_font_size_override("font_size", 22 if big else 17)
-	name.add_theme_color_override("font_color", Style.TEXT)
-	name.add_theme_color_override("font_hover_color", Style.ACCENT)
-	name.pressed.connect(func(): OS.shell_open(c.url))
-	top.add_child(name)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(spacer)
-	top.add_child(Style.label(c.license, 13, Style.ACCENT, 600))
-	vb.add_child(top)
-	vb.add_child(Style.label("by " + c.author, 14, Style.MUTED, 500))
-	var role := Style.label(c.role, 15, Style.TEXT, 400)
+	name.add_theme_font_override("font", Style.font(Style.DISPLAY, 700, Style.em(18, 0.04)))
+	name.add_theme_font_size_override("font_size", 18)
+	name.pressed.connect(func() -> void: OS.shell_open(c.url))
+	v.add_child(name)
+	var role := Style.label("%s · by %s" % [c.role, c.author], 13, Style.MUTE)
 	role.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vb.add_child(role)
+	role.custom_minimum_size.x = 200
+	v.add_child(role)
+	v.add_child(Style.label(c.license, 11, Style.MUTE, Style.MONO, 500))
 	return p
+
+
+func _code_row(code: String) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var c := Kit.code(code)
+	c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(c)
+	var copy: Button
+	copy = Kit.btn("Copy", func() -> void:
+		DisplayServer.clipboard_set(code)
+		copy.text = "COPIED")
+	row.add_child(copy)
+	return row
+
+
+func _paste(placeholder: String, action: String, on_submit: Callable) -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	var field := LineEdit.new()
+	field.placeholder_text = placeholder
+	field.text = _lan_input
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.text_changed.connect(func(t: String) -> void: _lan_input = t)
+	v.add_child(field)
+	var submit := func() -> void:
+		var code := field.text.strip_edges()
+		if code != "":
+			on_submit.call(code)
+			_lan_input = ""
+			rebuild()
+	field.text_submitted.connect(func(_t: String) -> void: submit.call())
+	v.add_child(Kit.bar([Kit.btn(action, submit, Kit.PRIMARY)]))
+	return v
+
+
+func _text_field(value: String, placeholder: String, on_change: Callable) -> LineEdit:
+	var field := LineEdit.new()
+	field.text = value
+	field.placeholder_text = placeholder
+	field.custom_minimum_size.x = 224
+	field.text_changed.connect(on_change)
+	return field
+
+
+func _step(n: int, text: String) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var badge := PanelContainer.new()
+	badge.add_theme_stylebox_override("panel", Style.box(Style.INK, Style.INK, 0, Vector2(7, 1)))
+	badge.add_child(Style.label(str(n), 12, Style.YELLOW, Style.MONO, 700))
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(badge)
+	row.add_child(Style.label(text, 15, Style.INK, Style.SANS, 600))
+	return row
+
+
+func _build_rules(body: Control, compact: bool) -> void:
+	var r: Dictionary = app.game.net_rules()
+	var o: Dictionary = app.game.net_room_options()
+	var bags: Array = o.bags
+	var garbage: Array = o.garbage
+	var damage: Array = o.damage
+	var maps: Array = o.maps
+	var bag_i := bags.find_custom(func(b: Dictionary) -> bool: return b.id == r.randomizer)
+	var garbage_i := garbage.find_custom(func(g: Dictionary) -> bool: return g.id == r.garbage)
+	var map_i := maps.find_custom(func(m: Dictionary) -> bool: return m.name == r.map_name)
+	var live: bool = r.live
+	var box := Box.new("Rules · from the next round" if live else "Rules", false, compact)
+	if not r.editable:
+		var value := func(t: String) -> Label: return Style.label(t, 15, Style.INK, Style.SANS, 600)
+		box.body.add_child(Kit.row("Passthrough", value.call("Zero" if int(app.net.get("passthrough", 0)) == RiceltrisGame.PASSTHROUGH_ZERO else "Full"), "", compact))
+		box.body.add_child(Kit.row("Piece bag", value.call(bags[bag_i].name if bag_i >= 0 else str(r.randomizer)), "", compact))
+		box.body.add_child(Kit.row("Damage", value.call("%d%%" % r.attack_percent), "", compact))
+		box.body.add_child(Kit.row("Garbage", value.call(garbage[garbage_i].name if garbage_i >= 0 else str(r.garbage)), "", compact))
+		box.body.add_child(Kit.row("Map", value.call(r.map_name), "", compact))
+		box.body.add_child(Kit.gap(8))
+		box.body.add_child(Kit.muted("Only the host can change these.", 14))
+		body.add_child(box)
+		return
+	var change := func(key: String, v: Variant) -> void:
+		var next := {"randomizer": r.randomizer, "attack_percent": r.attack_percent, "garbage": r.garbage, "map": r.map}
+		next[key] = v
+		_rules_error = app.game.net_set_rules(next.randomizer, next.attack_percent, next.garbage, next.map)
+		rebuild()
+	if r.map != _map_seen:
+		_map_seen = r.map
+		_map_draft = r.map
+	box.body.add_child(Kit.row("Piece bag", Kit.seg(bags.map(func(b: Dictionary) -> String: return b.name), bag_i,
+		func(i: int) -> void: change.call("randomizer", bags[i].id)), "", compact))
+	var dmg := _stepper(0, damage.size() - 1, maxi(0, damage.find(int(r.attack_percent))), 1,
+		func(v: float) -> String: return "%d%%" % damage[int(v)], func(v: float) -> void: change.call("attack_percent", damage[int(v)]))
+	box.body.add_child(Kit.row("Damage", dmg, "lines sent per attack", compact))
+	box.body.add_child(Kit.row("Garbage", Kit.seg(garbage.map(func(g: Dictionary) -> String: return g.name), garbage_i,
+		func(i: int) -> void: change.call("garbage", garbage[i].id)), garbage[garbage_i].about if garbage_i >= 0 else "", compact))
+	var map := _stepper(-1 if map_i < 0 else 0, maps.size() - 1, map_i, 1,
+		func(v: float) -> String: return "Custom" if v < 0 else str(maps[int(v)].name),
+		func(v: float) -> void:
+			if v >= 0:
+				_map_draft = maps[int(v)].text
+				change.call("map", maps[int(v)].text))
+	map.custom_minimum_size.x = 210
+	box.body.add_child(Kit.row("Map", map, "rows on every board at the start", compact))
+	var edit := TextEdit.new()
+	edit.text = _map_draft
+	edit.placeholder_text = "one row per line, bottom row last\n. empty   # garbage   IJLOSTZ coloured\n#########.\n####.#####"
+	edit.custom_minimum_size = Vector2(0, 132)
+	edit.add_theme_font_override("font", Style.font(Style.MONO, 500))
+	edit.add_theme_font_size_override("font_size", 13)
+	edit.add_theme_stylebox_override("normal", Style.box(Style.PAPER, Style.INK, 1, Vector2(10, 8)))
+	edit.add_theme_stylebox_override("focus", Style.box(Style.PAPER, Style.INK, 2, Vector2(10, 8)))
+	edit.add_theme_color_override("font_color", Style.INK)
+	edit.add_theme_color_override("font_placeholder_color", Style.MUTE)
+	edit.add_theme_color_override("caret_color", Style.INK)
+	edit.text_changed.connect(func() -> void: _map_draft = edit.text)
+	box.body.add_child(Kit.gap(10))
+	box.body.add_child(edit)
+	box.body.add_child(Kit.bar([Kit.btn("Use this map", func() -> void: change.call("map", _map_draft), Kit.PRIMARY, compact),
+		Kit.btn("Copy", func() -> void: DisplayServer.clipboard_set(r.map), "", compact)], 10))
+	if _rules_error != "":
+		var err := Style.label(_rules_error, 14, Style.RED, Style.SANS, 600)
+		err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.body.add_child(Kit.gap(8))
+		box.body.add_child(err)
+	body.add_child(box)
+
+
+func _build_lan() -> void:
+	_head("02", "Local network", "LAN", "Play a friend on the same network, a VPN (WireGuard, Tailscale) or through a forwarded port. No server: the host shows one room code, paste it and you're in.")
+	var st: Dictionary = app.net
+	var active: bool = st.get("active", false)
+	var err := Style.label(app.net_error, 15, Style.RED, Style.SANS, 600)
+	err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if not active and app.net_role in ["", "join"] and app.net_code == "" and not app.net_lite:
+		var you := Box.new("You")
+		you.body.add_child(Kit.row("Name", _text_field(app.cfg.name, "Player", func(t: String) -> void: app.set_setting("name", t.strip_edges())), "shown to your opponent"))
+		you.body.add_child(Kit.row("Passthrough", Kit.seg(["Full", "Zero"], int(app.cfg.passthrough), func(i: int) -> void:
+			app.set_setting("passthrough", i)
+			rebuild()), "Full: attacks fired together both land"))
+		if RiceltrisGame.net_native():
+			you.body.add_child(Kit.row("Host port", _text_field(str(app.cfg.host_port) if int(app.cfg.host_port) > 0 else "", "random", func(t: String) -> void:
+				app.set_setting("host_port", clampi(int(t), 0, 65535) if t.is_valid_int() else 0)), "forward this UDP port to play over the internet"))
+			you.body.add_child(Kit.row("Public IP", _text_field(app.cfg.public_ip, "LAN only", func(t: String) -> void: app.set_setting("public_ip", t.strip_edges())),
+				"your router's internet address; VPN addresses are added automatically"))
+		else:
+			you.body.add_child(Kit.row("Your address", _text_field(app.cfg.public_ip, "optional", func(t: String) -> void: app.set_setting("public_ip", t.strip_edges())),
+				"your VPN IP (WireGuard, Tailscale) when both players are in browsers"))
+		_page.add_child(you)
+		var cols := BoxContainer.new()
+		cols.vertical = narrow()
+		cols.add_theme_constant_override("separation", 16)
+		var host := Box.new("Host")
+		host.body.add_child(Kit.muted("Open a room and send your friend the code it shows.", 15))
+		host.body.add_child(Kit.bar([Kit.btn("Host a room", func() -> void:
+			app.net_host()
+			rebuild(), Kit.PRIMARY)], 12))
+		cols.add_child(host)
+		var join := Box.new("Join")
+		join.body.add_child(Kit.muted("Paste the room code the host sent you." + (" Desktop and terminal hosts also accept IP:port." if RiceltrisGame.net_native() else ""), 15))
+		join.body.add_child(Kit.gap(10))
+		join.body.add_child(_paste("RT1-… or IP:port" if RiceltrisGame.net_native() else "RT1-…", "Join", func(c: String) -> void: app.net_join(c)))
+		if app.net_error != "":
+			join.body.add_child(Kit.gap(8))
+			join.body.add_child(err)
+		cols.add_child(join)
+		_page.add_child(cols)
+		if not RiceltrisGame.net_native():
+			_page.add_child(Kit.muted("Over the internet, a desktop or terminal player with a forwarded port has to host; browsers can join them.", 14))
+		return
+	var box := Box.new("Room")
+	if app.net_role == "host" and (not active or st.get("phase", "connecting") == "connecting"):
+		box.title = "Hosting"
+		if RiceltrisGame.net_native():
+			box.body.add_child(_step(1, "Send this code to your friend; they paste it and are in"))
+			box.body.add_child(Kit.gap(10))
+			box.body.add_child(_code_row(app.net_code) if app.net_code != "" else Kit.muted("Preparing a code…", 15))
+			if app.net_addresses != "":
+				box.body.add_child(Kit.gap(10))
+				box.body.add_child(Kit.muted("Desktop and terminal players can also type an address: %s" % app.net_addresses, 14))
+			box.body.add_child(Kit.gap(12))
+			box.body.add_child(Kit.muted("Waiting for your friend to join…", 15))
+		else:
+			box.body.add_child(_step(1, "Send this code to your friend"))
+			box.body.add_child(Kit.gap(10))
+			box.body.add_child(_code_row(app.net_code) if app.net_code != "" else Kit.muted("Preparing a code…", 15))
+			box.body.add_child(Kit.gap(16))
+			box.body.add_child(_step(2, "Paste the code they send back"))
+			box.body.add_child(Kit.gap(10))
+			box.body.add_child(_paste("RT1-…", "Connect", func(c: String) -> void: app.net_accept(c)))
+	elif app.net_role == "join" and app.net_lite and st.get("phase", "connecting") == "connecting":
+		box.title = "Joining"
+		box.body.add_child(Kit.muted("Connecting to the host…", 15))
+	elif app.net_role == "join" and st.get("phase", "connecting") == "connecting":
+		box.title = "Joining"
+		box.body.add_child(_step(2, "Send this code back to the host"))
+		box.body.add_child(Kit.gap(10))
+		box.body.add_child(_code_row(app.net_code) if app.net_code != "" else Kit.muted("Preparing a code…", 15))
+		box.body.add_child(Kit.gap(12))
+		box.body.add_child(Kit.muted("Waiting for the host to connect…", 15))
+	else:
+		var phase: String = st.get("phase", "")
+		box.title = "Match · %s" % phase.replace("_", " ")
+		var text: String = {"waiting": "Connected to %s. Starting…" % st.get("peer_name", ""), "playing": "Playing %s" % st.get("peer_name", ""),
+			"round_over": "Round over: %s. Press Retry for a rematch." % st.get("outcome", ""), "closed": "Disconnected: %s" % st.get("reason", "")}.get(phase, phase)
+		box.body.add_child(Style.label(text, 18, Style.INK, Style.SANS, 600))
+		if active:
+			box.body.add_child(Kit.gap(6))
+			box.body.add_child(Style.label("Round %d   you %d - %d %s" % [st.round, st.score_you, st.score_them, st.peer_name], 14, Style.MUTE, Style.MONO, 500))
+	if app.net_error != "":
+		box.body.add_child(Kit.gap(10))
+		box.body.add_child(err)
+	var buttons: Array = []
+	if active and st.get("phase", "") == "playing" and app.has_game_to_resume():
+		buttons.append(Kit.btn("Back to the game", func() -> void: app.resume(), Kit.PRIMARY))
+	buttons.append(Kit.btn("Leave match" if active else "Cancel", func() -> void:
+		app.net_leave()
+		_lan_input = ""
+		rebuild(), Kit.DANGER))
+	box.body.add_child(Kit.bar(buttons))
+	_page.add_child(box)
+	if app.net_role == "host" or st.get("phase", "connecting") != "connecting":
+		_build_rules(_page, false)
