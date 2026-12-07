@@ -74,6 +74,7 @@ pub fn result_text(game: &Game) -> String {
         (GameMode::Versus, GameState::Finished) => "won".to_string(),
         (GameMode::Versus, _) => "lost".to_string(),
         (GameMode::Zen, _) => format!("{} lines", s.lines),
+        (GameMode::Blitz { .. }, _) => format!("{} points", s.score),
         (_, GameState::Finished) => fmt_time(s.elapsed_ms),
         (_, _) => "topped out".to_string(),
     };
@@ -125,6 +126,7 @@ impl Replay {
                 GameMode::Sprint { lines } => format!("sprint {lines}"),
                 GameMode::Cheese { rows } => format!("cheese {rows}"),
                 GameMode::Versus => "versus".into(),
+                GameMode::Blitz { secs } => format!("blitz {secs}"),
             }
         ));
         line(format!("randomizer {}", c.randomizer.id()));
@@ -210,6 +212,7 @@ impl Replay {
                         ("versus", _) => GameMode::Versus,
                         ("sprint", Some(lines)) => GameMode::Sprint { lines },
                         ("cheese", Some(rows)) => GameMode::Cheese { rows },
+                        ("blitz", Some(secs)) => GameMode::Blitz { secs },
                         _ => return Err(err("unknown mode")),
                     };
                 }
@@ -421,7 +424,7 @@ mod tests {
 
     #[test]
     fn replays_reproduce_random_sessions() {
-        let modes = [GameMode::Zen, GameMode::SPRINT_40, GameMode::Cheese { rows: 18 }, GameMode::Versus];
+        let modes = [GameMode::Zen, GameMode::SPRINT_40, GameMode::Cheese { rows: 100 }, GameMode::Versus, GameMode::BLITZ_2MIN];
         for (i, mode) in modes.into_iter().enumerate() {
             for randomizer in Randomizer::ALL {
                 let cfg = Config { mode, randomizer, das_ms: 80.0 + i as f64, arr_ms: (i % 2) as f64 * 10.0, sdf: if i == 2 { 20.0 } else { f64::INFINITY }, ..Config::default() };

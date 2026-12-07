@@ -1,4 +1,5 @@
 const SETTINGS_KEY = "riceltris.settings";
+const SETTINGS_VERSION = 2;
 
 export const ACTIONS = ["move_left", "move_right", "soft_drop", "hard_drop", "rotate_cw", "rotate_ccw", "rotate_180", "hold", "restart"];
 export const ACTION_IDS = Object.fromEntries(ACTIONS.map((a, i) => [a, i]));
@@ -23,7 +24,7 @@ export const DEFAULT_PAD = {
 };
 
 const DEFAULTS = {
-  mode: 5, randomizer: 0, das: 100, arr: 0, sdf: SDF_INSTANT, volume: 60, voice: "Classic", pack: "",
+  mode: 4, randomizer: 0, das: 100, arr: 0, sdf: SDF_INSTANT, volume: 60, voice: "Classic", pack: "",
   skin: "Classic", name: "", passthrough: 0, address: "", bot_turn_based: true, bot_pps: 1.5, bot_think: 0,
   bot_params: {}, keys: DEFAULT_KEYS, pad: DEFAULT_PAD,
 };
@@ -40,6 +41,8 @@ export function loadSettings() {
     s.name = `player${Math.floor(100 + Math.random() * 900)}`;
     saveSettings(s);
   }
+  if (!(s.mode >= 0 && s.mode <= 4) || saved.version !== SETTINGS_VERSION) s.mode = DEFAULTS.mode;
+  s.version = SETTINGS_VERSION;
   s.keys = { ...structuredClone(DEFAULT_KEYS), ...(saved.keys || {}) };
   s.pad = { ...structuredClone(DEFAULT_PAD), ...(saved.pad || {}) };
   return s;

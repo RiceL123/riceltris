@@ -2,16 +2,15 @@ import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, SDF_STEPS, files, resetKeys }
 import { ACTION_COLORS, fmtTime } from "./game.js";
 import { drawBlock, drawPiece } from "./blocks.js";
 import { ACTION_GLYPHS, keyboardSVG, padSVG } from "./devices.js";
+import { Attract, icon, modeRecords } from "./console.js";
 
 export const MODES = [
-  { name: "40L Sprint", sub: "Clear 40 lines as fast as you can.", mode: 1, goal: 40, tint: 1, art: "sprint" },
-  { name: "Cheese 10", sub: "Dig through 10 rows of garbage.", mode: 2, goal: 10, tint: 3, art: "cheese" },
-  { name: "Cheese 18", sub: "Dig through 18 rows of garbage.", mode: 2, goal: 18, tint: 5, art: "cheese" },
-  { name: "Cheese 100", sub: "A hundred rows. Bring snacks.", mode: 2, goal: 100, tint: 2, art: "cheese" },
-  { name: "Zen", sub: "No goal, no clock pressure.", mode: 0, goal: 0, tint: 6, art: "zen" },
-  { name: "Versus", sub: "Battle Cold Clear 2 head to head: garbage, spins, combos and all.", mode: 3, goal: 0, tint: 7, art: "versus" },
+  { name: "40L Sprint", short: "Sprint", sub: "Clear 40 lines as fast as you can.", mode: 1, goal: 40, tint: 1, art: "sprint", icon: "sprint", key: "sprint" },
+  { name: "Blitz", sub: "Two minutes. Score as much as you can; it speeds up every 10 lines.", mode: 4, goal: 120, tint: 3, art: "blitz", icon: "blitz", key: "blitz" },
+  { name: "Cheese 100", short: "Cheese", sub: "A hundred rows of garbage to dig through.", mode: 2, goal: 100, tint: 2, art: "cheese", icon: "cheese", key: "cheese100" },
+  { name: "Zen", sub: "No goal, no clock pressure. Just stack.", mode: 0, goal: 0, tint: 6, art: "zen", icon: "zen", key: "zen" },
+  { name: "Versus", sub: "Battle Cold Clear 2 head to head: garbage, spins, combos and all.", mode: 3, goal: 0, tint: 7, art: "versus", icon: "versus", key: "versus" },
 ];
-const MODE_ORDER = [5, 0, 1, 2, 3, 4];
 const RANDOMIZERS = ["7-bag", "14-bag", "Random"];
 const TABS = [["play", "Play"], ["lan", "LAN"], ["replays", "Replays"], ["scoring", "Scoring"], ["settings", "Settings"], ["about", "About"]];
 const SETTING_TABS = [["Handling", "handling"], ["Controls", "controls"], ["Cold Clear", "coldClear"], ["Sound", "sound"], ["Skin", "skins"]];
@@ -116,59 +115,6 @@ function ago(t) {
   return new Date(t * 1000).toISOString().slice(0, 10);
 }
 
-function rng(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 2 ** 32;
-  };
-}
-
-function modeArt(canvas, m, skin, cells) {
-  const ctx = canvas.getContext("2d");
-  const S = 16;
-  const cols = Math.floor(canvas.width / S);
-  const rows = Math.floor(canvas.height / S);
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "rgba(255,255,255,0.06)";
-  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) ctx.fillRect(x * S + S / 2 - 1, y * S + S / 2 - 1, 2, 2);
-  const r = rng(m.goal * 31 + m.mode * 7 + 3);
-  const put = (x, y, k) => drawBlock(ctx, x * S, y * S, S, S, k, skin);
-  if (m.art === "cheese") {
-    const n = Math.min(rows - 4, Math.round(Math.log2(m.goal) * 1.6) - 2);
-    ctx.globalAlpha = 0.6;
-    for (let y = rows - n; y < rows; y++) {
-      const hole = 2 + Math.floor(r() * (cols - 3));
-      for (let x = 2; x < cols; x++) if (x !== hole) put(x, y, 8);
-    }
-    ctx.globalAlpha = 1;
-    drawPiece(ctx, cells[m.tint], m.tint, (cols - 5) * S, (rows - n - 4) * S, S, skin);
-  } else if (m.art === "sprint") {
-    for (let y = rows - 5; y < rows; y++) for (let x = 2; x < cols; x++) if (x !== cols - 2) put(x, y, 1 + Math.floor(r() * 7));
-    for (let y = 2; y < 6; y++) put(cols - 2, y, 1);
-    ctx.fillStyle = "rgba(255,255,255,0.18)";
-    for (let i = 0; i < 4; i++) ctx.fillRect((cols - 2) * S + 4 + i * 3, 0, 1, 2 * S - 2);
-  } else if (m.art === "zen") {
-    drawPiece(ctx, cells[6], 6, (cols - 6) * S, 3 * S, S, skin);
-    drawPiece(ctx, cells[4], 4, (cols - 3) * S, (rows - 3) * S, S, skin);
-    drawPiece(ctx, cells[2], 2, (cols - 8) * S, (rows - 3) * S, S, skin);
-  } else {
-    const mid = Math.floor(cols / 2);
-    for (let x = 1; x < cols; x++) {
-      if (x === mid) continue;
-      const h = x < mid ? 3 + Math.floor(r() * 4) : 2 + Math.floor(r() * 5);
-      for (let y = rows - h; y < rows; y++) put(x, y, x < mid && y > rows - 3 ? 8 : 1 + Math.floor(r() * 7));
-    }
-    ctx.fillStyle = "#ffe100";
-    ctx.fillRect(mid * S + S / 2 - 2, (rows - 7) * S, 4, 7 * S);
-  }
-  const fade = ctx.createLinearGradient(0, 0, canvas.width * 0.7, 0);
-  fade.addColorStop(0, "rgba(27,29,33,1)");
-  fade.addColorStop(1, "rgba(27,29,33,0)");
-  ctx.fillStyle = fade;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-}
-
 export class Pages {
   constructor(app) {
     this.app = app;
@@ -186,6 +132,8 @@ export class Pages {
 
   show(page = this.current) {
     this.current = page;
+    if (page !== "play") this.attract?.stop();
+    document.body.classList.toggle("console-on", page === "play");
     for (const b of this.nav.children) b.classList.toggle("active", b.dataset.tab === page);
     document.getElementById("resume").hidden = !this.app.canResume();
     this.root.replaceChildren(...this.build(page));
@@ -272,40 +220,96 @@ export class Pages {
   }
 
   play() {
-    const s = this.app.settings;
-    const cells = [null, ...Array.from({ length: 7 }, (_, k) => this.app.wasm.piece_cells(k + 1))];
-    const tiles = MODE_ORDER.map((i) => {
+    const app = this.app;
+    const s = app.settings;
+    this.selected ??= s.mode;
+    const name = el("div", { class: "dname" });
+    const sub = el("p", { class: "dsub" });
+    const runs = el("span", {});
+    const last = el("b", {});
+    const board = el("canvas", { class: "attract", width: 200, height: 400 });
+    const start = el("button", { class: "dbtn", onclick: () => app.start(this.selected) }, icon("versus", "ico"), el("span", {}, "Start"), el("kbd", {}, "Enter"));
+    const cards = MODES.map((m, i) => el("button", {
+      class: "mcard", style: `--i:${i};--tint:${app.skin.colors[m.tint]}`, "data-mode": i,
+      onclick: () => (this.selected === i ? app.start(i) : select(i)), onfocus: () => select(i),
+    }, el("span", { class: "plate" }), icon(m.icon), el("span", { class: "mname" }, m.short ?? m.name), el("kbd", {}, String(i + 1))));
+    let records = {};
+    const select = (i) => {
+      this.selected = i;
       const m = MODES[i];
-      const hero = i === 5;
-      const canvas = el("canvas", { width: hero ? 400 : 208, height: hero ? 352 : 176 });
-      const tile = el("button", {
-        class: `mode${hero ? " hero" : ""}`,
-        style: `--tint:${this.app.skin.colors[m.tint]}`,
-        onclick: () => this.app.start(i),
-      }, canvas,
-      el("span", { class: "idx" }, el("b", {}, `[${i + 1}]`), ` MODE ${String(i + 1).padStart(2, "0")}`),
-      s.mode === i ? el("span", { class: "tag last" }, "last played") : null,
-      el("span", { class: "name" }, m.name),
-      el("span", { class: "sub" }, m.sub),
-      hero ? el("span", { class: "btn primary go" }, "Start match") : null);
-      modeArt(canvas, m, this.app.skin, cells);
-      return tile;
+      cards.forEach((c, j) => c.classList.toggle("on", j === i));
+      name.textContent = m.name;
+      sub.textContent = m.sub;
+      const r = records[m.key] ?? { runs: 0, last: "" };
+      runs.textContent = r.runs ? `${r.runs} run${r.runs === 1 ? "" : "s"}` : "no runs yet";
+      last.textContent = r.last || "—";
+      start.querySelector("svg").replaceWith(icon(m.icon, "ico"));
+      this.attract?.stop();
+      this.attract = new Attract(board, app.skin, m.art === "cheese" ? 7 : 0);
+    };
+    select(this.selected);
+    modeRecords().then((r) => { records = r; if (board.isConnected) select(this.selected); });
+    const tile = (id, label, ic, go, i) => el("button", { class: "tile", style: `--i:${i}`, onclick: go }, el("span", { class: "plate" }), icon(ic), el("span", {}, label));
+    const settingsTab = (t) => () => { this.settingsTab = t; this.show("settings"); };
+    const tiles = [
+      tile("settings", "Handling", "settings", settingsTab(0), 0), tile("controls", "Controls", "controls", settingsTab(1), 1),
+      tile("skins", "Skins", "skins", settingsTab(4), 2), tile("sound", "Sound", "sound", settingsTab(3), 3),
+      tile("replays", "Replays", "replays", () => this.show("replays"), 4), tile("scoring", "Scoring", "scoring", () => this.show("scoring"), 5),
+      tile("lan", "LAN Room", "lan", () => this.show("lan"), 6), tile("about", "About", "about", () => this.show("about"), 7),
+    ];
+    const a = JSON.parse(app.wasm.about_info());
+    const resume = app.canResume()
+      ? el("button", { class: "resume-pill", onclick: () => app.resume() }, el("i"), `Resume · ${app.resumeSummary()}`)
+      : null;
+    const nameField = el("input", { type: "text", value: s.name, maxlength: 16, "aria-label": "player name", "data-key": "console-name",
+      onchange: (e) => app.set("name", e.target.value.trim() || s.name) });
+    const totalRuns = el("b", {}, "0");
+    modeRecords().then((r) => { totalRuns.textContent = String(Object.values(r).reduce((n, x) => n + x.runs, 0)); });
+    const root = el("section", { class: "console" },
+      el("div", { class: "field", "aria-hidden": "true" }, ...Array.from({ length: 9 }, (_, i) => el("i", { class: "plus", style: `--x:${[8, 22, 71, 88, 93, 15, 64, 47, 80][i]}%;--y:${[18, 76, 12, 40, 83, 48, 90, 6, 64][i]}%` }))),
+      el("header", { class: "hud" },
+        el("div", { class: "brand" }, el("span", { class: "mark" }, el("i"), el("i"), el("i"), el("i")), el("b", {}, "RICELTRIS"), el("span", {}, `v${a.version}`)),
+        el("div", { class: "readout" }, el("span", {}, el("i", { class: "dot" }), "P2P · no server"), el("span", {}, "Rust core · WASM")),
+        resume),
+      el("div", { class: "rig" },
+        el("nav", { class: "mcards" }, cards,
+          el("div", { class: "bag" }, el("span", {}, "Bag"), seg(["7", "14", "Rnd"], s.randomizer, (i) => { app.set("randomizer", i); this.redraw(); }))),
+        el("div", { class: "disc" },
+          el("div", { class: "ring r1" }), el("div", { class: "ring r2" }), el("div", { class: "ring r3" }),
+          el("i", { class: "tri t1" }), el("i", { class: "tri t2" }),
+          el("div", { class: "well" }, board),
+          el("div", { class: "pill" }, el("span", { class: "sig" }, "Last"), last, el("span", { class: "runs" }, runs)),
+          el("div", { class: "dtext" }, name, sub),
+          el("div", { class: "dbtns" }, start,
+            el("button", { class: "dbtn", onclick: () => this.show("lan") }, icon("lan", "ico"), el("span", {}, "LAN Room"), el("kbd", {}, "L")))),
+        el("div", { class: "tiles" }, tiles)),
+      el("footer", { class: "badge" },
+        el("div", { class: "avatar" }, el("canvas", { width: 64, height: 64 })),
+        el("div", { class: "who" }, el("label", {}, "Operator"), nameField, el("span", {}, "Runs ", totalRuns))));
+    const av = root.querySelector(".avatar canvas").getContext("2d");
+    const t = app.wasm.piece_cells(MODES[this.selected].tint || 6);
+    for (let i = 0; i < t.length; i += 2) drawBlock(av, 8 + t[i] * 12, 20 + t[i + 1] * 12, 12, 12, MODES[this.selected].tint, app.skin);
+    root.addEventListener("pointermove", (e) => {
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const r = root.getBoundingClientRect();
+      root.style.setProperty("--sx", ((e.clientX - r.left) / r.width - 0.5).toFixed(3));
+      root.style.setProperty("--sy", ((e.clientY - r.top) / r.height - 0.5).toFixed(3));
     });
-    const out = [head("01", "Mode select", "Play", "Pick a mode, or press 1–6. Esc steps back here mid-game; Tab opens settings beside the board without leaving it.")];
-    if (this.app.canResume()) {
-      out.push(el("div", { class: "continue" }, el("span", { class: "tag" }, "paused"), el("span", { class: "what" }, this.app.resumeSummary()),
-        btn("Resume", () => this.app.resume(), "accent")));
-    }
-    out.push(el("div", { class: "modes" }, tiles));
-    out.push(el("h2", {}, "Piece order"));
-    out.push(el("div", { class: "bar", style: "margin-top:0" }, seg(RANDOMIZERS, s.randomizer, (i) => { this.app.set("randomizer", i); this.redraw(); }),
-      el("span", { class: "muted" }, "Applies from the next game.")));
-    out.push(el("h2", {}, "Multiplayer"));
-    out.push(el("div", { class: "cta" },
-      el("div", { class: "big" }, "Play", el("br"), "a friend"),
-      el("p", {}, "Up to eight players over your LAN, a VPN like WireGuard or Tailscale, or a forwarded port. No accounts, no server: browser, desktop and terminal all play together."),
-      btn("Open LAN", () => this.show("lan"))));
-    return out;
+    this.consoleKeys = (e) => {
+      if (e.target.tagName === "INPUT") return false;
+      if (e.code === "ArrowDown" || e.code === "ArrowUp") {
+        const i = (this.selected + (e.code === "ArrowDown" ? 1 : MODES.length - 1)) % MODES.length;
+        cards[i].focus();
+        return true;
+      }
+      if (e.code === "Enter" && !(document.activeElement?.tagName === "BUTTON" && !document.activeElement.classList.contains("mcard"))) {
+        app.start(this.selected);
+        return true;
+      }
+      if (e.code === "KeyL") { this.show("lan"); return true; }
+      return false;
+    };
+    return [root];
   }
 
   async replayEntries() {
