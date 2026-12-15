@@ -707,8 +707,13 @@ func _place_boards() -> void:
 	for k in 2:
 		_boards[k].visible = k < rects.size() and not (k == 0 and _live != null)
 		if k < rects.size():
-			_boards[k].position = (rects[k] as Rect2).position
-			_boards[k].size = (rects[k] as Rect2).size
+			var r: Rect2 = rects[k]
+			var room := 0.0
+			if rects.size() == 1 and _viewing < 0:
+				room = clampf(minf(r.position.x, _frame.size.x - r.end.x) - 14.0, 0.0, r.size.x * 0.45)
+			_boards[k].side = room
+			_boards[k].position = r.position - Vector2(room, 0)
+			_boards[k].size = r.size + Vector2(room * 2.0, 0)
 	if _live and not rects.is_empty():
 		_live.position = (rects[0] as Rect2).position
 		_live.size = (rects[0] as Rect2).size
