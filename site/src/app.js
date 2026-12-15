@@ -1,84 +1,137 @@
-import init, * as wasm from "../pkg/riceltris_web.js";
-import { loadSettings, saveSettings, files, REPLAY_KEEP, SDF_INSTANT, ACTION_ORDER } from "./store.js";
+import { flush, snapshot } from "solid-js";
+import { saveSettings, files, REPLAY_KEEP, SDF_INSTANT } from "./store.js";
 import { Audio } from "./audio.js";
 import { Input } from "./input.js";
-import { GameScreen, ACTION_COLORS } from "./game.js";
-import { Pages, MODES } from "./pages.js";
+import { GameScreen } from "./game.js";
 import { Net } from "./net.js";
 import { SessionFeed } from "./feeds.js";
-import { drawBlock } from "./blocks.js";
+import { MODES, URL_MODES, TABS, DRAWER_TABS } from "./modes.js";
+import { go, patch, current, onPop } from "./router.js";
+import {
+  settings, setSettings, skin, setSkin, setPlaying, setDrawerOpen, touchOn, setTouchOn,
+  brush, setBrush, capturing, hud, setHud, setResumable, bumpReplays, setHeld,
+} from "./state.js";
 
-const URL_MODES = ["sprint", "blitz", "cheese100", "zen", "versus"];
-const TOUCH_LAYOUT = [
+export const TOUCH_LAYOUT = [
   ["hard_drop", "⤓", 1, 0, "left"], ["move_left", "←", 0, 1, "left"], ["soft_drop", "↓", 1, 1, "left"], ["move_right", "→", 2, 1, "left"],
   ["hold", "H", 0, 0, "right"], ["rotate_180", "⟲", 1, 0, "right"], ["rotate_ccw", "↺", 0, 1, "right"], ["rotate_cw", "↻", 1, 1, "right"],
 ];
 
-const BRUSHES = [[8, "Garbage (8)"], [1, "I (1)"], [2, "J (2)"], [3, "L (3)"], [4, "O (4)"], [5, "S (5)"], [6, "T (6)"], [7, "Z (7)"], [0, "Erase (0 or right-click)"]];
+const TEXT = ["INPUT", "TEXTAREA"];
 
-class App {
-  constructor() {
+export class App {
+  constructor(wasm) {
     this.wasm = wasm;
-    this.settings = loadSettings();
+    this.settings = settings;
     this.session = new wasm.Session();
     this.solo = new SessionFeed(this);
     this.feed = this.solo;
     this.playing = false;
     this.played = false;
-    this.touchOn = matchMedia("(pointer: coarse)").matches;
-    this.audio = new Audio(wasm, this.settings);
+    this.audio = new Audio(wasm, settings);
     this.input = new Input(this);
-    this.stage = document.getElementById("stage");
-    this.screen = new GameScreen(this, document.getElementById("screen"));
-    this.skin = { style: "flat", colors: [] };
     this.net = new Net(this);
-    this.pages = new Pages(this);
     this.touchButtons = new Map();
     this.fingers = new Map();
     this.drawerOpen = false;
+    this.consoleApi = null;
+    this.lastMenu = { page: "", query: {} };
+    this.gameRoute = null;
+    this.watching = null;
     this.last = performance.now();
   }
 
+  get skin() {
+    return skin();
+  }
+
+  get touchOn() {
+    return touchOn();
+  }
+
+  attach(stage, canvas) {
+    this.stage = stage;
+    this.screen = new GameScreen(this, canvas);
+    this.bindPaint(canvas);
+    this.bindTouch(stage);
+  }
+
   async boot() {
-    for (const [k, v] of Object.entries(this.settings.bot_params)) this.session.set_bot_param(k, v);
+    for (const [k, v] of Object.entries(settings.bot_params)) this.session.set_bot_param(k, v);
     this.apply();
-    await this.loadSkin();
-    this.audio.loadPack(this.settings.pack).catch((e) => console.warn(e));
+    this.audio.loadPack(settings.pack).catch((e) => console.warn(e));
     this.startWorker();
     this.bindKeys();
-    this.buildTouch();
-    this.buildBrush();
-    this.renderBrush();
-    document.getElementById("resume").onclick = () => this.resume();
-    document.getElementById("menu-button").onclick = () => this.openMenu();
-    document.getElementById("logo").onclick = (e) => { e.preventDefault(); this.openMenu("play"); };
-    document.getElementById("settings-button").onclick = () => this.toggleDrawer();
-    document.getElementById("watch-button").onclick = () => this.watchLast();
-    document.getElementById("retry-button").onclick = () => this.retry();
-    document.getElementById("practice-button").onclick = () => this.practice();
-    document.getElementById("back-button").onclick = () => this.backToReplay();
     addEventListener("paste", (e) => this.pastedCode(e));
+    onPop((r) => this.applyRoute(r));
     const invite = location.hash.match(/^#join=(RT1-[A-Za-z0-9_-]+)/);
-    const q = URL_MODES.indexOf(new URLSearchParams(location.search).get("mode") || "");
+    const r = current();
     if (invite) {
-      history.replaceState(null, "", location.pathname + location.search);
-      this.pages.show("lan");
+      go("lan", {}, true);
       this.net.join(invite[1]);
-    } else if (q >= 0) this.start(q);
-    else this.pages.show("play");
+    } else if (r.page === "" && URL_MODES.includes(r.query.mode)) {
+      this.start(URL_MODES.indexOf(r.query.mode), "replace");
+    } else if (!r.known) go("", {}, true);
+    else this.applyRoute(r);
     requestAnimationFrame((t) => this.frame(t));
   }
 
+  applyRoute(r) {
+    const q = r.query;
+    if (r.page === "play") {
+      if (q.mode === "lan") {
+        if (this.net.room && this.net.playing()) this.net.enterGame(false);
+        else {
+          go("lan", {}, true);
+          this.toMenu();
+        }
+        return;
+      }
+      const i = URL_MODES.indexOf(q.mode);
+      if (i < 0) {
+        go("", {}, true);
+        this.toMenu();
+        return;
+      }
+      if (this.canResume() && !this.session.in_replay() && !this.net.room && settings.mode === i) {
+        this.gameRoute = { page: "play", query: { mode: q.mode } };
+        this.show();
+      } else this.start(i, false);
+      if (q.drawer !== undefined) this.openDrawer(q.drawer);
+      else this.closeDrawer();
+      return;
+    }
+    if (r.page === "replays" && q.watch) {
+      if (this.session.in_replay() && this.watching === q.watch) {
+        this.gameRoute = { page: "replays", query: { watch: q.watch } };
+        this.show();
+        return;
+      }
+      this.toMenu();
+      files.get("replays", q.watch).then((text) => {
+        if (current().query.watch !== q.watch) return;
+        if (text) this.watch(text, q.watch, false);
+        else go("replays", {}, true);
+      });
+      return;
+    }
+    this.toMenu();
+  }
+
+  nav(page, query = {}) {
+    go(page, query);
+  }
+
   pastedCode(e) {
-    if (this.playing || ["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
+    if (this.playing || TEXT.includes(e.target.tagName)) return;
     const text = e.clipboardData?.getData("text") || "";
     const m = text.match(/RT1-[A-Za-z0-9_-]+/);
     if (!m) return;
     e.preventDefault();
-    const waiting = this.net.room?.is_host() && this.net.invites.find((i) => !i.connected && !i.waiting && i.code);
-    if (waiting) this.net.accept(waiting, m[0]);
+    const waiting = this.net.room?.is_host() && this.net.ui.invites.find((i) => !i.connected && !i.waiting && i.code);
+    if (waiting) this.net.accept(waiting.link, m[0]);
     else if (!this.net.room) this.net.join(m[0]);
-    this.pages.show("lan");
+    go("lan");
   }
 
   startWorker() {
@@ -92,24 +145,29 @@ class App {
   }
 
   apply() {
-    const s = this.settings;
+    const s = settings;
     this.session.set_handling(s.das, s.arr, s.sdf, SDF_INSTANT);
     this.session.set_bot(s.bot_turn_based, s.bot_pps, s.bot_think);
     this.net?.room?.set_handling(s.das, s.arr, s.sdf, SDF_INSTANT);
   }
 
-  set(key, value) {
-    this.settings[key] = value;
+  update(fn) {
+    setSettings(fn);
+    flush();
     this.apply();
     this.save();
   }
 
+  set(key, value) {
+    this.update((s) => { s[key] = value; });
+  }
+
   save() {
-    saveSettings(this.settings);
+    saveSettings(snapshot(settings));
   }
 
   async skinChoices() {
-    const builtins = JSON.parse(wasm.builtin_skins()).map((b) => ({ id: b.name, name: b.name, load: async () => ({ style: b.style, colors: b.colors }) }));
+    const builtins = JSON.parse(this.wasm.builtin_skins()).map((b) => ({ id: b.name, name: b.name, load: async () => ({ style: b.style, colors: b.colors }) }));
     const stored = await files.keys("skins");
     return [...builtins, ...stored.map((name) => ({ id: `file:${name}`, name: name.replace(/\.[^.]+$/, ""), load: () => this.imageSkin(name) }))];
   }
@@ -118,32 +176,32 @@ class App {
     const bytes = await files.get("skins", name);
     if (!bytes) return null;
     const image = await createImageBitmap(new Blob([bytes]));
-    const rects = JSON.parse(wasm.skin_rects(image.width, image.height, "", ""));
+    const rects = JSON.parse(this.wasm.skin_rects(image.width, image.height, "", ""));
     if (!rects) return null;
-    const base = JSON.parse(wasm.builtin_skins())[0];
-    return { style: base.style, colors: base.colors, image, rects };
+    const b = JSON.parse(this.wasm.builtin_skins())[0];
+    return { style: b.style, colors: b.colors, image, rects };
   }
 
   async loadSkin() {
     const choices = await this.skinChoices();
-    const pick = choices.find((c) => c.id === this.settings.skin) || choices[0];
-    this.skin = (await pick.load()) || (await choices[0].load());
-    this.renderBrush();
-    this.screen.dirty = true;
+    const pick = choices.find((c) => c.id === settings.skin) || choices[0];
+    setSkin((await pick.load()) || (await choices[0].load()));
+    flush();
+    if (this.screen) this.screen.dirty = true;
   }
 
-  buildBrush() {
-    this.brush = 8;
-    const bar = document.getElementById("brush");
-    bar.append(...BRUSHES.map(([k, label]) => {
-      const b = document.createElement("button");
-      b.title = label;
-      b.dataset.k = k;
-      b.append(Object.assign(document.createElement("canvas"), { width: 40, height: 40 }));
-      b.onclick = () => { this.brush = k; this.renderBrush(); };
-      return b;
-    }));
-    const canvas = this.screen.canvas;
+  async replayEntries() {
+    const keys = (await files.keys("replays")).sort().reverse();
+    const out = [];
+    for (const k of keys) {
+      const text = await files.get("replays", k);
+      const info = JSON.parse(this.wasm.replay_summary(text));
+      if (!info.error) out.push({ key: k, text, info });
+    }
+    return out;
+  }
+
+  bindPaint(canvas) {
     let painting = null;
     const paintAt = (e) => {
       const r = canvas.getBoundingClientRect();
@@ -153,7 +211,7 @@ class App {
     };
     canvas.addEventListener("pointerdown", (e) => {
       if (!this.canPaint() || (e.button !== 0 && e.button !== 2)) return;
-      painting = e.button === 2 ? 0 : this.brush;
+      painting = e.button === 2 ? 0 : brush();
       if (!paintAt(e)) { painting = null; return; }
       canvas.setPointerCapture(e.pointerId);
       e.preventDefault();
@@ -165,74 +223,73 @@ class App {
     canvas.addEventListener("contextmenu", (e) => { if (this.canPaint()) e.preventDefault(); });
   }
 
-  renderBrush() {
-    if (!this.skin) return;
-    for (const b of document.querySelectorAll("#brush button")) {
-      const k = Number(b.dataset.k);
-      b.classList.toggle("on", k === this.brush);
-      const c = b.firstChild;
-      const ctx = c.getContext("2d");
-      ctx.clearRect(0, 0, c.width, c.height);
-      if (k) drawBlock(ctx, 4, 4, 32, 32, k, this.skin);
-      else {
-        ctx.strokeStyle = "#8b8e96";
-        ctx.lineWidth = 3;
-        ctx.strokeRect(6, 6, 28, 28);
-        ctx.beginPath();
-        ctx.moveTo(10, 10); ctx.lineTo(30, 30); ctx.moveTo(30, 10); ctx.lineTo(10, 30);
-        ctx.stroke();
-      }
-    }
-  }
-
   canPaint() {
     return this.playing && !this.net.room && !this.session.in_replay() && !!this.screen.stats.paint;
   }
 
   syncBrush() {
-    const show = this.canPaint();
-    const bar = document.getElementById("brush");
-    if (bar.hidden === show) bar.hidden = !show;
+    const v = this.canPaint();
+    if (hud.paint !== v) setHud((h) => { h.paint = v; });
   }
 
-  start(i) {
+  start(i, nav = "push") {
     this.net.leave();
     const m = MODES[i];
     this.set("mode", i);
-    this.session.reset(Math.random() * 2 ** 52, m.mode, m.goal, this.settings.randomizer);
+    this.session.reset(Math.random() * 2 ** 52, m.mode, m.goal, settings.randomizer);
     this.played = true;
+    this.watching = null;
+    this.enterStage({ page: "play", query: { mode: m.key } }, nav);
+  }
+
+  enterStage(r, nav) {
+    if (nav === "push") {
+      const now = current();
+      if (!this.playing && now.page !== "play" && !now.query.watch) this.lastMenu = { page: now.page, query: now.query };
+      go(r.page, r.query);
+    } else if (nav === "replace") go(r.page, r.query, true);
+    this.gameRoute = r;
     this.show();
+  }
+
+  enterRoomGame(push) {
+    this.watching = null;
+    this.enterStage({ page: "play", query: { mode: "lan" } }, push ? "push" : false);
   }
 
   show() {
     document.activeElement?.blur();
-    this.pages.attract?.stop();
     this.audio.unlock();
     this.playing = true;
-    this.stage.hidden = false;
-    document.body.classList.add("in-game");
-    document.getElementById("touch").hidden = !this.touchOn;
+    setPlaying(true);
+    flush();
     this.screen.resize();
     this.screen.dirty = true;
     this.last = performance.now();
   }
 
-  openDrawer() {
+  drawerTabs() {
+    const info = this.net.info;
+    return this.net.room && (info?.host || info?.welcomed) ? [...DRAWER_TABS, ["Room", "room"]] : DRAWER_TABS;
+  }
+
+  openDrawer(tab) {
+    const ids = this.drawerTabs().map((t) => t[1]);
+    const id = ids.includes(tab) ? tab : ids.includes(current().query.drawer) ? current().query.drawer : ids[0];
+    if (current().query.drawer !== id) patch({ drawer: id });
     if (this.drawerOpen) return;
     this.input.releaseAll();
     this.drawerOpen = true;
-    this.stage.classList.add("drawer-open");
-    document.getElementById("drawer").hidden = false;
-    this.pages.renderDrawer();
+    setDrawerOpen(true);
     this.screen.dirty = true;
   }
 
   closeDrawer() {
+    if (current().query.drawer !== undefined && this.playing) patch({ drawer: undefined });
     if (!this.drawerOpen) return;
     if (this.input.capture) this.input.capture.done(null);
     this.drawerOpen = false;
-    this.stage.classList.remove("drawer-open");
-    document.getElementById("drawer").hidden = true;
+    setDrawerOpen(false);
     document.activeElement?.blur();
     this.screen.dirty = true;
     this.last = performance.now();
@@ -247,13 +304,23 @@ class App {
     return this.drawerOpen && !this.net.room && !this.session.in_replay();
   }
 
-  openMenu(page) {
-    this.closeDrawer();
+  toMenu() {
+    if (this.drawerOpen) {
+      if (this.input.capture) this.input.capture.done(null);
+      this.drawerOpen = false;
+      setDrawerOpen(false);
+    }
     this.input.releaseAll();
+    if (this.playing && this.session.in_replay()) this.session.stop_replay();
     this.playing = false;
-    this.stage.hidden = true;
-    document.body.classList.remove("in-game");
-    this.pages.show(page || this.pages.current);
+    setPlaying(false);
+    this.syncResume();
+  }
+
+  openMenu(page) {
+    const target = page === undefined ? this.lastMenu : { page, query: {} };
+    this.toMenu();
+    go(target.page, target.query);
   }
 
   toggleMenu() {
@@ -264,7 +331,7 @@ class App {
   canResume() {
     if (this.net.room) return this.net.playing();
     if (this.session.in_replay()) return true;
-    const st = this.screen.stats.state;
+    const st = this.screen?.stats.state;
     return this.played && (st === "countdown" || st === "playing");
   }
 
@@ -273,23 +340,32 @@ class App {
     return `${this.feed.title(s)} · ${Math.floor(s.time_ms / 1000)}s in`;
   }
 
+  syncResume() {
+    setResumable(this.canResume() ? this.resumeSummary() : null);
+  }
+
   resume() {
-    this.show();
+    if (this.net.room && this.net.playing()) {
+      this.net.enterGame();
+      return;
+    }
+    const r = this.gameRoute;
+    if (!r || !this.canResume()) return;
+    this.enterStage(r, "push");
   }
 
   async roundOver() {
     if (this.feed.inReplay() || this.session.in_practice()) return;
-    if (this.net.room) {
-      this.net.saveReplay();
-      return;
-    }
+    if (this.net.room) return;
     const now = Math.floor(Date.now() / 1000);
-    const key = `${now}-${URL_MODES[this.settings.mode] || "lan"}`;
+    const key = `${now}-${URL_MODES[settings.mode] || "lan"}`;
     try {
       this.lastReplay = this.session.replay_text(now);
+      this.lastReplayKey = key;
       await files.put("replays", key, this.lastReplay);
       const keys = (await files.keys("replays")).sort();
       for (const k of keys.slice(0, Math.max(0, keys.length - REPLAY_KEEP))) await files.delete("replays", k);
+      bumpReplays();
     } catch (e) {
       console.warn("could not save replay", e);
     }
@@ -301,20 +377,14 @@ class App {
   }
 
   syncFinish() {
-    const show = this.canWatchLast();
-    const bar = document.getElementById("finish");
-    if (bar.hidden === show) bar.hidden = !show;
+    const v = this.canWatchLast();
+    if (hud.finish !== v) setHud((h) => { h.finish = v; });
   }
 
   syncVod() {
     const replay = this.playing && this.session.in_replay();
     const practice = this.playing && this.session.in_practice();
-    const bar = document.getElementById("vod");
-    if (bar.hidden === (replay || practice)) bar.hidden = !(replay || practice);
-    const p = document.getElementById("practice-button");
-    if (p.hidden === replay) p.hidden = !replay;
-    const b = document.getElementById("back-button");
-    if (b.hidden === practice) b.hidden = !practice;
+    if (hud.replay !== replay || hud.practice !== practice) setHud((h) => { h.replay = replay; h.practice = practice; });
   }
 
   practice() {
@@ -332,7 +402,7 @@ class App {
   }
 
   watchLast() {
-    if (this.canWatchLast()) this.watch(this.lastReplay);
+    if (this.canWatchLast()) this.watch(this.lastReplay, this.lastReplayKey);
   }
 
   retry() {
@@ -340,13 +410,49 @@ class App {
     this.input.push("restart", false, 0);
   }
 
-  watch(text) {
+  watch(text, key, nav = "push") {
     const err = this.session.start_replay(text);
     if (err) {
       alert(err);
       return;
     }
-    this.show();
+    this.watching = key ?? null;
+    this.enterStage({ page: "replays", query: key ? { watch: key } : {} }, nav);
+  }
+
+  focusables() {
+    const scope = document.getElementById(this.drawerOpen ? "drawer" : "page");
+    return [...scope.querySelectorAll("button, [tabindex='0'], input, textarea")].filter((e) => e.offsetParent && e.tabIndex !== -1);
+  }
+
+  padNav(name) {
+    const home = current().page === "";
+    if (home && !this.drawerOpen && this.consoleApi) {
+      const dir = { b14: [-1, 0], "a0-": [-1, 0], b15: [1, 0], "a0+": [1, 0], b12: [0, -1], "a1-": [0, -1], b13: [0, 1], "a1+": [0, 1] }[name];
+      if (dir) { this.consoleApi.nav(dir); return; }
+      if (name === "b0") { (document.activeElement?.closest?.(".console") ? document.activeElement : null)?.click(); return; }
+    }
+    const items = this.focusables();
+    const i = items.indexOf(document.activeElement);
+    if (name === "b12" || name === "a1-") items[Math.max(0, i - 1)]?.focus();
+    if (name === "b13" || name === "a1+") items[Math.min(items.length - 1, i + 1)]?.focus();
+    if (name === "b0") document.activeElement?.click();
+    if (name === "b1") this.back();
+    if ((name === "b4" || name === "b5") && !this.drawerOpen) {
+      const ids = TABS.map((t) => t[0]);
+      go(ids[(ids.indexOf(current().page) + (name === "b5" ? 1 : ids.length - 1)) % ids.length]);
+    }
+    if (document.activeElement?.classList.contains("stepper")) {
+      const key = name === "b14" || name === "a0-" ? "ArrowLeft" : name === "b15" || name === "a0+" ? "ArrowRight" : null;
+      if (key) document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    }
+  }
+
+  back() {
+    if (capturing()) return;
+    if (this.drawerOpen) this.closeDrawer();
+    else if (current().page !== "") go("");
+    else if (this.canResume()) this.resume();
   }
 
   bindKeys() {
@@ -357,26 +463,25 @@ class App {
         return;
       }
       if (!this.playing) {
-        if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
-        if (e.code === "Escape") { this.pages.back(); e.preventDefault(); return; }
+        if (TEXT.includes(e.target.tagName)) return;
+        if (e.code === "Escape") { this.back(); e.preventDefault(); return; }
         const n = Number(e.key);
-        if (this.pages.current === "play" && n >= 1 && n <= MODES.length) this.pages.selectMode?.(n - 1);
-        else if (this.pages.current === "play" && this.pages.consoleKeys?.(e)) e.preventDefault();
+        const home = current().page === "";
+        if (home && n >= 1 && n <= MODES.length) this.consoleApi?.select(n - 1);
+        else if (home && this.consoleApi?.keys(e)) e.preventDefault();
         return;
       }
       if (this.drawerOpen) {
-        if (e.code === "Escape" || (e.code === "Tab" && !["INPUT", "TEXTAREA"].includes(e.target.tagName))) { this.closeDrawer(); e.preventDefault(); }
+        if (e.code === "Escape" || (e.code === "Tab" && !TEXT.includes(e.target.tagName))) { this.closeDrawer(); e.preventDefault(); }
         return;
       }
       if (e.code === "Tab" && !this.input.bound(e.code)) { this.openDrawer(); e.preventDefault(); return; }
       if (e.code === "KeyW" && !this.input.bound(e.code) && this.canWatchLast()) { this.watchLast(); e.preventDefault(); return; }
       const digit = /^Digit([0-8])$/.exec(e.code);
-      if (digit && !this.input.bound(e.code) && this.canPaint()) { this.brush = Number(digit[1]); this.renderBrush(); e.preventDefault(); return; }
+      if (digit && !this.input.bound(e.code) && this.canPaint()) { setBrush(Number(digit[1])); e.preventDefault(); return; }
       if (e.code === "Escape" && this.session.in_practice()) { this.backToReplay(); e.preventDefault(); return; }
       if (e.code === "Escape") {
-        const watching = this.session.in_replay();
-        if (watching) this.session.stop_replay();
-        this.openMenu(watching ? "replays" : this.net.room ? "lan" : undefined);
+        this.openMenu(this.session.in_replay() ? "replays" : this.net.room ? "lan" : undefined);
         e.preventDefault();
         return;
       }
@@ -395,16 +500,7 @@ class App {
     addEventListener("blur", () => this.input.releaseAll());
   }
 
-  buildTouch() {
-    const layer = document.getElementById("touch");
-    for (const [action, glyph] of TOUCH_LAYOUT) {
-      const b = document.createElement("button");
-      b.textContent = glyph;
-      b.style.color = ACTION_COLORS[action];
-      layer.append(b);
-      this.touchButtons.set(action, b);
-    }
-    const stage = this.stage;
+  bindTouch(stage) {
     const hit = (x, y) => {
       for (const [action, b] of this.touchButtons) {
         const r = b.getBoundingClientRect();
@@ -415,7 +511,7 @@ class App {
     const press = (id, action) => {
       this.fingers.set(id, action);
       if (action) {
-        this.touchButtons.get(action).classList.add("held");
+        setHeld((h) => { h[action] = true; });
         if (this.session.in_replay()) {
           const cmd = { move_left: "back", move_right: "forward", hard_drop: "pause", soft_drop: "pause", rotate_cw: "faster", rotate_ccw: "slower" }[action];
           if (cmd) this.session.replay_control(cmd);
@@ -426,13 +522,12 @@ class App {
       const action = this.fingers.get(id);
       this.fingers.delete(id);
       if (action) {
-        this.touchButtons.get(action).classList.remove("held");
+        setHeld((h) => { h[action] = [...this.fingers.values()].includes(action); });
         if (!this.session.in_replay()) this.input.touch(action, false, id);
       }
     };
     stage.addEventListener("touchstart", (e) => {
-      this.touchOn = true;
-      document.getElementById("touch").hidden = false;
+      setTouchOn(true);
       this.audio.unlock();
       for (const t of e.changedTouches) {
         if (t.target.closest?.("#stage-bar, #drawer, #finish, #brush, #vod")) return;
@@ -471,6 +566,7 @@ class App {
     const bottom = L.cssH - gap * 2;
     for (const [action, , cx, cy, side] of TOUCH_LAYOUT) {
       const b = this.touchButtons.get(action);
+      if (!b) continue;
       const width = side === "left" ? 3 : 2;
       const x0 = side === "left" ? gap * 2 : L.cssW - gap * 2 - width * size - (width - 1) * gap;
       b.style.left = `${x0 + cx * (size + gap)}px`;
@@ -491,11 +587,7 @@ class App {
       for (const msg of JSON.parse(this.session.bot_take_messages())) this.worker.postMessage(msg);
     }
     if (this.playing) this.screen.update(t);
+    else this.syncResume();
   }
 }
 
-await init();
-const app = new App();
-window.riceltris = app;
-await app.boot();
-export { ACTION_ORDER };

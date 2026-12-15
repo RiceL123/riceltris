@@ -92,7 +92,7 @@ export class Input {
       return;
     }
     if (!playing || this.app.drawerOpen) {
-      if (pressed) this.app.pages.padNav(name);
+      if (pressed) this.app.padNav(name);
       return;
     }
     for (const action of this.actionsForPad(name)) {

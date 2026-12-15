@@ -1,0 +1,18 @@
+import { createSignal, createStore } from "solid-js";
+import { loadSettings } from "./store.js";
+
+export const [settings, setSettings] = createStore(loadSettings());
+export const [skin, setSkin] = createSignal({ style: "flat", colors: [] });
+export const [playing, setPlaying] = createSignal(false);
+export const [drawerOpen, setDrawerOpen] = createSignal(false);
+export const [touchOn, setTouchOn] = createSignal(matchMedia("(pointer: coarse)").matches);
+export const [brush, setBrush] = createSignal(8);
+export const [capturing, setCapturing] = createSignal(null);
+export const [hud, setHud] = createStore({ finish: false, replay: false, practice: false, paint: false });
+export const [resumable, setResumable] = createSignal(null);
+export const [replaysChanged, setReplaysChanged] = createSignal(0);
+export const [held, setHeld] = createStore({});
+
+export function bumpReplays() {
+  setReplaysChanged((n) => n + 1);
+}

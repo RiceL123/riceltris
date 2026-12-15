@@ -43,6 +43,15 @@ jobs:
         with:
           version: ${{ env.EMSDK_VERSION }}
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: site/.nvmrc
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Install site dependencies
+        run: npm ci --prefix site
+
       - name: Build
         run: scripts/build-site.sh
 

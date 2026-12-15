@@ -2,45 +2,26 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+(() => {
+  const parts = location.pathname.split("/");
+  if (parts.pop() === "" && ["play", "settings", "replays", "lan", "scoring", "about"].includes(parts[parts.length - 1])) parts.pop();
+  const base = document.createElement("base");
+  base.href = parts.join("/") + "/";
+  document.head.prepend(base);
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#121316">
 <meta name="description" content="riceltris: a falling-block puzzle game. Sprint, cheese race, zen, versus Cold Clear, and LAN play with friends.">
 <title>riceltris</title>
-<link rel="preload" href="fonts/BarlowCondensed-Bold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/Barlow-Medium.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/JetBrainsMono.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
+<link rel="preload" href="/fonts/BarlowCondensed-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/Barlow-Medium.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/JetBrainsMono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header id="top">
-  <a id="logo" href="#play" aria-label="riceltris">
-    <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-    <span class="word">RICELTRIS</span>
-    <span class="build" id="build"></span>
-  </a>
-  <nav id="nav"></nav>
-  <button id="resume" class="btn primary" hidden>Resume</button>
-</header>
-<main id="page"></main>
-<div id="stage" hidden>
-  <canvas id="screen"></canvas>
-  <div id="touch" hidden></div>
-  <div id="stage-bar">
-    <button id="settings-button" class="chip-btn" title="Settings (Tab)"><span>Settings</span><kbd>Tab</kbd></button>
-    <button id="menu-button" class="chip-btn" title="Menu (Esc)"><span>Menu</span><kbd>Esc</kbd></button>
-  </div>
-  <div id="brush" hidden></div>
-  <div id="finish" hidden>
-    <button id="watch-button" class="chip-btn"><span>Watch replay</span><kbd>W</kbd></button>
-    <button id="retry-button" class="chip-btn"><span>Retry</span><kbd>R</kbd></button>
-  </div>
-  <div id="vod" hidden>
-    <button id="practice-button" class="chip-btn"><span>Practice from here</span><kbd>Z</kbd></button>
-    <button id="back-button" class="chip-btn"><span>Back to replay</span><kbd>Esc</kbd></button>
-  </div>
-  <aside id="drawer" hidden></aside>
-</div>
 <script src="rtc.js"></script>
-<script type="module" src="js/main.js"></script>
+<script type="module" src="/src/main.jsx"></script>
 </body>
 </html>

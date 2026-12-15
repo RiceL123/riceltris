@@ -73,9 +73,12 @@ cargo build -p riceltris-godot && godot --path godot
 ```
 
 The website is `crates/riceltris-web` (the Rust core through wasm-bindgen) plus
-the page in `site/`. Building it needs the `wasm32-unknown-unknown` target,
-`wasm-bindgen-cli` 0.2.130, and, for Cold Clear's worker, nightly Rust with
-`rust-src` and an activated emsdk.
+the SolidJS app in `site/`, bundled by Vite. Building it needs the
+`wasm32-unknown-unknown` target, `wasm-bindgen-cli` 0.2.130, Node 22 (the script
+runs `npm ci` in `site/` when `node_modules` is missing), and, for Cold Clear's
+worker, nightly Rust with `rust-src` and an activated emsdk. After one full build,
+`npm --prefix site run dev` serves the app with hot reload, taking the wasm and
+worker files from `target/site`.
 
 ## Releasing
 
@@ -86,4 +89,4 @@ Pushes to `main` redeploy the web build to GitHub Pages.
 
 MIT. Cold Clear 2 is MIT OR Apache-2.0 (see `vendor/cold-clear-2`). JetBrains
 Mono and Barlow are under the SIL Open Font License (`godot/fonts/OFL-*.txt`,
-`site/fonts/OFL-*.txt`).
+`site/public/fonts/OFL-*.txt`).

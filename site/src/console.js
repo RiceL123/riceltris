@@ -1,10 +1,9 @@
 import { drawBlock } from "./blocks.js";
 import { files } from "./store.js";
 
-const NS = "http://www.w3.org/2000/svg";
 const KEYS = ["sprint", "blitz", "cheese100", "zen", "versus"];
 
-const ICONS = {
+export const ICONS = {
   versus: "M6 8l9 8-9 8M26 8l-9 8 9 8M3 28h26",
   sprint: "M7 28V4M7 5h17l-4 5 4 5H7M12 20h12M16 24h8",
   blitz: "M18 3L7 18h8l-2 11 12-16h-8l3-10z",
@@ -19,17 +18,6 @@ const ICONS = {
   lan: "M13 4h6v6h-6zM4 22h6v6H4zM22 22h6v6h-6zM16 10v6M7 22v-6h18v6",
   about: "M16 3l13 13-13 13L3 16zM16 13v9M16 9v1",
 };
-
-export function icon(name, cls = "ico") {
-  const svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("viewBox", "0 0 32 32");
-  svg.setAttribute("class", cls);
-  svg.setAttribute("aria-hidden", "true");
-  const p = document.createElementNS(NS, "path");
-  p.setAttribute("d", ICONS[name]);
-  svg.append(p);
-  return svg;
-}
 
 export async function modeRecords() {
   const out = Object.fromEntries(KEYS.map((k) => [k, { runs: 0, last: "" }]));

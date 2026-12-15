@@ -15,6 +15,8 @@ RUSTFLAGS="-C panic=abort $(link \
 cargo +nightly build -Zbuild-std=std,panic_abort -p riceltris-cc-worker \
   --target wasm32-unknown-emscripten --release --target-dir target/cc-worker
 cc=target/cc-worker/wasm32-unknown-emscripten/release
-cp -R site/. "$out/"
+[ -d site/node_modules ] || npm --prefix site ci --no-audit --no-fund
+npm --prefix site run build -- --outDir "$PWD/$out" --emptyOutDir false
+cp "$out/index.html" "$out/404.html"
 cp "$cc/cold_clear.js" "$cc/cold_clear.wasm" web/cc-worker.js web/rtc.js "$out/"
 echo "Built $out (serve it: python3 -m http.server 8000 -d $out)"
