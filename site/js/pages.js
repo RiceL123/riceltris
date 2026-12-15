@@ -177,6 +177,11 @@ export class Pages {
   }
 
   padNav(name) {
+    if (this.current === "play" && this.consoleNav) {
+      const dir = { b14: [-1, 0], "a0-": [-1, 0], b15: [1, 0], "a0+": [1, 0], b12: [0, -1], "a1-": [0, -1], b13: [0, 1], "a1+": [0, 1] }[name];
+      if (dir) { this.consoleNav(dir); return; }
+      if (name === "b0") { (document.activeElement?.closest?.(".console") ? document.activeElement : null)?.click(); return; }
+    }
     const items = this.focusables();
     const i = items.indexOf(document.activeElement);
     if (name === "b12" || name === "a1-") items[Math.max(0, i - 1)]?.focus();
@@ -291,19 +296,64 @@ export class Pages {
       ["Replays", "replays", () => this.show("replays")], ["Scoring", "scoring", () => this.show("scoring")],
       ["LAN Room", "lan", () => this.show("lan")], ["About", "about", () => this.show("about")],
     ];
-    const tiles = TILES.map(([label, ic, go], i) => el("button", { class: "tile", style: `--r:${i >> 1};--c:${i & 1}`, onclick: go }, icon(ic), el("span", {}, label)));
+    const tiles = TILES.map(([label, ic, go], i) => el("button", { class: "tile", style: `--r:${i >> 1};--c:${i & 1}`, "data-tile": i, onclick: go }, icon(ic), el("span", {}, label)));
+    const sdfText = s.sdf >= SDF_INSTANT ? "Instant" : `${s.sdf}×`;
+    const scoring = JSON.parse(app.wasm.scoring());
+    const PREVIEWS = [
+      () => ["How pieces move when you hold a direction.", [["DAS", `${s.das} ms`], ["ARR", `${s.arr} ms`], ["Soft drop", sdfText]]],
+      () => ["Keyboard and controller bindings.", ACTION_ORDER.map((a) => [ACTION_LABELS[a], (s.keys[a] || []).map(keyLabel).join("  ") || "—"])],
+      () => ["Block style for every board.", [["Skin", app.settings.skin]], "skin"],
+      () => ["Sound pack, voice and volume.", [["Volume", `${s.volume}%`], ["Voice", s.voice], ["Pack", s.pack || "Built in"]]],
+      () => ["Watch, export or delete your recent rounds.", [["Saved", "…"]], "replays"],
+      () => ["How lines turn into attack.", scoring.rows.slice(0, 8).map(([k, v]) => [k, String(v)])],
+      () => ["Play a friend on your network. One room code, no server.", [["Name", s.name], ["Bag", ["7-bag", "14-bag", "Random"][s.randomizer] ?? "7-bag"]]],
+      () => [`${a.name} v${a.version}`, [["License", a.license], ["Bot", a.bot.name], ["Built with", (a.languages || []).join(", ")]]],
+    ];
+    const tview = el("div", { class: "tview" });
+    let viewing = null;
+    const preview = (t) => {
+      const i = t ? Number(t.dataset.tile) : null;
+      if (i === viewing) return;
+      viewing = i;
+      root.classList.toggle("viewing", i !== null);
+      if (i === null) {
+        name.textContent = MODES[this.selected].name;
+        sub.textContent = MODES[this.selected].sub;
+        fplayText.textContent = "Click the board to play";
+        return;
+      }
+      const [sub2, rows, art] = PREVIEWS[i]();
+      name.textContent = TILES[i][0];
+      sub.textContent = sub2;
+      fplayText.textContent = "Click to open";
+      const list = el("dl", {}, rows.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]).flat());
+      tview.replaceChildren(list);
+      if (art === "skin") {
+        const c = el("canvas", { width: 300, height: 220 });
+        const ctx = c.getContext("2d");
+        for (let k = 1; k <= 7; k++) drawPiece(ctx, app.wasm.piece_cells(k), k, 22 + ((k - 1) % 3) * 92, 24 + Math.floor((k - 1) / 3) * 66, 18, app.skin);
+        tview.append(c);
+      }
+      if (art === "replays") this.replayEntries().then((e) => {
+        if (viewing !== i) return;
+        list.replaceChildren(...[["Saved", String(e.length)], ...e.slice(0, 6).map((x) => [x.info.mode, x.info.result])].map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]).flat());
+      });
+    };
     const nameField = el("input", { type: "text", value: s.name, maxlength: 16, "aria-label": "player name", "data-key": "console-name",
       onchange: (e) => { app.set("name", e.target.value.trim() || s.name); youTag.textContent = s.name; } });
     const notice = app.canResume()
       ? el("button", { class: "notice live", onclick: () => app.resume() }, el("span", { class: "ntag" }, "In progress"), el("b", {}, "Resume"), el("span", {}, app.resumeSummary()))
       : el("button", { class: "notice", onclick: () => this.show("lan") }, el("span", { class: "ntag" }, "LAN"), el("b", {}, "Play a friend"), el("span", {}, "One room code, no server"));
+    const fplayText = el("span", {}, "Click the board to play");
+    const activate = () => (viewing === null ? app.start(this.selected) : TILES[viewing][2]());
     const frame = el("div", { class: "frame", role: "button", tabindex: 0, "aria-label": "start the selected mode",
-      onclick: () => app.start(this.selected), onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { app.start(this.selected); e.preventDefault(); } } },
+      onclick: activate, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { activate(); e.preventDefault(); e.stopPropagation(); } } },
       el("i", { class: "corner tl" }), el("i", { class: "corner tr" }), el("i", { class: "corner bl" }), el("i", { class: "corner br" }),
       el("i", { class: "mark ml" }), el("i", { class: "mark mr" }),
       el("div", { class: "well" }, boards,
         el("div", { class: "fhead" }, name, sub),
-        el("div", { class: "fplay" }, el("i"), "Click the board to play")));
+        tview,
+        el("div", { class: "fplay" }, el("i"), fplayText)));
     const ring = el("div", { class: "fring", "aria-hidden": "true" }, el("i", { class: "tl" }), el("i", { class: "tr" }), el("i", { class: "bl" }), el("i", { class: "br" }));
     root = el("section", { class: `console${MODES[this.selected].key === "versus" ? "" : " solo"}` },
       el("div", { class: "stage" }, fx, ring,
@@ -335,12 +385,21 @@ export class Pages {
     for (let i = 0; i < t.length; i += 2) drawBlock(av, 8 + t[i] * 12, 20 + t[i + 1] * 12, 12, 12, 6, app.skin);
     const stage = root.querySelector(".stage");
     let hovered = null;
-    const target = () => hovered || (stage.contains(document.activeElement) && document.activeElement.matches("button, .frame") ? document.activeElement : frame);
-    stage.addEventListener("pointerover", (e) => { hovered = e.target.closest("button, .frame"); });
-    stage.addEventListener("pointerleave", () => { hovered = null; });
+    let lastXY = "";
+    const focused = () => (stage.contains(document.activeElement) && document.activeElement.matches("button, .frame") ? document.activeElement : null);
+    const target = () => (hovered?.isConnected ? hovered : null) || focused() || frame;
+    stage.addEventListener("pointermove", (e) => {
+      const xy = `${e.screenX},${e.screenY}`;
+      if (xy === lastXY || e.pointerType === "touch") return;
+      lastXY = xy;
+      const over = e.target.closest("button, .frame");
+      if (over && stage.contains(over)) hovered = over;
+    });
     const follow = () => {
       if (!stage.isConnected) return;
       const t = target();
+      if (t.classList.contains("tile")) preview(t);
+      else if (t !== frame) preview(null);
       const sr = stage.getBoundingClientRect();
       const k = root.classList.contains("fitted") ? sr.width / 1600 : 1;
       const r = t.getBoundingClientRect();
@@ -364,13 +423,36 @@ export class Pages {
     addEventListener("resize", fit);
     requestAnimationFrame(fit);
     fit();
+    this.consoleNav = (dir) => {
+      const cur = (hovered?.isConnected ? hovered : null) || focused() || cards[this.selected];
+      hovered = null;
+      if (dir[0] === 0 && cur.classList.contains("card")) {
+        cards[(this.selected + (dir[1] > 0 ? 1 : MODES.length - 1)) % MODES.length].focus();
+        return;
+      }
+      const c = cur.getBoundingClientRect();
+      const [cx, cy] = [c.left + c.width / 2, c.top + c.height / 2];
+      const gap = (lo, hi, v) => (v < lo ? lo - v : v > hi ? v - hi : 0);
+      let best = null;
+      let bestScore = Infinity;
+      for (const n of [...cards, frame, ...tiles, ...root.querySelectorAll(".under button, .notice")]) {
+        if (n === cur || !n.getClientRects().length) continue;
+        const r = n.getBoundingClientRect();
+        if ((r.left + r.width / 2 - cx) * dir[0] + (r.top + r.height / 2 - cy) * dir[1] <= 4) continue;
+        const along = dir[0] ? gap(r.left, r.right, cx) : gap(r.top, r.bottom, cy);
+        const perp = dir[0] ? gap(r.top, r.bottom, cy) : gap(r.left, r.right, cx);
+        const score = along + 2.5 * perp;
+        if (score < bestScore) { bestScore = score; best = n; }
+      }
+      if (best?.classList.contains("card") && !cur.classList.contains("card")) best = cards[this.selected];
+      best?.focus();
+    };
     this.consoleKeys = (e) => {
       if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return false;
-      if (e.code === "ArrowDown" || e.code === "ArrowUp") {
-        const i = (this.selected + (e.code === "ArrowDown" ? 1 : MODES.length - 1)) % MODES.length;
-        cards[i].focus();
-        return true;
-      }
+      const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code];
+      if (dir) { this.consoleNav(dir); return true; }
+      if (e.code === "Enter" && hovered?.isConnected && hovered !== document.activeElement) { hovered.click(); return true; }
+      if (e.code === "Tab") hovered = null;
       if (e.code === "Enter" && !(document.activeElement?.tagName === "BUTTON" && !document.activeElement.classList.contains("card"))) {
         app.start(this.selected);
         return true;
