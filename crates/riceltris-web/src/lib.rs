@@ -176,6 +176,11 @@ impl Session {
         c.sdf = if sdf >= instant_sdf { f64::INFINITY } else { sdf.max(1.0) };
     }
 
+    pub fn set_countdown(&mut self, on: bool) {
+        let c = self.game.config_mut();
+        c.countdown_steps = if on { Config::default().countdown_steps } else { 0 };
+    }
+
     pub fn set_bot_solo(&mut self, on: bool) {
         self.bot_solo = on;
     }

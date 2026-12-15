@@ -57,6 +57,10 @@ var _fx_t := -1.0
 var _hoverables: Array[Control] = []
 var _last_mouse := Vector2(-1, -1)
 var _viewing := -1
+var _bv: SubViewport
+var _bart: Control
+var _deep: Control
+var _ftilt := Vector2.ZERO
 var _view: Array = []
 
 
@@ -408,9 +412,23 @@ func _draw_card(b: Button, i: int) -> void:
 func _build_frame() -> void:
 	_frame = _button(_draw_frame, _activate_frame)
 	_frame.tooltip_text = "Start the selected mode"
+	_bv = SubViewport.new()
+	_bv.transparent_bg = true
+	_bv.disable_3d = true
+	_bv.gui_disable_input = true
+	_bart = Control.new()
+	_bart.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bart.draw.connect(_draw_boards_art)
+	_bv.add_child(_bart)
+	_deep = Control.new()
+	_deep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_deep.draw.connect(_draw_deep)
+	_deep.add_child(_bv)
+	_frame.add_child(_deep)
+	visibility_changed.connect(_sync_boards_view)
 	for k in 2:
 		var a := Attract.new(app)
-		_frame.add_child(a)
+		_bart.add_child(a)
 		_boards.append(a)
 
 
@@ -442,60 +460,45 @@ func _draw_frame(b: Button) -> void:
 	var hot := _hot(b)
 	var w := b.size.x
 	var h := b.size.y
-	b.draw_rect(Rect2(-11, -11, w + 22, h + 22), LINE, false, 2.0)
-	b.draw_rect(Rect2(w * 0.28, -16, w * 0.44, 6), LINE)
+	_prect(b, Rect2(-11, -11, w + 22, h + 22), LINE, false, 2.0)
+	_prect(b, Rect2(w * 0.28, -16, w * 0.44, 6), LINE)
 	var my := h / 2.0
-	_fill(b, PackedVector2Array([Vector2(-34, my - 12), Vector2(-22, my), Vector2(-34, my + 12)]), Style.YELLOW)
-	_fill(b, PackedVector2Array([Vector2(w + 34, my - 12), Vector2(w + 22, my), Vector2(w + 34, my + 12)]), Style.YELLOW)
-	b.draw_rect(Rect2(0, 0, w, h), Color("08090b"))
+	_pfill(b, PackedVector2Array([Vector2(-34, my - 12), Vector2(-22, my), Vector2(-34, my + 12)]), Style.YELLOW)
+	_pfill(b, PackedVector2Array([Vector2(w + 34, my - 12), Vector2(w + 22, my), Vector2(w + 34, my + 12)]), Style.YELLOW)
+	_prect(b, Rect2(0, 0, w, h), Color("08090b"))
 	var y := 0.0
 	while y < h:
-		b.draw_rect(Rect2(0, y, w, 1), Color(1, 1, 1, 0.025))
+		_prect(b, Rect2(0, y, w, 1), Color(1, 1, 1, 0.025))
 		y += 3
 	var x := 0.0
 	while x < w:
-		b.draw_rect(Rect2(x, 0, 1, h), Color(0.588, 0.824, 1, 0.05))
+		_prect(b, Rect2(x, 0, 1, h), Color(0.588, 0.824, 1, 0.05))
 		x += 58
 	y = 0.0
 	while y < h:
-		b.draw_rect(Rect2(0, y, w, 1), Color(0.588, 0.824, 1, 0.05))
+		_prect(b, Rect2(0, y, w, 1), Color(0.588, 0.824, 1, 0.05))
 		y += 58
-	b.draw_rect(Rect2(0.5, 0.5, w - 1, h - 1), Color("5a5d66") if hot else Color("2e3238"), false, 1.0)
+	_prect(b, Rect2(0.5, 0.5, w - 1, h - 1), Color("5a5d66") if hot else Color("2e3238"), false, 1.0)
 	var m: Dictionary = app.MODES[selected]
 	var versus: bool = m.key == "versus"
 	var viewing := _viewing >= 0
-	var rects := [] if viewing else _board_rects()
-	for r in rects:
-		b.draw_rect(r, Color(0, 0, 0, 0.5))
-		b.draw_rect(r.grow(0.5), Color("33373e"), false, 1.0)
 	if viewing:
 		_draw_view(b)
-	elif versus:
-		var names: Array[String] = [app.player_name().to_upper(), "COLD CLEAR"]
-		for k in 2:
-			var r: Rect2 = rects[k]
-			var tw := Style.text_width(names[k], 12, Style.DISPLAY, 700, 0.14) + 20
-			b.draw_rect(Rect2(r.position.x - 1, r.end.y + 26 - 20, tw, 20), Style.YELLOW if k == 1 else Color("eceae4"))
-			Style.text(b, Vector2(r.position.x + 9, r.end.y + 16 + Style.baseline(12, Style.DISPLAY, 700)), names[k], 12, Style.INK, Style.DISPLAY, 700, 0.14)
-		var vfs := 44 if fitted else 28
-		var mid: float = (rects[0].end.x + rects[1].position.x) / 2.0
-		Style.text(b, Vector2(mid - 60, rects[0].get_center().y + Style.baseline(vfs, Style.DISPLAY, 700)), "VS", vfs, Style.YELLOW, Style.DISPLAY, 700, 0.06,
-			HORIZONTAL_ALIGNMENT_CENTER, 120)
 	var nfs := 30 if fitted else 22
 	var hx := 22.0 if fitted else 14.0
 	var hy := (16.0 if fitted else 12.0) + nfs * 0.85
 	var nm := str(TILES[_viewing][0] if viewing else m.name).to_upper()
 	var desc: String = _view[0] if viewing else m.sub
-	Style.text(b, Vector2(hx, hy), nm, nfs, Color("eceef0"), Style.DISPLAY, 700, 0.08)
+	_ptext(b, Vector2(hx, hy), nm, nfs, Color("eceef0"), Style.DISPLAY, 700, 0.08)
 	if fitted and not versus:
 		var sy := hy + 4 + 11
 		for line in _wrap(desc, 11, w - hx * 2):
-			Style.text(b, Vector2(hx, sy), line, 11, DIM, Style.MONO, 500, 0.04)
+			_ptext(b, Vector2(hx, sy), line, 11, DIM, Style.MONO, 500, 0.04)
 			sy += 15
 	elif fitted:
 		var sx := hx + Style.text_width(nm, nfs, Style.DISPLAY, 700, 0.08) + 14
 		var sub := _fit(desc, 12, Style.MONO, 500, 0.04, w - 22 - sx)
-		Style.text(b, Vector2(sx, hy), sub, 12, DIM, Style.MONO, 500, 0.04)
+		_ptext(b, Vector2(sx, hy), sub, 12, DIM, Style.MONO, 500, 0.04)
 	var pfs := 12 if fitted else 10
 	var hint := "CLICK TO OPEN" if viewing else "CLICK THE BOARD TO PLAY"
 	var hw := Style.text_width(hint, pfs, Style.MONO, 600, 0.16)
@@ -504,9 +507,8 @@ func _draw_frame(b: Button) -> void:
 		px = (w - hw - 20) / 2.0 + 20
 	var py := h - (14.0 if fitted else 10.0) - 8
 	var hc := Style.YELLOW if hot else DIM
-	Style.text(b, Vector2(px, py + Style.baseline(pfs, Style.MONO, 600)), hint, pfs, hc, Style.MONO, 600, 0.16)
-	_fill(b, PackedVector2Array([Vector2(px - 20, py - 6), Vector2(px - 10, py), Vector2(px - 20, py + 6)]), Style.YELLOW)
-
+	_ptext(b, Vector2(px, py + Style.baseline(pfs, Style.MONO, 600)), hint, pfs, hc, Style.MONO, 600, 0.16)
+	_pfill(b, PackedVector2Array([Vector2(px - 20, py - 6), Vector2(px - 10, py), Vector2(px - 20, py + 6)]), Style.YELLOW)
 
 func _build_under() -> void:
 	_start = _button(func(b: Button) -> void: _draw_go(b, "START", "ENTER", app.MODES[selected].icon, false),
@@ -633,11 +635,11 @@ func _select(i: int) -> void:
 	if changed:
 		var m: Dictionary = app.MODES[i]
 		for k in 2:
-			_frame.remove_child(_boards[k])
+			_bart.remove_child(_boards[k])
 			_boards[k].queue_free()
 			_boards[k] = Attract.new(app, 7 if k == 0 and m.art == "cheese" else 0)
 			_boards[k].set_meta("garbage", 7 if k == 0 and m.art == "cheese" else 0)
-			_frame.add_child(_boards[k])
+			_bart.add_child(_boards[k])
 	_resize_frame(not first)
 	if swept:
 		_sweep()
@@ -693,11 +695,123 @@ func _sweep() -> void:
 func _place_boards() -> void:
 	var rects := _board_rects()
 	for k in 2:
-		_boards[k].visible = k < rects.size() and _viewing < 0
+		_boards[k].visible = k < rects.size()
 		if k < rects.size():
 			_boards[k].position = (rects[k] as Rect2).position
 			_boards[k].size = (rects[k] as Rect2).size
+	_deep.size = _frame.size
+	_bart.size = _frame.size
+	var k := clampf(_frame.get_global_transform_with_canvas().get_scale().x, 0.5, 3.0)
+	_bv.size = Vector2i((_frame.size * k).ceil()).max(Vector2i.ONE)
+	_bart.scale = Vector2(k, k)
+	_sync_boards_view()
+	_bart.queue_redraw()
+	_deep.queue_redraw()
 	_frame.queue_redraw()
+
+
+func _sync_boards_view() -> void:
+	if _bv == null:
+		return
+	var on := _viewing < 0 and is_visible_in_tree()
+	_bart.visible = on
+	_bv.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+
+
+func _persp(p: Vector2, c: Vector2, ay: float, ax: float, dist: float) -> Vector2:
+	var d := p - c
+	var y1 := d.y * cos(ax)
+	var z1 := d.y * sin(ax)
+	var x2 := d.x * cos(ay) + z1 * sin(ay)
+	var z2 := -d.x * sin(ay) + z1 * cos(ay)
+	return c + Vector2(x2, y1) * (dist / (dist - z2))
+
+
+func _fp(p: Vector2) -> Vector2:
+	if _ftilt == Vector2.ZERO:
+		return p
+	return _persp(p, _frame.size / 2.0, _ftilt.x, _ftilt.y, 1600.0)
+
+
+func _quad(r: Rect2) -> PackedVector2Array:
+	return PackedVector2Array([_fp(r.position), _fp(Vector2(r.end.x, r.position.y)), _fp(r.end), _fp(Vector2(r.position.x, r.end.y))])
+
+
+func _prect(ci: CanvasItem, r: Rect2, col: Color, filled := true, width := 1.0) -> void:
+	var q := _quad(r)
+	if filled:
+		_fill(ci, q, col)
+	else:
+		ci.draw_polyline(q + PackedVector2Array([q[0]]), col, width)
+
+
+func _pfill(ci: CanvasItem, pts: PackedVector2Array, col: Color) -> void:
+	var out := PackedVector2Array()
+	for v in pts:
+		out.append(_fp(v))
+	_fill(ci, out, col)
+
+
+func _at(ci: CanvasItem, pos: Vector2) -> void:
+	var q := _fp(pos)
+	ci.draw_set_transform_matrix(Transform2D(_fp(pos + Vector2(1, 0)) - q, _fp(pos + Vector2(0, 1)) - q, q))
+
+
+func _ptext(ci: CanvasItem, pos: Vector2, text: String, fs: int, col: Color, family: int, weight: int, tracking := 0.0,
+		align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0) -> void:
+	_at(ci, pos)
+	Style.text(ci, Vector2.ZERO, text, fs, col, family, weight, tracking, align, width)
+	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+func _boards_box() -> Rect2:
+	var versus: bool = app.MODES[selected].key == "versus"
+	var top := (64.0 if versus else 92.0) if fitted else 48.0
+	var bottom := 58.0 if fitted else 54.0
+	return Rect2(0, top, _frame.size.x, _frame.size.y - top - bottom)
+
+
+func _draw_boards_art() -> void:
+	if _viewing >= 0:
+		return
+	var rects := _board_rects()
+	for r in rects:
+		_bart.draw_rect(r, Color(0, 0, 0, 0.5))
+		_bart.draw_rect(r.grow(0.5), Color("33373e"), false, 1.0)
+	if app.MODES[selected].key != "versus":
+		return
+	var names: Array[String] = [app.player_name().to_upper(), "COLD CLEAR"]
+	for k in 2:
+		var r: Rect2 = rects[k]
+		var tw := Style.text_width(names[k], 12, Style.DISPLAY, 700, 0.14) + 20
+		_bart.draw_rect(Rect2(r.position.x - 1, r.end.y + 26 - 20, tw, 20), Style.YELLOW if k == 1 else Color("eceae4"))
+		Style.text(_bart, Vector2(r.position.x + 9, r.end.y + 16 + Style.baseline(12, Style.DISPLAY, 700)), names[k], 12, Style.INK, Style.DISPLAY, 700, 0.14)
+	var vfs := 44 if fitted else 28
+	var mid: float = (rects[0].end.x + rects[1].position.x) / 2.0
+	Style.text(_bart, Vector2(mid - 60, rects[0].get_center().y + Style.baseline(vfs, Style.DISPLAY, 700)), "VS", vfs, Style.YELLOW, Style.DISPLAY, 700, 0.06,
+		HORIZONTAL_ALIGNMENT_CENTER, 120)
+
+
+func _draw_deep() -> void:
+	if _viewing >= 0:
+		return
+	var s := _deep.size
+	if s.x <= 0 or s.y <= 0:
+		return
+	var c := _boards_box().get_center()
+	var shift := Vector2(_par.x * 14, _par.y * 10)
+	var ay := deg_to_rad(10.0 * _par.x)
+	var ax := deg_to_rad(-7.0 * _par.y)
+	var n := 6
+	var tex := _bv.get_texture()
+	var white := PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE])
+	for i in n:
+		for j in n:
+			var uv := PackedVector2Array([Vector2(i, j) / n, Vector2(i + 1, j) / n, Vector2(i + 1, j + 1) / n, Vector2(i, j + 1) / n])
+			var pts := PackedVector2Array()
+			for u in uv:
+				pts.append(_fp(_persp(u * s, c, ay, ax, 700.0) + shift))
+			_deep.draw_polygon(pts, white, uv, tex)
 
 
 func focus_selected() -> void:
@@ -1060,10 +1174,10 @@ func _draw_view(b: Button) -> void:
 		if y + 22 > b.size.y - 58:
 			break
 		var k := str(row[0]).to_upper()
-		Style.text(b, Vector2(hx, y + 14), k, 13, DIM, Style.DISPLAY, 600, 0.14)
+		_ptext(b, Vector2(hx, y + 14), k, 13, DIM, Style.DISPLAY, 600, 0.14)
 		var kw := Style.text_width(k, 13, Style.DISPLAY, 600, 0.14) + 18
 		var v := _fit(str(row[1]), 14, Style.MONO, 600, 0.0, w - hx * 2 - kw)
-		Style.text(b, Vector2(w - hx - Style.text_width(v, 14, Style.MONO, 600), y + 14), v, 14, Color("eceae4"), Style.MONO, 600)
+		_ptext(b, Vector2(w - hx - Style.text_width(v, 14, Style.MONO, 600), y + 14), v, 14, Color("eceae4"), Style.MONO, 600)
 		y += 26
 	if _view.size() > 2 and _view[2] == "skin":
 		y += 12
@@ -1074,7 +1188,9 @@ func _draw_view(b: Button) -> void:
 			var px := ox + (22 + ((kind - 1) % 3) * 92) * s
 			var py := y + (24 + floori((kind - 1) / 3.0) * 66) * s
 			for q in range(0, cells.size(), 2):
-				app.draw_block(b, Rect2(Vector2(px + cells[q] * 18 * s, py + cells[q + 1] * 18 * s), Vector2(18, 18) * s), kind)
+				_at(b, Vector2(px + cells[q] * 18 * s, py + cells[q + 1] * 18 * s))
+				app.draw_block(b, Rect2(Vector2.ZERO, Vector2(18, 18) * s), kind)
+			b.draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
 func _process(dt: float) -> void:
@@ -1104,6 +1220,9 @@ func _apply_parallax() -> void:
 	_hud.position = Vector2(_par.x * -4, _par.y * -3)
 	_tilt(_cards)
 	_tilt(_tile_nodes)
+	_ftilt = Vector2(deg_to_rad(3.0 * _par.x), deg_to_rad(-2.0 * _par.y))
+	_frame.queue_redraw()
+	_deep.queue_redraw()
 
 
 func _tilt(items: Array[Button]) -> void:
