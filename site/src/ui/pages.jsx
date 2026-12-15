@@ -14,7 +14,7 @@ export function Replays(props) {
   let importer;
   return (
     <>
-      <Head idx="03" section="Archive" title="Replays" lede="Every finished round is kept in this browser, the latest 100. Watch with ← → to seek, ↑ ↓ for speed, Space to pause." />
+      <Head section="Archive" title="Replays" lede="Every finished round is kept in this browser, the latest 100. Watch with ← → to seek, ↑ ↓ for speed, Space to pause." />
       <Box title="Saved rounds">
         <div>
           <Switch>
@@ -68,7 +68,7 @@ export function Scoring(props) {
   };
   return (
     <>
-      <Head idx="04" section="Reference" title="Scoring" lede="Lines sent to your opponent. Attacks cancel garbage waiting on your own board first; whatever is left is sent." />
+      <Head section="Reference" title="Scoring" lede="Lines sent to your opponent. Attacks cancel garbage waiting on your own board first; whatever is left is sent." />
       <div class="grid">
         <Box title="Clears">
           <table class="t">
@@ -118,7 +118,7 @@ export function About(props) {
   const a = JSON.parse(props.app.wasm.about_info());
   return (
     <>
-      <Head idx="06" section="Credits" title="About" lede="A falling-block puzzle game for the browser, the desktop and the terminal. Rules, replays and netcode live in one Rust core compiled to WebAssembly; this page is a thin shell around it, with no server behind it." />
+      <Head section="Credits" title="About" lede="A falling-block puzzle game for the browser, the desktop and the terminal. Rules, replays and netcode live in one Rust core compiled to WebAssembly; this page is a thin shell around it, with no server behind it." />
       <section class="box dark">
         <span class="title">Opponent</span>
         <div style="display:flex;gap:24px;align-items:baseline;flex-wrap:wrap">
@@ -168,12 +168,11 @@ export function Pane(props) {
 export function Settings(props) {
   return (
     <>
-      <Head idx="05" section="Configuration" title="Settings" lede="Saved in this browser. Everything except Cold Clear can also be changed mid-game with Tab." />
+      <Head section="Configuration" title="Settings" lede="Saved in this browser. Everything except Cold Clear can also be changed mid-game with Tab." />
       <div class="tabs">
         <For each={SETTING_TABS}>
-          {([label, id], i) => (
+          {([label, id]) => (
             <button class={{ on: settingsTab() === id }} onClick={() => patch({ tab: id })}>
-              <i>{String(i() + 1).padStart(2, "0")}</i>
               {label}
             </button>
           )}

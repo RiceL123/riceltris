@@ -33,9 +33,8 @@ export function Root(props) {
         </a>
         <nav id="nav">
           <For each={TABS}>
-            {([id, tab, label], i) => (
+            {([id, tab, label]) => (
               <button data-tab={tab} class={{ active: route().page === id }} onClick={() => go(id)}>
-                <i>{String(i() + 1).padStart(2, "0")}</i>
                 {label}
               </button>
             )}

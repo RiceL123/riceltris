@@ -58,7 +58,6 @@ export function Head(props) {
   return (
     <header class="head">
       <div class="kicker">
-        <span class="idx">{props.idx}</span>
         <span>{props.section}</span>
         <span class="rule" />
         <span>RCL/TRS</span>

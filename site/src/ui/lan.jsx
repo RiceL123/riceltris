@@ -213,7 +213,7 @@ export function Lan(props) {
   let code;
   return (
     <>
-      <Head idx="02" section="Local network" title="LAN"
+      <Head section="Local network" title="LAN"
         lede="Play friends on the same network, a VPN (WireGuard, Tailscale) or through a forwarded port. No server. A desktop or terminal host shows one room code: paste it and you're in. A room hosted here sends each player an invite code and pastes back the code they reply with. Up to 8 players." />
       <Show when={net.ui.lastClosed && !net.ui.room}>
         <p class="bad">{`room closed: ${net.ui.lastClosed}`}</p>
