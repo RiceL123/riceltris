@@ -512,7 +512,7 @@ export class GameScreen {
   }
 
   oppLines(s, o) {
-    const lines = [["LINES", String(s.lines), C.text], ["ATTACK", String(s.attack), C.text], ["PPS", s.pps.toFixed(2), C.text], ["APM", s.apm.toFixed(1), C.text]];
+    const lines = [["LINES", String(s.lines ?? 0), C.text], ["ATTACK", String(s.attack ?? 0), C.text], ["PPS", (s.pps ?? 0).toFixed(2), C.text], ["APM", (s.apm ?? 0).toFixed(1), C.text]];
     if (o.bot && !s.replay && s.nodes !== undefined) {
       lines.push(["SEARCH", s.nodes >= 1e6 ? `${(s.nodes / 1e6).toFixed(1)}M` : `${Math.floor(s.nodes / 1000)}k`, C.text]);
       lines.push(["PACE", s.turn_based ? "turns" : `${s.bot_pps.toFixed(1)}/s`, C.text]);

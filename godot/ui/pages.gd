@@ -10,6 +10,7 @@ const NODE_LADDER := [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 
 const MAX_WIDTH := 1104.0
 const BAR_H := 56.0
 const DRAWER_MAX := 420.0
+const SETTINGS_BOARD_W := 230.0
 
 var app: Node
 var current := "play"
@@ -165,6 +166,10 @@ func narrow() -> bool:
 func content_width() -> float:
 	var vp := get_viewport().get_visible_rect().size.x
 	return minf(MAX_WIDTH, vp - 2 * (16.0 if narrow() else 28.0))
+
+
+func settings_width() -> float:
+	return content_width() - (0.0 if narrow() else SETTINGS_BOARD_W + 32.0)
 
 
 func drawer_width() -> float:
@@ -538,12 +543,24 @@ func _build_settings() -> void:
 		settings_tab = i
 		_build_page())
 	_page.add_child(strip)
-	match SETTING_TABS[settings_tab][1]:
-		"handling": _build_handling(_page, false)
-		"controls": _build_controls(_page, false)
-		"bot": _build_bot(_page)
-		"sound": _build_sound(_page, false)
-		"skin": _build_skin(_page, false)
+	var tab: String = SETTING_TABS[settings_tab][1]
+	var split: BoxContainer = VBoxContainer.new() if narrow() else HBoxContainer.new()
+	split.add_theme_constant_override("separation", 22 if narrow() else 32)
+	var board := LiveBoard.new(app, "bot" if tab == "bot" else "zen")
+	board.custom_minimum_size = Vector2(0, 380) if narrow() else Vector2(SETTINGS_BOARD_W, 500)
+	board.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	split.add_child(board)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 22)
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	split.add_child(body)
+	_page.add_child(split)
+	match tab:
+		"handling": _build_handling(body, false)
+		"controls": _build_controls(body, false)
+		"bot": _build_bot(body)
+		"sound": _build_sound(body, false)
+		"skin": _build_skin(body, false)
 
 
 func _stepper(lo: float, hi: float, value: float, step: float, fmt: Callable, on_change: Callable) -> Stepper:
@@ -869,15 +886,16 @@ func _folder_button(kind: String, dir: String) -> Button:
 func _build_skin(body: Control, compact: bool) -> void:
 	var box := Box.new("Skin", false, compact)
 	var grid := GridContainer.new()
-	var w := drawer_width() - 80 if compact else content_width() - 44
+	var w := drawer_width() - 80 if compact else settings_width() - 44
 	grid.columns = clampi(int((w + 12) / 192.0), 2, 5)
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 12)
 	for value in app.skin_choices():
 		grid.add_child(_skin_card(value, app.skin_data(value), value == app.cfg.skin))
 	box.body.add_child(grid)
-	box.body.add_child(Kit.bar([_folder_button("skin" if OS.has_feature("web") else "skins", app.SKIN_DIR),
-		Kit.muted("Jstris (9:1) or TETR.IO legacy (372×30) strips")]))
+	var hint := Kit.muted("Jstris (9:1) or TETR.IO legacy (372×30) strips")
+	hint.custom_minimum_size.x = 280
+	box.body.add_child(Kit.bar([_folder_button("skin" if OS.has_feature("web") else "skins", app.SKIN_DIR), hint]))
 	body.add_child(box)
 
 
