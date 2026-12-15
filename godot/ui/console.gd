@@ -127,9 +127,6 @@ func _build_layers() -> void:
 		(c as Control).reparent(_mid, false)
 	for c in [_brand, _pills, _notice, _badge, _foot] + _quick:
 		(c as Control).reparent(_hud, false)
-	_fx = _layer()
-	_fx.clip_contents = true
-	_fx.draw.connect(_draw_fx)
 	_ring = _layer()
 	_ring.draw.connect(_draw_ring)
 
@@ -431,6 +428,10 @@ func _build_frame() -> void:
 	_deep.draw.connect(_draw_deep)
 	_deep.add_child(_bv)
 	_frame.add_child(_deep)
+	_fx = Control.new()
+	_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fx.draw.connect(_draw_fx)
+	_frame.add_child(_fx)
 	visibility_changed.connect(_sync_boards_view)
 	for k in 2:
 		var a := Attract.new(app)
@@ -712,6 +713,7 @@ func _place_boards() -> void:
 		_live.position = (rects[0] as Rect2).position
 		_live.size = (rects[0] as Rect2).size
 	_deep.size = _frame.size
+	_fx.size = _frame.size
 	_bart.size = _frame.size
 	var k := clampf(_frame.get_global_transform_with_canvas().get_scale().x, 0.5, 3.0)
 	_bv.size = Vector2i((_frame.size * k).ceil()).max(Vector2i.ONE)
@@ -875,7 +877,7 @@ func _layout() -> void:
 		_stage.size = Vector2(w, total)
 		custom_minimum_size.y = total
 		_par = Vector2.ZERO
-	for l in [_deco, _side, _mid, _hud, _fx, _ring]:
+	for l in [_deco, _side, _mid, _hud, _ring]:
 		(l as Control).size = _stage.size
 	_apply_parallax()
 	_place_boards()
@@ -1340,10 +1342,18 @@ func _bezier(x1: float, y1: float, x2: float, y2: float, x: float) -> float:
 	return 3.0 * y1 * t * (1 - t) * (1 - t) + 3.0 * y2 * t * t * (1 - t) + t * t * t
 
 
+func _well() -> Rect2:
+	var box := _boards_box()
+	var inset := 10.0 if fitted else 6.0
+	return Rect2(inset, box.position.y, _frame.size.x - inset * 2.0, box.size.y)
+
+
 func _draw_fx() -> void:
 	if _fx_t < 0.0:
 		return
-	var s := _fx.size
+	var well := _well()
+	var clip := PackedVector2Array([well.position, Vector2(well.end.x, well.position.y), well.end, Vector2(well.position.x, well.end.y)])
+	var s := well.size
 	var widths: Array[float] = [90.0, 24.0, 8.0]
 	var cols: Array[Color] = [Color(1, 0.871, 0, 0.16), Color(1, 0.871, 0, 0.45), Color(1, 1, 1, 0.5)]
 	for k in 3:
@@ -1354,8 +1364,11 @@ func _draw_fx() -> void:
 		var w := widths[k]
 		var col := cols[k]
 		col.a *= lerpf(1.0, 0.9, e)
-		_fx.draw_set_transform(Vector2(lerpf(-0.2, 1.25, e) * s.x + w / 2.0, s.y * 0.5), deg_to_rad(24))
-		_fx.draw_rect(Rect2(-w / 2.0, -s.y * 0.9, w, s.y * 1.8), col)
+		var xf := Transform2D(deg_to_rad(24), well.position + Vector2(lerpf(-0.2, 1.25, e) * s.x + w / 2.0, s.y * 0.5))
+		var stripe := xf * PackedVector2Array([Vector2(-w / 2.0, -s.y * 0.9), Vector2(w / 2.0, -s.y * 0.9),
+			Vector2(w / 2.0, s.y * 0.9), Vector2(-w / 2.0, s.y * 0.9)])
+		for piece in Geometry2D.intersect_polygons(stripe, clip):
+			_pfill(_fx, piece, col)
 	for k in 60:
 		var c := k % 12
 		var r := floori(k / 12.0)
@@ -1372,11 +1385,10 @@ func _draw_fx() -> void:
 			var u := ease((t - 0.35) / 0.65, -1.6)
 			a = 1.0 - u
 			sc = lerpf(1.15, 0.8, u)
-		var centre := Vector2((0.05 + c * 0.082) * s.x + 7.5, (0.10 + r * 0.19) * s.y + 7.5)
-		_fx.draw_set_transform(centre, 0.0, Vector2(sc, sc))
-		_fx.draw_rect(Rect2(-0.5, -7.5, 1, 15), Color(Style.YELLOW, a))
-		_fx.draw_rect(Rect2(-7.5, -0.5, 15, 1), Color(Style.YELLOW, a))
-	_fx.draw_set_transform(Vector2.ZERO)
+		var centre := well.position + Vector2((0.05 + c * 0.082) * s.x + 7.5, (0.10 + r * 0.19) * s.y + 7.5)
+		var col := Color(Style.YELLOW, a)
+		_prect(_fx, Rect2(centre + Vector2(-0.5, -7.5) * sc, Vector2(1, 15) * sc).intersection(well), col)
+		_prect(_fx, Rect2(centre + Vector2(-7.5, -0.5) * sc, Vector2(15, 1) * sc).intersection(well), col)
 
 
 func _enter_view() -> void:
