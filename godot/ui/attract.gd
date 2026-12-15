@@ -19,6 +19,7 @@ var _piece: Dictionary = {}
 var _garbage := 0
 var _timer := Timer.new()
 var _rng := RandomNumberGenerator.new()
+var skin := {}
 
 
 func _init(owner_app: Node, garbage := 0) -> void:
@@ -167,9 +168,16 @@ func _draw() -> void:
 	for y in H:
 		for x in W:
 			if _grid.size() == H and _grid[y][x] != 0:
-				app.draw_block(self, Rect2(Vector2(x, y) * s, Vector2(s, s)), _grid[y][x])
+				_block(Rect2(Vector2(x, y) * s, Vector2(s, s)), _grid[y][x])
 	if not _piece.is_empty():
 		for cell in _piece.cells:
 			var py: int = _piece.y + cell[1]
 			if py >= 0:
-				app.draw_block(self, Rect2(Vector2(_piece.x + cell[0], py) * s, Vector2(s, s)), _piece.k)
+				_block(Rect2(Vector2(_piece.x + cell[0], py) * s, Vector2(s, s)), _piece.k)
+
+
+func _block(r: Rect2, k: int) -> void:
+	if skin.is_empty():
+		app.draw_block(self, r, k)
+	else:
+		Blocks.draw(self, r, k, skin.style, skin.colors, false, false, skin.tex, skin.src)
