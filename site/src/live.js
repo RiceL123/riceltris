@@ -16,7 +16,7 @@ export class LiveBoard {
     this.s = new app.session.constructor();
     this.W = app.wasm.board_width();
     this.above = app.wasm.shown_above();
-    this.H = app.wasm.board_height() + this.above;
+    this.H = app.wasm.board_height();
     this.last = performance.now();
     this.live = true;
     this.worker = null;
@@ -50,6 +50,15 @@ export class LiveBoard {
         this.worker.onmessage = (e) => this.s.bot_deliver(e.data);
       }
     } else this.s.reset(seed, ZEN, 0, this.app.settings.randomizer);
+    this.opts.onRestart?.(this);
+  }
+
+  paint(rows) {
+    const { W, H } = this;
+    rows.forEach((row, i) => {
+      const y = H - rows.length + i;
+      for (let x = 0; x < W; x++) if (row[x]) this.s.paint(x, y, row[x]);
+    });
   }
 
   input(code, pressed) {
@@ -90,16 +99,25 @@ export class LiveBoard {
     const bytes = this.kind === "bot" ? this.s.bot_board() : this.s.board();
     const column = this.opts.queue === "right";
     const side = this.opts.queue && !column ? 5 : 0;
+    const framed = !!this.opts.spawn;
+    const field = H - above;
+    const pad = framed ? 0.4 : side ? 1.5 : 0.5;
     const cell = column
-      ? Math.min(canvas.width / (W + 4.4), canvas.height / (H - above))
-      : Math.min(canvas.width / (W + side * 2), canvas.height / (H - above + (side ? 1.5 : 0.5)));
+      ? Math.min(canvas.width / (W + 4.4), canvas.height / field)
+      : Math.min(canvas.width / (W + side * 2), canvas.height / (field + (framed ? above : 0) + pad));
     const x0 = column ? 0 : Math.floor((canvas.width - cell * W) / 2);
-    const y0 = canvas.height - cell * H;
+    const top = column ? canvas.height - cell * field : Math.round(canvas.height - cell * (field + (framed ? pad / 2 : 0)));
+    const y0 = top - above * cell;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (column) this.column(y0 + above * cell, cell);
-    else if (side) this.queue(x0, y0 + above * cell, cell);
-    ctx.fillStyle = "rgba(255,255,255,0.05)";
-    for (let y = above; y < H; y++) for (let x = 0; x < W; x++) ctx.fillRect(x0 + x * cell + cell / 2 - 1, y0 + y * cell + cell / 2 - 1, 2, 2);
+    if (framed) {
+      ctx.fillStyle = "#08090a";
+      ctx.fillRect(x0, top, W * cell, field * cell);
+    }
+    if (column) this.column(top, cell);
+    else if (side) this.queue(x0, top, cell);
+    const dot = Math.max(2, Math.round(cell * 0.12));
+    ctx.fillStyle = framed ? "#2c2f35" : "rgba(255,255,255,0.05)";
+    for (let y = above; y < H; y++) for (let x = 0; x < W; x++) if (!framed || !bytes[y * W + x]) ctx.fillRect(Math.round(x0 + x * cell + cell / 2 - dot / 2), Math.round(y0 + y * cell + cell / 2 - dot / 2), dot, dot);
     const skin = this.app.skin;
     for (let i = 0; i < bytes.length; i++) {
       const c = bytes[i];
@@ -110,6 +128,20 @@ export class LiveBoard {
       if (c === BOMB) drawBomb(ctx, x, y, cell, cell, now);
       else drawBlock(ctx, x, y, cell, cell, c & 0x0f, skin, (c & GHOST) !== 0);
     }
+    if (framed) this.walls(x0, top, W * cell, field * cell, cell);
+  }
+
+  walls(x, y, w, h, cell) {
+    const { ctx } = this;
+    const t = Math.max(2, Math.round(cell * 0.12));
+    ctx.fillStyle = "#4a4d55";
+    ctx.fillRect(x - t, y, t, h + t);
+    ctx.fillRect(x + w, y, t, h + t);
+    ctx.fillStyle = this.kind === "bot" ? "#ffe100" : "#ecebe6";
+    ctx.fillRect(x - t, y + h, w + t * 2, Math.round(t * 1.5));
+    ctx.fillStyle = "#8a8d95";
+    ctx.fillRect(x - t, y - 1, cell, 1);
+    ctx.fillRect(x + w + t - cell, y - 1, cell, 1);
   }
 
   queue(x0, top, cell) {
@@ -119,9 +151,11 @@ export class LiveBoard {
     const size = cell * 0.8;
     const left = x0 - cell * 4.6;
     const right = x0 + W * cell + cell * 0.6;
-    ctx.strokeStyle = "rgba(255,255,255,0.14)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x0 - 0.5, top - 0.5, W * cell + 1, this.canvas.height - top);
+    if (!this.opts.spawn) {
+      ctx.strokeStyle = "rgba(255,255,255,0.14)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x0 - 0.5, top - 0.5, W * cell + 1, this.canvas.height - top);
+    }
     ctx.fillStyle = "#8d9098";
     ctx.font = `600 ${Math.max(9, Math.round(cell * 0.5))}px "JetBrains Mono", monospace`;
     ctx.textBaseline = "top";

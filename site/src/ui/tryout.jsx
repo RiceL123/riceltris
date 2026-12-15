@@ -1,9 +1,24 @@
 import { createEffect, createSignal, onSettled, Show } from "solid-js";
 import { LiveBoard } from "../live.js";
-import { settings, capturing } from "../state.js";
+import { settings, capturing, skin } from "../state.js";
+import { SDF_INSTANT } from "../store.js";
+import { RANDOMIZERS } from "../modes.js";
 import { keyLabel } from "./widgets.jsx";
 
 const STATS_MS = 250;
+const NOTE_MS = 1600;
+const KINDS = { I: 1, J: 2, L: 3, O: 4, S: 5, T: 6, Z: 7, G: 8 };
+const STACK = [
+  "...Z...LL.",
+  "..ZZ.SS.L.",
+  "OOZTSSSSL.",
+  "OOLTTSSOO.",
+  "LLLTOOJOO.",
+  "IIIIOOJJJ.",
+  "GGGGGG.GGG",
+].map((r) => [...r].map((c) => KINDS[c] || 0));
+
+const ms = (v) => (v ? `${v} ms` : "instant");
 
 function fit(canvas, board) {
   const r = canvas.getBoundingClientRect();
@@ -22,7 +37,24 @@ export function Tryout(props) {
   const bot = () => props.kind === "bot";
   const [focused, setFocused] = createSignal(false);
   const [stats, setStats] = createSignal(null);
-  let canvas, board;
+  const [note, setNote] = createSignal(null);
+  let canvas, board, noteTimer;
+
+  const announce = (text) => {
+    clearTimeout(noteTimer);
+    setNote({ text, at: performance.now() });
+    noteTimer = setTimeout(() => setNote(null), NOTE_MS);
+  };
+
+  const watch = (read, describe) => {
+    let prev;
+    let primed = false;
+    createEffect(read, (v) => {
+      if (primed && v !== prev) announce(describe(v, prev));
+      primed = true;
+      prev = v;
+    });
+  };
 
   onSettled(() => {
     let statsAt = 0;
@@ -46,7 +78,8 @@ export function Tryout(props) {
       setStats(st);
     };
     fit(canvas);
-    board = new LiveBoard(app, canvas, props.kind, { queue: true, onFrame, paused: () => !bot() && !focused() });
+    const onRestart = (b) => { if (b.kind === "zen") b.paint(STACK); };
+    board = new LiveBoard(app, canvas, props.kind, { queue: true, spawn: true, onFrame, onRestart, paused: () => !bot() && !focused() });
     const ro = new ResizeObserver(() => fit(canvas, board));
     ro.observe(canvas);
     const release = () => board.releaseAll();
@@ -56,8 +89,16 @@ export function Tryout(props) {
       removeEventListener("blur", release);
       board.stop();
       board = null;
+      clearTimeout(noteTimer);
     };
   });
+
+  watch(() => settings.das, (v) => `DAS ${v} ms applied`);
+  watch(() => settings.arr, (v) => `ARR ${ms(v)} applied`);
+  watch(() => settings.sdf, (v) => `SDF ${v >= SDF_INSTANT ? "instant" : `${v}×`} applied`);
+  watch(() => settings.randomizer, (v) => `${RANDOMIZERS[v] ?? "Piece order"} applied, board reset`);
+  watch(() => skin(), () => ["Skin", String(settings.skin || "").replace(/^file:/, ""), "applied"].filter(Boolean).join(" "));
+  watch(() => (bot() ? JSON.stringify([settings.bot_pps, settings.bot_think, settings.bot_params]) : ""), () => "Cold Clear restarted with new settings");
 
   createEffect(() => [settings.das, settings.arr, settings.sdf], () => { board?.configure(); });
 
@@ -120,6 +161,9 @@ export function Tryout(props) {
         />
         <Show when={!bot() && !focused()}>
           <button class="hint" tabindex="-1" onClick={() => canvas.focus()}>Click to play</button>
+        </Show>
+        <Show when={note()} keyed>
+          {(n) => <span class="note" role="status">{n.text}</span>}
         </Show>
       </div>
       <div class="readout">
