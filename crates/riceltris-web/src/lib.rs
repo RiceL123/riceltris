@@ -130,6 +130,7 @@ pub struct Session {
     bot_config: BotConfig,
     replay: Option<ReplayState>,
     practice: Option<ReplayState>,
+    bot_solo: bool,
 }
 
 impl Default for Session {
@@ -153,6 +154,7 @@ impl Session {
             bot_config: BotConfig::default(),
             replay: None,
             practice: None,
+            bot_solo: false,
         }
     }
 
@@ -174,6 +176,10 @@ impl Session {
         c.sdf = if sdf >= instant_sdf { f64::INFINITY } else { sdf.max(1.0) };
     }
 
+    pub fn set_bot_solo(&mut self, on: bool) {
+        self.bot_solo = on;
+    }
+
     pub fn set_bot(&mut self, turn_based: bool, pps: f64, think_ms: f64) {
         self.bot_turn_based = turn_based;
         self.bot_pps = pps;
@@ -186,8 +192,10 @@ impl Session {
             self.sync_replay();
             return;
         }
-        self.game.tick(dt);
-        self.collect();
+        if !self.bot_solo {
+            self.game.tick(dt);
+            self.collect();
+        }
         self.step_versus(dt);
     }
 
@@ -452,6 +460,14 @@ impl Session {
             return;
         }
         self.bot_events.extend(bot.update(dt));
+        if self.bot_solo {
+            bot.game.take_outgoing();
+            if bot.game.state() == GameState::TopOut {
+                let game = Game::new(bot.game.config().clone(), bot.game.seed().wrapping_add(1));
+                bot.reset(game);
+            }
+            return;
+        }
         let to_bot = self.game.take_outgoing();
         if to_bot > 0 {
             bot.game.receive_garbage(to_bot);
