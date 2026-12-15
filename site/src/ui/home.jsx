@@ -1,11 +1,12 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT } from "../store.js";
-import { drawBlock, drawPiece } from "../blocks.js";
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
+import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, files } from "../store.js";
+import { drawBlock } from "../blocks.js";
 import { Attract, modeRecords } from "../console.js";
+import { LiveBoard } from "../live.js";
 import { MODES } from "../modes.js";
 import { go, patch, route } from "../router.js";
-import { settings, resumable, skin } from "../state.js";
-import { Icon, Seg, keyLabel } from "./widgets.jsx";
+import { settings, resumable, skin, replaysChanged } from "../state.js";
+import { Icon, Seg, ago, keyLabel } from "./widgets.jsx";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const wide = () => innerWidth >= 900 && innerWidth / innerHeight >= 1.15;
@@ -18,15 +19,22 @@ const SPARKS = Array.from({ length: 60 }, (_, k) => {
   return `left:${5 + c * 8.2}%;top:${10 + r * 19}%;--d:${(Math.abs(c - 5.5) * 0.035 + r * 0.02).toFixed(3)}s`;
 });
 
-function SkinArt(props) {
-  let canvas;
-  createEffect(() => props.skin, (sk) => {
-    const ctx = canvas.getContext("2d");
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (let k = 1; k <= 7; k++) drawPiece(ctx, props.app.wasm.piece_cells(k), k, 22 + ((k - 1) % 3) * 92, 24 + Math.floor((k - 1) / 3) * 66, 18, sk);
-  });
-  return <canvas width="300" height="220" ref={canvas} />;
+const SKIN_CYCLE_MS = 1500;
+
+async function latestReplay(app) {
+  const keys = (await files.keys("replays")).sort().reverse();
+  for (const key of keys) {
+    const text = await files.get("replays", key);
+    const info = JSON.parse(app.wasm.replay_summary(text));
+    if (!info.error) return { key, text, info, count: keys.length };
+  }
+  return null;
 }
+
+const clock = (ms) => {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 
 export function Home(props) {
   const app = props.app;
@@ -40,12 +48,14 @@ export function Home(props) {
   const versus = createMemo(() => mode().key === "versus");
   const [records, setRecords] = createSignal({});
   const [viewing, setViewing] = createSignal(null);
-  const [replayRows, setReplayRows] = createSignal([["Saved", "…"]]);
+  const [latest, setLatest] = createSignal(undefined);
+  const [skinList, setSkinList] = createSignal([]);
+  const [shownSkin, setShownSkin] = createSignal(0);
   const [fitted, setFitted] = createSignal(wide());
   const [zoom, setZoom] = createSignal(scale());
   const [tilt, setTilt] = createSignal(null);
 
-  let root, stage, frame, ring, fx, left, right;
+  let root, stage, frame, ring, fx, left, right, pboard;
   const cards = [];
   const tiles = [];
 
@@ -71,12 +81,11 @@ export function Home(props) {
     return () => demos.forEach((d) => d.stop());
   });
 
-  createEffect(() => viewing(), (v) => {
+  createEffect(() => [viewing(), replaysChanged()], ([v]) => {
     if (v !== 4) return;
-    setReplayRows([["Saved", "…"]]);
-    app.replayEntries().then((e) => {
-      if (viewing() === 4) setReplayRows([["Saved", String(e.length)], ...e.slice(0, 6).map((x) => [x.info.mode, x.info.result])]);
-    });
+    let live = true;
+    latestReplay(app).catch(() => null).then((r) => live && setLatest(r));
+    return () => { live = false; };
   });
 
   const settingsTab = (tab) => () => go("settings", { tab });
@@ -87,17 +96,70 @@ export function Home(props) {
     ["LAN Room", "lan", () => go("lan")], ["About", "about", () => go("about")],
   ];
   const sdfText = () => (settings.sdf >= SDF_INSTANT ? "Instant" : `${settings.sdf}×`);
+  const bagText = () => ["7-bag", "14-bag", "Random"][settings.randomizer] ?? "7-bag";
+  const replayPreview = () => {
+    const r = latest();
+    if (r === undefined) return { sub: "Watch, export or delete your recent rounds.", board: "wait", rows: [] };
+    if (!r) return { sub: "Watch, export or delete your recent rounds.", board: "demo", tag: "Demo", note: ["No replays saved yet", "Finish a round and it is saved here."], rows: [] };
+    return {
+      sub: "Watch, export or delete your recent rounds.",
+      board: "replay", tag: "Latest replay", text: r.text,
+      rows: [["Mode", r.info.mode], ["Result", r.info.result || "—"], ["Played", r.info.date ? ago(r.info.date) : "—"],
+        ["Date", r.info.date ? new Date(r.info.date * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—"],
+        ["Length", clock(r.info.duration_ms)], ["Saved", String(r.count)]],
+    };
+  };
   const PREVIEWS = [
-    () => ["How pieces move when you hold a direction.", [["DAS", `${settings.das} ms`], ["ARR", `${settings.arr} ms`], ["Soft drop", sdfText()]]],
-    () => ["Keyboard and controller bindings.", ACTION_ORDER.map((x) => [ACTION_LABELS[x], (settings.keys[x] || []).map(keyLabel).join("  ") || "—"])],
-    () => ["Block style for every board.", [["Skin", settings.skin]], "skin"],
-    () => ["Sound pack, voice and volume.", [["Volume", `${settings.volume}%`], ["Voice", settings.voice], ["Pack", settings.pack || "Built in"]]],
-    () => ["Watch, export or delete your recent rounds.", replayRows(), "replays"],
-    () => ["How lines turn into attack.", scoring.rows.slice(0, 8).map(([k, v]) => [k, String(v)])],
-    () => ["Play a friend on your network. One room code, no server.", [["Name", settings.name], ["Bag", ["7-bag", "14-bag", "Random"][settings.randomizer] ?? "7-bag"]]],
-    () => [`${a.name} v${a.version}`, [["License", a.license], ["Bot", a.bot.name], ["Built with", (a.languages || []).join(", ")]]],
+    () => ({ sub: "How pieces move when you hold a direction.", board: "demo", tag: "Demo", rows: [["DAS", `${settings.das} ms`], ["ARR", `${settings.arr} ms`], ["Soft drop", sdfText()]] }),
+    () => ({ sub: "Keyboard and controller bindings.", board: "demo", tag: "Demo", rows: ACTION_ORDER.map((x) => [ACTION_LABELS[x], (settings.keys[x] || []).map(keyLabel).join("  ") || "—"]) }),
+    () => ({ sub: "Block style for every board.", board: "skins", tag: skinList()[shownSkin()]?.name ?? settings.skin, list: "skins" }),
+    () => ({ sub: "Sound pack, voice and volume.", board: "demo", tag: "Demo", rows: [["Volume", `${settings.volume}%`], ["Voice", settings.voice], ["Pack", settings.pack || "Built in"]] }),
+    replayPreview,
+    () => ({
+      sub: "How lines turn into attack.", board: "demo", tag: "Demo", dense: true,
+      rows: [...scoring.rows.map(([k, v]) => [k, String(v)]), ["Back-to-back", `+${scoring.b2b}`], ["All clear", `+${scoring.all_clear}`], ["Combo", `up to +${Math.max(...scoring.combo)}`]],
+    }),
+    () => ({ sub: "Play a friend on your network. One room code, no server.", board: "demo", tag: "Cold Clear", cc: true, rows: [["Name", settings.name], ["Bag", bagText()], ["Room", "One code, no server"]] }),
+    () => ({ sub: `${a.name} v${a.version}`, board: null, list: "about" }),
   ];
   const preview = createMemo(() => (viewing() === null ? null : PREVIEWS[viewing()]()));
+  const boardKind = createMemo(() => preview()?.board ?? null);
+  const replayText = createMemo(() => preview()?.text ?? null);
+
+  createEffect(() => [boardKind(), replayText(), skin()], ([kind, text, sk]) => {
+    if (!kind || kind === "wait") return;
+    if (kind === "replay") {
+      const lb = new LiveBoard(app, pboard, "replay", { text });
+      return () => lb.stop();
+    }
+    const demo = new Attract(pboard, sk, 0);
+    if (kind !== "skins") return () => demo.stop();
+    let live = true;
+    let timer = 0;
+    app.skinChoices().then(async (choices) => {
+      const loaded = [];
+      for (const c of choices) {
+        const k = await c.load().catch(() => null);
+        if (k) loaded.push({ id: c.id, name: c.name, skin: k });
+      }
+      if (!live || !loaded.length) return;
+      let i = Math.max(0, loaded.findIndex((c) => c.id === settings.skin));
+      setSkinList(loaded.map(({ id, name }) => ({ id, name })));
+      setShownSkin(i);
+      demo.skin = loaded[i].skin;
+      timer = setInterval(() => {
+        i = (i + 1) % loaded.length;
+        demo.skin = loaded[i].skin;
+        demo.draw();
+        setShownSkin(i);
+      }, SKIN_CYCLE_MS);
+    });
+    return () => {
+      live = false;
+      clearInterval(timer);
+      demo.stop();
+    };
+  });
   const record = () => records()[mode().key] ?? { runs: 0, last: "" };
   const runs = () => String(Object.values(records()).reduce((n, x) => n + x.runs, 0));
   const activate = () => (viewing() === null ? app.start(selected()) : TILES[viewing()][2]());
@@ -197,7 +259,7 @@ export function Home(props) {
   return (
     <section
       ref={root}
-      class={{ console: true, solo: !versus(), viewing: viewing() !== null, fitted: fitted() }}
+      class={{ console: true, solo: !versus() && viewing() === null, viewing: viewing() !== null, fitted: fitted() }}
       style={tilt() ? { "--sx": tilt()[0], "--sy": tilt()[1] } : undefined}
       onPointerMove={(e) => {
         if (reduced()) return;
@@ -264,17 +326,51 @@ export function Home(props) {
             </div>
             <div class="fhead">
               <b class="fname">{viewing() === null ? mode().name : TILES[viewing()][0]}</b>
-              <span class="fsub">{preview() ? preview()[0] : mode().sub}</span>
+              <span class="fsub">{preview() ? preview().sub : mode().sub}</span>
             </div>
-            <div class="tview">
-              <Show when={preview()}>
-                <dl>
-                  <For each={preview()[1]}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For>
-                </dl>
-                <Show when={preview()[2] === "skin"}>
-                  <SkinArt app={app} skin={skin()} />
+            <div class={{ pview: true, bare: !boardKind() }}>
+              <div class="bslot">
+                <canvas class="attract" width="200" height="400" ref={pboard} />
+                <Show when={preview()?.tag}><span class={{ btag: true, cc: !!preview().cc }}>{preview().tag}</span></Show>
+              </div>
+              <div class="tview">
+                <Show when={preview()}>
+                  <Show when={preview().note}>
+                    <div class="pnote"><b>{preview().note[0]}</b><span>{preview().note[1]}</span></div>
+                  </Show>
+                  <Show when={preview().rows?.length}>
+                    <dl class={{ dense: !!preview().dense }}>
+                      <For each={preview().rows}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For>
+                    </dl>
+                  </Show>
+                  <Switch>
+                    <Match when={preview().list === "skins"}>
+                      <ul class="plist">
+                        <For each={skinList()}>
+                          {(c, i) => (
+                            <li class={{ on: shownSkin() === i(), saved: settings.skin === c.id }}>
+                              <span>{c.name}</span>
+                              <Show when={settings.skin === c.id}><small>In use</small></Show>
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </Match>
+                    <Match when={preview().list === "about"}>
+                      <div class="pabout">
+                        <p>A falling-block puzzle game for the browser, the desktop and the terminal. Rules, replays and netcode live in one Rust core compiled to WebAssembly, with no server behind it.</p>
+                        <dl>
+                          <dt>Opponent</dt><dd>{`${a.bot.name} · ${a.bot.author}`}</dd>
+                          <dt>Built with</dt><dd>{a.libraries.map((l) => l.name).join(", ")}</dd>
+                          <dt>Languages</dt><dd>{(a.languages || []).join(", ")}</dd>
+                          <dt>License</dt><dd>{a.license}</dd>
+                          <dt>Source</dt><dd>{a.repository.replace(/^https?:\/\//, "")}</dd>
+                        </dl>
+                      </div>
+                    </Match>
+                  </Switch>
                 </Show>
-              </Show>
+              </div>
             </div>
             <div class="fplay"><i />{viewing() === null ? "Click the board to play" : "Click to open"}</div>
           </div>
