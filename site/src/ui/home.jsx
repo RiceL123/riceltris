@@ -267,10 +267,6 @@ export function Home(props) {
       }}
     >
       <div class="stage" ref={stage} style={fitted() ? { transform: `scale(${zoom()})` } : undefined}>
-        <div class="fx" aria-hidden="true" ref={fx}>
-          <b class="s1" /><b class="s2" /><b class="s3" />
-          <For each={SPARKS}>{(s) => <i style={s} />}</For>
-        </div>
         <div class="fring" aria-hidden="true" ref={ring}><i class="tl" /><i class="tr" /><i class="bl" /><i class="br" /></div>
         <For each={PLUSES}>{([x, y]) => <i class="plus" style={`left:${x}%;top:${y}%`} />}</For>
         <i class="sweep s1" /><i class="sweep s2" />
@@ -319,6 +315,10 @@ export function Home(props) {
           <i class="corner tl" /><i class="corner tr" /><i class="corner bl" /><i class="corner br" />
           <i class="mark ml" /><i class="mark mr" />
           <div class="well">
+            <div class="fx" aria-hidden="true" ref={fx}>
+              <b class="s1" /><b class="s2" /><b class="s3" />
+              <For each={SPARKS}>{(s) => <i style={s} />}</For>
+            </div>
             <div class={{ boards: true, solo: !versus() }}>
               <div class="bslot"><canvas class="attract" width="200" height="400" ref={left} /><span class="btag">{settings.name || "YOU"}</span></div>
               <span class="vs">VS</span>

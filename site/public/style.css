@@ -902,7 +902,7 @@ body.console-on { background: #101214; }
 .console:not(.fitted) .fring { display: none; }
 
 /* mode switch sweep */
-.console .fx { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+.console .fx { position: absolute; inset: 0; z-index: 5; pointer-events: none; overflow: hidden; }
 .console .fx b { position: absolute; top: -40%; height: 180%; width: 90px; left: -20%; opacity: 0; transform: rotate(24deg); }
 .console .fx .s1 { background: rgba(255, 222, 0, 0.16); }
 .console .fx .s2 { width: 24px; background: rgba(255, 222, 0, 0.45); }
