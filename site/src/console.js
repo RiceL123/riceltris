@@ -150,3 +150,233 @@ export class Attract {
     for (const [cx, cy] of p.cells) if (p.y + cy >= 0) drawBlock(ctx, (p.x + cx) * s, (p.y + cy) * s, s, s, p.k, this.skin);
   }
 }
+
+function shapes(k) {
+  const out = [];
+  let cells = PIECES[k];
+  for (let rot = 0; rot < 4; rot++) {
+    const minX = Math.min(...cells.map((c) => c[0]));
+    const minY = Math.min(...cells.map((c) => c[1]));
+    const norm = cells.map(([x, y]) => [x - minX, y - minY]);
+    const key = norm.map((c) => c.join()).sort().join(";");
+    if (!out.some((o) => o.key === key)) out.push({ key, cells: norm });
+    cells = cells.map(([x, y]) => [2 - y, x]);
+  }
+  return out;
+}
+
+const SHAPES = PIECES.map((_, k) => shapes(k));
+
+export class Showcase {
+  constructor(canvas, skin) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+    this.skin = skin;
+    this.W = 10;
+    this.H = 20;
+    this.bag = [];
+    this.reset();
+    this.timer = setInterval(() => this.step(), 70);
+    this.draw();
+  }
+
+  stop() {
+    clearInterval(this.timer);
+  }
+
+  take() {
+    if (!this.bag.length) {
+      this.bag = [0, 1, 2, 3, 4, 5, 6];
+      for (let i = 6; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [this.bag[i], this.bag[j]] = [this.bag[j], this.bag[i]];
+      }
+    }
+    return this.bag.pop();
+  }
+
+  reset() {
+    this.grid = Array.from({ length: this.H }, () => new Array(this.W).fill(0));
+    this.well = Math.random() < 0.5 ? 0 : this.W - 1;
+    for (let i = 0; i < 2; i++) this.garbage();
+    this.bag = [];
+    this.flash = null;
+    for (let n = 0; n < 14; n++) this.place(this.take(), true);
+    for (let n = 0; n < 2; n++) {
+      const x = 1 + Math.floor(Math.random() * (this.W - 2));
+      const y = this.surface(x);
+      if (y < this.H - 3 && x !== this.well) this.grid[y + 1][x] = 0;
+    }
+    this.next = Array.from({ length: 5 }, () => this.take());
+    this.hold = this.take();
+    this.spawn();
+  }
+
+  garbage() {
+    this.grid.shift();
+    this.grid.push(Array.from({ length: this.W }, (_, x) => (x === this.well ? 0 : 8)));
+  }
+
+  surface(x) {
+    let y = 0;
+    while (y < this.H && !this.grid[y][x]) y++;
+    return y;
+  }
+
+  height() {
+    const top = this.grid.findIndex((row) => row.some((v) => v));
+    return top < 0 ? 0 : this.H - top;
+  }
+
+  best(k, build) {
+    let best = null;
+    for (const { cells } of SHAPES[k]) {
+      const w = Math.max(...cells.map((c) => c[0])) + 1;
+      for (let x = 0; x + w <= this.W; x++) {
+        if (build && cells.some(([cx]) => x + cx === this.well)) continue;
+        let y = 0;
+        if (!this.fits(cells, x, 0)) continue;
+        while (this.fits(cells, x, y + 1)) y++;
+        const score = this.evaluate(cells, x, y, build);
+        if (!best || score > best.score) best = { cells, x, y, score };
+      }
+    }
+    return best;
+  }
+
+  place(k, build) {
+    const b = this.best(k, build);
+    if (b) for (const [cx, cy] of b.cells) this.grid[b.y + cy][b.x + cx] = k + 1;
+  }
+
+  evaluate(cells, x, y, build) {
+    const g = this.grid.map((r) => r.slice());
+    for (const [cx, cy] of cells) g[y + cy][x + cx] = 1;
+    let holes = 0;
+    let height = 0;
+    let bump = 0;
+    let prev = -1;
+    for (let c = 0; c < this.W; c++) {
+      let top = this.H;
+      for (let r = 0; r < this.H; r++) {
+        if (g[r][c]) top = Math.min(top, r);
+        else if (top < r) holes++;
+      }
+      if (c !== this.well) {
+        height += this.H - top;
+        if (prev >= 0) bump += Math.abs(prev - top);
+        prev = top;
+      }
+    }
+    const full = g.filter((row) => row.every((v) => v)).length;
+    const wellUsed = cells.some(([cx]) => x + cx === this.well) && full < 2 ? 6 : 0;
+    return full * (build ? -50 : 9) - holes * 7 - height * 0.3 - bump * 0.6 - wellUsed + Math.random() * (build ? 4 : 1.5);
+  }
+
+  fits(cells, x, y) {
+    return cells.every(([cx, cy]) => {
+      const gx = x + cx;
+      const gy = y + cy;
+      return gx >= 0 && gx < this.W && gy < this.H && (gy < 0 || !this.grid[gy][gx]);
+    });
+  }
+
+  spawn() {
+    let k = this.next.shift();
+    this.next.push(this.take());
+    let b = this.best(k, false);
+    const alt = this.best(this.hold, false);
+    if (alt && (!b || alt.score > b.score + 2)) {
+      [k, this.hold] = [this.hold, k];
+      b = alt;
+    }
+    if (!b) return this.reset();
+    this.piece = { k: k + 1, cells: b.cells, x: 3, y: -1, tx: b.x };
+  }
+
+  drop(p) {
+    let y = p.y;
+    while (this.fits(p.cells, p.x, y + 1)) y++;
+    return y;
+  }
+
+  step() {
+    if (document.hidden || !this.canvas.isConnected) return;
+    if (this.flash) {
+      if (--this.flash.t <= 0) {
+        this.grid = this.grid.filter((_, y) => !this.flash.rows.includes(y));
+        while (this.grid.length < this.H) this.grid.unshift(new Array(this.W).fill(0));
+        this.flash = null;
+        this.after();
+      }
+      return this.draw();
+    }
+    const p = this.piece;
+    if (p.x !== p.tx && this.fits(p.cells, p.x + Math.sign(p.tx - p.x), p.y)) p.x += Math.sign(p.tx - p.x);
+    else if (this.fits(p.cells, p.x, p.y + 1)) p.y++;
+    else {
+      for (const [cx, cy] of p.cells) if (p.y + cy >= 0) this.grid[p.y + cy][p.x + cx] = p.k;
+      const rows = [];
+      this.grid.forEach((row, y) => row.every((v) => v) && rows.push(y));
+      if (rows.length) this.flash = { rows, t: 5 };
+      else this.after();
+    }
+    this.draw();
+  }
+
+  after() {
+    if (this.height() > 14) return this.reset();
+    while (this.height() < 8) this.garbage();
+    this.spawn();
+  }
+
+  draw() {
+    const { ctx, canvas, W, H } = this;
+    const s = Math.min(canvas.height / H, canvas.width / (W + 4.4));
+    const bw = W * s;
+    const bh = H * s;
+    const y0 = canvas.height - bh;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "rgba(0,0,0,0.5)";
+    ctx.fillRect(0, y0, bw, bh);
+    ctx.strokeStyle = "#33373e";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, y0 + 0.5, bw - 1, bh - 1);
+    ctx.fillStyle = "rgba(255,255,255,0.07)";
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) ctx.fillRect(x * s + s / 2 - 1, y0 + y * s + s / 2 - 1, 2, 2);
+    for (let y = 0; y < H; y++) {
+      const lit = this.flash?.rows.includes(y);
+      for (let x = 0; x < W; x++) if (this.grid[y][x]) drawBlock(ctx, x * s, y0 + y * s, s, s, this.grid[y][x], this.skin);
+      if (lit) {
+        ctx.fillStyle = `rgba(255,255,255,${0.25 + 0.13 * this.flash.t})`;
+        ctx.fillRect(0, y0 + y * s, bw, s);
+      }
+    }
+    const p = this.piece;
+    if (p && !this.flash) {
+      const gy = this.drop(p);
+      for (const [cx, cy] of p.cells) if (gy + cy >= 0) drawBlock(ctx, (p.x + cx) * s, y0 + (gy + cy) * s, s, s, p.k, this.skin, true);
+      for (const [cx, cy] of p.cells) if (p.y + cy >= 0) drawBlock(ctx, (p.x + cx) * s, y0 + (p.y + cy) * s, s, s, p.k, this.skin);
+    }
+    const qx = bw + s * 0.6;
+    const size = s * 0.8;
+    ctx.fillStyle = "#8d9098";
+    ctx.font = `600 ${Math.max(9, Math.round(s * 0.55))}px "JetBrains Mono", monospace`;
+    ctx.textBaseline = "top";
+    ctx.fillText("NEXT", qx, y0);
+    this.next.forEach((k, i) => this.mini(k, qx, y0 + s * 1.1 + i * s * 2.1, size));
+    const hy = y0 + s * 12.4;
+    ctx.fillStyle = "#8d9098";
+    ctx.fillText("HOLD", qx, hy);
+    this.mini(this.hold, qx, hy + s * 1.1, size);
+  }
+
+  mini(k, x, y, size) {
+    const cells = SHAPES[k][0].cells;
+    const w = Math.max(...cells.map((c) => c[0])) + 1;
+    const h = Math.max(...cells.map((c) => c[1])) + 1;
+    const ox = x + ((4 - w) * size) / 2;
+    const oy = y + ((2 - h) * size) / 2;
+    for (const [cx, cy] of cells) drawBlock(this.ctx, ox + cx * size, oy + cy * size, size, size, k + 1, this.skin);
+  }
+}

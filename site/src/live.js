@@ -88,12 +88,16 @@ export class LiveBoard {
   draw(now) {
     const { ctx, canvas, W, H, above } = this;
     const bytes = this.kind === "bot" ? this.s.bot_board() : this.s.board();
-    const side = this.opts.queue ? 5 : 0;
-    const cell = Math.min(canvas.width / (W + side * 2), canvas.height / (H - above + (side ? 1.5 : 0.5)));
-    const x0 = Math.floor((canvas.width - cell * W) / 2);
+    const column = this.opts.queue === "right";
+    const side = this.opts.queue && !column ? 5 : 0;
+    const cell = column
+      ? Math.min(canvas.width / (W + 4.4), canvas.height / (H - above))
+      : Math.min(canvas.width / (W + side * 2), canvas.height / (H - above + (side ? 1.5 : 0.5)));
+    const x0 = column ? 0 : Math.floor((canvas.width - cell * W) / 2);
     const y0 = canvas.height - cell * H;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (side) this.queue(x0, y0 + above * cell, cell);
+    if (column) this.column(y0 + above * cell, cell);
+    else if (side) this.queue(x0, y0 + above * cell, cell);
     ctx.fillStyle = "rgba(255,255,255,0.05)";
     for (let y = above; y < H; y++) for (let x = 0; x < W; x++) ctx.fillRect(x0 + x * cell + cell / 2 - 1, y0 + y * cell + cell / 2 - 1, 2, 2);
     const skin = this.app.skin;
@@ -125,6 +129,28 @@ export class LiveBoard {
     ctx.fillText("NEXT", right, top);
     if (st.hold > 0) drawPiece(ctx, this.cells[st.hold], st.hold, left, top + cell, size, skin, st.hold_used);
     (st.next || []).forEach((k, i) => drawPiece(ctx, this.cells[k], k, right, top + cell + i * cell * 2.2, size, skin));
+  }
+
+  column(top, cell) {
+    const { ctx, W } = this;
+    const st = this.stats();
+    const skin = this.app.skin;
+    const bw = W * cell;
+    const qx = bw + cell * 0.6;
+    const size = cell * 0.8;
+    ctx.fillStyle = "rgba(0,0,0,0.5)";
+    ctx.fillRect(0, top, bw, this.canvas.height - top);
+    ctx.strokeStyle = "#33373e";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, top + 0.5, bw - 1, this.canvas.height - top - 1);
+    ctx.fillStyle = "#8d9098";
+    ctx.font = `600 ${Math.max(9, Math.round(cell * 0.55))}px "JetBrains Mono", monospace`;
+    ctx.textBaseline = "top";
+    ctx.fillText("NEXT", qx, top);
+    (st.next || []).slice(0, 5).forEach((k, i) => drawPiece(ctx, this.cells[k], k, qx, top + cell * 1.1 + i * cell * 2.1, size, skin));
+    ctx.fillStyle = "#8d9098";
+    ctx.fillText("HOLD", qx, top + cell * 12.4);
+    if (st.hold > 0) drawPiece(ctx, this.cells[st.hold], st.hold, qx, top + cell * 13.5, size, skin, st.hold_used);
   }
 
   stop() {

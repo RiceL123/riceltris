@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
 import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, files } from "../store.js";
 import { drawBlock } from "../blocks.js";
-import { Attract, modeRecords } from "../console.js";
+import { Attract, Showcase, modeRecords } from "../console.js";
 import { LiveBoard } from "../live.js";
 import { MODES } from "../modes.js";
 import { go, patch, route } from "../router.js";
@@ -129,10 +129,10 @@ export function Home(props) {
   createEffect(() => [boardKind(), replayText(), skin()], ([kind, text, sk]) => {
     if (!kind || kind === "wait") return;
     if (kind === "replay") {
-      const lb = new LiveBoard(app, pboard, "replay", { text });
+      const lb = new LiveBoard(app, pboard, "replay", { text, queue: "right" });
       return () => lb.stop();
     }
-    const demo = new Attract(pboard, sk, 0);
+    const demo = new Showcase(pboard, sk);
     if (kind !== "skins") return () => demo.stop();
     let live = true;
     let timer = 0;
@@ -329,8 +329,8 @@ export function Home(props) {
               <span class="fsub">{preview() ? preview().sub : mode().sub}</span>
             </div>
             <div class={{ pview: true, bare: !boardKind() }}>
-              <div class="bslot">
-                <canvas class="attract" width="200" height="400" ref={pboard} />
+              <div class="bslot rich">
+                <canvas class="attract" width="432" height="600" ref={pboard} />
                 <Show when={preview()?.tag}><span class={{ btag: true, cc: !!preview().cc }}>{preview().tag}</span></Show>
               </div>
               <div class="tview">
