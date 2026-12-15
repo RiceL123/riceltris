@@ -54,6 +54,10 @@ var _aim := Vector2.ZERO
 var _fw := 740.0
 var _fw_tween: Tween
 var _fx_t := -1.0
+var _hoverables: Array[Control] = []
+var _last_mouse := Vector2(-1, -1)
+var _viewing := -1
+var _view: Array = []
 
 
 func _init(owner_app: Node, owner_pages: Node) -> void:
@@ -121,10 +125,7 @@ func _build_layers() -> void:
 
 
 func _track_hover(b: Control) -> void:
-	b.mouse_entered.connect(func() -> void: _hovered = b)
-	b.mouse_exited.connect(func() -> void:
-		if _hovered == b:
-			_hovered = null)
+	_hoverables.append(b)
 
 
 func _child(c: Control) -> Control:
@@ -371,7 +372,7 @@ func _draw_card(b: Button, i: int) -> void:
 	var w := b.size.x
 	var h := b.size.y
 	if fitted:
-		var cable := STAGE.x / 2.0 - _fw / 2.0 - 370.0 + i * 34.0 - i * i * 9.0
+		var cable := 60.0 + i * 34.0 - i * i * 9.0
 		var col := Color(1, 0.871, 0, 0.7) if on else Color(1, 1, 1, 0.3)
 		var y := h / 2.0 - 6
 		while y < h / 2.0 + 7:
@@ -405,7 +406,7 @@ func _draw_card(b: Button, i: int) -> void:
 
 
 func _build_frame() -> void:
-	_frame = _button(_draw_frame, func() -> void: app.start_mode(selected))
+	_frame = _button(_draw_frame, _activate_frame)
 	_frame.tooltip_text = "Start the selected mode"
 	for k in 2:
 		var a := Attract.new(app)
@@ -462,11 +463,14 @@ func _draw_frame(b: Button) -> void:
 	b.draw_rect(Rect2(0.5, 0.5, w - 1, h - 1), Color("5a5d66") if hot else Color("2e3238"), false, 1.0)
 	var m: Dictionary = app.MODES[selected]
 	var versus: bool = m.key == "versus"
-	var rects := _board_rects()
+	var viewing := _viewing >= 0
+	var rects := [] if viewing else _board_rects()
 	for r in rects:
 		b.draw_rect(r, Color(0, 0, 0, 0.5))
 		b.draw_rect(r.grow(0.5), Color("33373e"), false, 1.0)
-	if versus:
+	if viewing:
+		_draw_view(b)
+	elif versus:
 		var names: Array[String] = [app.player_name().to_upper(), "COLD CLEAR"]
 		for k in 2:
 			var r: Rect2 = rects[k]
@@ -480,22 +484,20 @@ func _draw_frame(b: Button) -> void:
 	var nfs := 30 if fitted else 22
 	var hx := 22.0 if fitted else 14.0
 	var hy := (16.0 if fitted else 12.0) + nfs * 0.85
-	var nm := str(m.name).to_upper()
+	var nm := str(TILES[_viewing][0] if viewing else m.name).to_upper()
+	var desc: String = _view[0] if viewing else m.sub
 	Style.text(b, Vector2(hx, hy), nm, nfs, Color("eceef0"), Style.DISPLAY, 700, 0.08)
 	if fitted and not versus:
 		var sy := hy + 4 + 11
-		for line in _wrap(m.sub, 11, w - hx * 2):
+		for line in _wrap(desc, 11, w - hx * 2):
 			Style.text(b, Vector2(hx, sy), line, 11, DIM, Style.MONO, 500, 0.04)
 			sy += 15
 	elif fitted:
 		var sx := hx + Style.text_width(nm, nfs, Style.DISPLAY, 700, 0.08) + 14
-		var sub: String = m.sub
-		while sub.length() > 4 and sx + Style.text_width(sub, 12, Style.MONO, 500, 0.04) > w - 22:
-			sub = sub.left(sub.length() - 2).strip_edges() + "…"
-			sub = sub.replace("……", "…")
+		var sub := _fit(desc, 12, Style.MONO, 500, 0.04, w - 22 - sx)
 		Style.text(b, Vector2(sx, hy), sub, 12, DIM, Style.MONO, 500, 0.04)
 	var pfs := 12 if fitted else 10
-	var hint := "CLICK THE BOARD TO PLAY"
+	var hint := "CLICK TO OPEN" if viewing else "CLICK THE BOARD TO PLAY"
 	var hw := Style.text_width(hint, pfs, Style.MONO, 600, 0.16)
 	var px := w - (18.0 if fitted else 12.0) - hw
 	if fitted and not versus:
@@ -660,12 +662,25 @@ func _resize_frame(animate: bool) -> void:
 func _set_frame_width(v: float) -> void:
 	_fw = v
 	if fitted:
-		_frame.position.x = STAGE.x / 2.0 - v / 2.0
-		_frame.size.x = v
-		_frame.pivot_offset = _frame.size / 2.0
+		_place_hug()
 		_place_boards()
-	for c in _cards:
-		c.queue_redraw()
+
+
+func _place_hug() -> void:
+	_frame.position.x = STAGE.x / 2.0 - _fw / 2.0
+	_frame.size.x = _fw
+	_frame.pivot_offset = _frame.size / 2.0
+	for i in _cards.size():
+		_cards[i].position.x = 410.0 - _fw / 2.0 + _card_left(i)
+	_tiles.position.x = 822.0 + _fw / 2.0
+	var uw := maxf(580.0, _fw - 100.0)
+	var bw := (uw - 6.0) / 2.0
+	_start.position = Vector2(STAGE.x / 2.0 - uw / 2.0, 734)
+	_start.size = Vector2(bw, 76)
+	_lan.position = Vector2(STAGE.x / 2.0 - uw / 2.0 + bw + 6.0, 734)
+	_lan.size = Vector2(bw, 76)
+	_start.queue_redraw()
+	_lan.queue_redraw()
 
 
 func _sweep() -> void:
@@ -678,7 +693,7 @@ func _sweep() -> void:
 func _place_boards() -> void:
 	var rects := _board_rects()
 	for k in 2:
-		_boards[k].visible = k < rects.size()
+		_boards[k].visible = k < rects.size() and _viewing < 0
 		if k < rects.size():
 			_boards[k].position = (rects[k] as Rect2).position
 			_boards[k].size = (rects[k] as Rect2).size
@@ -709,10 +724,6 @@ func handle_key(e: InputEventKey) -> bool:
 			if n < _cards.size():
 				_cards[n].grab_focus()
 				return true
-		KEY_UP, KEY_DOWN:
-			var n: int = app.MODES.size()
-			_cards[(selected + (1 if e.physical_keycode == KEY_DOWN else n - 1)) % n].grab_focus()
-			return true
 	return false
 
 
@@ -760,16 +771,13 @@ func _layout_fitted() -> void:
 	_notice.position = Vector2(STAGE.x - 46 - 360, 32)
 	_notice.size = Vector2(360, 94)
 	for i in _cards.size():
-		_cards[i].position = Vector2(40 + _card_left(i), 140 + i * 112)
+		_cards[i].position.y = 140 + i * 112
 		_cards[i].size = Vector2(290, 100)
-	_frame.position = Vector2(STAGE.x / 2.0 - _fw / 2.0, FRAME.position.y)
-	_frame.size = Vector2(_fw, FRAME.size.y)
-	_start.position = Vector2(480, 734)
-	_start.size = Vector2(317, 76)
-	_lan.position = Vector2(803, 734)
-	_lan.size = Vector2(317, 76)
-	_tiles.position = Vector2(1192, 140)
+	_frame.position.y = FRAME.position.y
+	_frame.size.y = FRAME.size.y
+	_tiles.position.y = 140
 	_tiles.size = Vector2(340, 560)
+	_place_hug()
 	for i in _tile_nodes.size():
 		var r := i >> 1
 		var c := i & 1
@@ -886,14 +894,197 @@ func _wrap(text: String, fs: int, width: float) -> Array[String]:
 
 
 func _input(e: InputEvent) -> void:
-	if e is InputEventMouseMotion and fitted and not app.reduced_motion and is_visible_in_tree():
-		var vp := get_viewport().get_visible_rect().size
-		_aim = (e as InputEventMouseMotion).position / vp.max(Vector2.ONE) - Vector2(0.5, 0.5)
+	if not is_visible_in_tree():
+		return
+	if e is InputEventMouseMotion:
+		var mm := e as InputEventMouseMotion
+		if fitted and not app.reduced_motion:
+			var vp := get_viewport().get_visible_rect().size
+			_aim = mm.position / vp.max(Vector2.ONE) - Vector2(0.5, 0.5)
+		if mm.position != _last_mouse:
+			_last_mouse = mm.position
+			var over := _hover_at(mm.position)
+			if over:
+				_hovered = over
+		return
+	if _name.has_focus():
+		return
+	if e is InputEventKey and e.pressed and (e as InputEventKey).physical_keycode == KEY_TAB:
+		_hovered = null
+		return
+	for pair in [["ui_left", Vector2.LEFT], ["ui_right", Vector2.RIGHT], ["ui_up", Vector2.UP], ["ui_down", Vector2.DOWN]]:
+		if e.is_action_pressed(pair[0], true):
+			_nav(pair[1])
+			get_viewport().set_input_as_handled()
+			return
+	if e.is_action_pressed("ui_accept") and _hovered and _hovered.is_visible_in_tree() and _hovered is Button \
+			and _hovered != get_viewport().gui_get_focus_owner():
+		(_hovered as Button).pressed.emit()
+		get_viewport().set_input_as_handled()
+
+
+func _hover_at(pos: Vector2) -> Control:
+	for c in _hoverables:
+		if c.is_visible_in_tree():
+			var local := c.get_global_transform_with_canvas().affine_inverse() * pos
+			if Rect2(Vector2.ZERO, c.size).has_point(local):
+				return c
+	return null
+
+
+func _nav_current() -> Control:
+	if _hovered and _hovered.is_visible_in_tree():
+		return _hovered
+	var f := get_viewport().gui_get_focus_owner()
+	if f is Button and _stage.is_ancestor_of(f):
+		return f
+	return null
+
+
+func _nav_items() -> Array[Control]:
+	var out: Array[Control] = []
+	for c in _cards:
+		out.append(c)
+	out.append(_frame)
+	for t in _tile_nodes:
+		out.append(t)
+	out.append_array([_start, _lan, _notice])
+	return out
+
+
+func _gap(lo: float, hi: float, v: float) -> float:
+	return lo - v if v < lo else (v - hi if v > hi else 0.0)
+
+
+func _nav(dir: Vector2) -> void:
+	var cur := _nav_current()
+	if cur == null:
+		cur = _cards[selected]
+	_hovered = null
+	var n := _cards.size()
+	if dir.x == 0 and cur in _cards:
+		_cards[(selected + (1 if dir.y > 0 else n - 1)) % n].grab_focus()
+		return
+	var c := _stage_rect(cur).get_center()
+	var best: Control = null
+	var best_score := INF
+	for cand in _nav_items():
+		if cand == cur or not cand.is_visible_in_tree():
+			continue
+		var r := _stage_rect(cand)
+		if (r.get_center() - c).dot(dir) <= 4.0:
+			continue
+		var along := _gap(r.position.x, r.end.x, c.x) if dir.x != 0 else _gap(r.position.y, r.end.y, c.y)
+		var perp := _gap(r.position.y, r.end.y, c.y) if dir.x != 0 else _gap(r.position.x, r.end.x, c.x)
+		var score := along + 2.5 * perp
+		if score < best_score:
+			best_score = score
+			best = cand
+	if best in _cards and not (cur in _cards):
+		best = _cards[selected]
+	if best:
+		best.grab_focus()
+
+
+func _stage_rect(t: Control) -> Rect2:
+	var xf := _stage.get_global_transform().affine_inverse() * t.get_global_transform()
+	return xf * Rect2(Vector2.ZERO, t.size)
+
+
+func _activate_frame() -> void:
+	if _viewing >= 0:
+		_go(TILES[_viewing][2])
+	else:
+		app.start_mode(selected)
+
+
+func _set_view(i: int) -> void:
+	if i == _viewing:
+		return
+	_viewing = i
+	_view = _view_data(i) if i >= 0 else []
+	_place_boards()
+
+
+func _view_data(i: int) -> Array:
+	var c: Dictionary = app.cfg
+	match i:
+		0:
+			var sdf := "Instant" if float(c.sdf) >= app.SDF_INSTANT else "%s×" % str(c.sdf)
+			return ["How pieces move when you hold a direction.", [["DAS", "%d ms" % int(c.das)], ["ARR", "%d ms" % int(c.arr)], ["Soft drop", sdf]]]
+		1:
+			var rows := []
+			for a in app.ACTION_ORDER:
+				var keys: Array[String] = []
+				for ev in InputMap.action_get_events(a):
+					if not app.is_pad(ev):
+						keys.append(app.event_label(ev))
+				rows.append([app.ACTION_LABELS[a], "  ".join(keys) if not keys.is_empty() else "—"])
+			return ["Keyboard and controller bindings.", rows]
+		2:
+			return ["Block style for every board.", [["Skin", app.skin_data(str(c.skin)).name]], "skin"]
+		3:
+			var pack: String = c.sound_pack
+			return ["Sound pack, voice and volume.", [["Volume", "%d%%" % int(c.volume)], ["Voice", app.voice],
+				["Pack", "Built in" if pack == "" or pack.begins_with("voice:") else pack]]]
+		4:
+			var entries: Array = app.replay_entries()
+			var rows := [["Saved", str(entries.size())]]
+			for e in entries.slice(0, 6):
+				rows.append([e.info.mode, e.info.result])
+			return ["Watch, export or delete your recent rounds.", rows]
+		5:
+			var rows := []
+			for r in (RiceltrisGame.scoring().rows as Array).slice(0, 8):
+				rows.append([r[0], str(r[1])])
+			return ["How lines turn into attack.", rows]
+		6:
+			return ["Play a friend on your network. One room code, no server.",
+				[["Name", app.player_name()], ["Bag", ["7-bag", "14-bag", "Random"][clampi(int(c.randomizer), 0, 2)]]]]
+	var a: Dictionary = RiceltrisGame.about()
+	return ["%s v%s" % [a.name, a.version], [["License", a.license], ["Bot", a.bot.name], ["Built with", ", ".join(a.languages)]]]
+
+
+func _fit(text: String, fs: int, family: int, weight: int, tracking: float, width: float) -> String:
+	var out := text
+	while out.length() > 1 and Style.text_width(out, fs, family, weight, tracking) > width:
+		out = out.left(out.length() - 2).strip_edges() + "…"
+	return out
+
+
+func _draw_view(b: Button) -> void:
+	var w := b.size.x
+	var hx := 22.0 if fitted else 14.0
+	var y := 96.0 if fitted else 70.0
+	for row in _view[1]:
+		if y + 22 > b.size.y - 58:
+			break
+		var k := str(row[0]).to_upper()
+		Style.text(b, Vector2(hx, y + 14), k, 13, DIM, Style.DISPLAY, 600, 0.14)
+		var kw := Style.text_width(k, 13, Style.DISPLAY, 600, 0.14) + 18
+		var v := _fit(str(row[1]), 14, Style.MONO, 600, 0.0, w - hx * 2 - kw)
+		Style.text(b, Vector2(w - hx - Style.text_width(v, 14, Style.MONO, 600), y + 14), v, 14, Color("eceae4"), Style.MONO, 600)
+		y += 26
+	if _view.size() > 2 and _view[2] == "skin":
+		y += 12
+		var s := minf(1.0, (w - hx * 2) / 300.0)
+		var ox := (w - 300.0 * s) / 2.0
+		for kind in range(1, 8):
+			var cells := RiceltrisGame.piece_cells(kind)
+			var px := ox + (22 + ((kind - 1) % 3) * 92) * s
+			var py := y + (24 + floori((kind - 1) / 3.0) * 66) * s
+			for q in range(0, cells.size(), 2):
+				app.draw_block(b, Rect2(Vector2(px + cells[q] * 18 * s, py + cells[q + 1] * 18 * s), Vector2(18, 18) * s), kind)
 
 
 func _process(dt: float) -> void:
 	if not is_visible_in_tree() or _ring == null:
 		return
+	var target := _ring_target()
+	if target in _tile_nodes:
+		_set_view(_tile_nodes.find(target))
+	elif target != _frame:
+		_set_view(-1)
 	var want := _aim if fitted and not app.reduced_motion else Vector2.ZERO
 	if _par.distance_to(want) > 0.0005:
 		_par = _par.lerp(want, 1.0 - exp(-dt / 0.09))
@@ -929,20 +1120,15 @@ func _tilt(items: Array[Button]) -> void:
 
 
 func _ring_target() -> Control:
-	if _hovered and _hovered.is_visible_in_tree():
-		return _hovered
-	var f := get_viewport().gui_get_focus_owner()
-	if f is Button and _stage.is_ancestor_of(f):
-		return f
-	return _frame
+	var t := _nav_current()
+	return t if t else _frame
 
 
 func _follow_ring(dt: float) -> void:
 	if not fitted:
 		return
 	var t := _ring_target()
-	var xf := _stage.get_global_transform().affine_inverse() * t.get_global_transform()
-	var want := (xf * Rect2(Vector2.ZERO, t.size)).grow(22.0 if t == _frame else 9.0)
+	var want := _stage_rect(t).grow(22.0 if t == _frame else 9.0)
 	var moved := absf(want.position.x - _ring_rect.position.x) + absf(want.position.y - _ring_rect.position.y) \
 		+ absf(want.size.x - _ring_rect.size.x) + absf(want.size.y - _ring_rect.size.y)
 	if moved < 0.05:
