@@ -28,6 +28,7 @@ pub struct RiceltrisGame {
     bot_pps: f64,
     bot_think_ms: f64,
     bot_config: BotConfig,
+    bot_solo: bool,
     replay: Option<ReplayState>,
     practice: Option<ReplayState>,
     net: Option<Net>,
@@ -86,6 +87,7 @@ impl IRefCounted for RiceltrisGame {
             bot_pps: 1.5,
             bot_think_ms: 0.0,
             bot_config: BotConfig::default(),
+            bot_solo: false,
             replay: None,
             practice: None,
             net: None,
@@ -212,6 +214,14 @@ impl RiceltrisGame {
             return;
         }
         self.bot_events.extend(bot.update(dt));
+        if self.bot_solo {
+            bot.game.take_outgoing();
+            if bot.game.state() == GameState::TopOut {
+                let game = Game::new(bot.game.config().clone(), bot.game.seed().wrapping_add(1));
+                bot.reset(game);
+            }
+            return;
+        }
         let to_bot = self.game.take_outgoing();
         if to_bot > 0 {
             bot.game.receive_garbage(to_bot);
@@ -349,8 +359,10 @@ impl RiceltrisGame {
             self.sync_replay();
             return;
         }
-        self.game.tick(dt);
-        self.collect();
+        if !self.bot_solo {
+            self.game.tick(dt);
+            self.collect();
+        }
         self.step_versus(dt);
     }
 
@@ -761,6 +773,18 @@ impl RiceltrisGame {
     fn set_randomizer(&mut self, kind: i32) {
         let all = riceltris_core::Randomizer::ALL;
         self.game.config_mut().randomizer = all[kind.clamp(0, all.len() as i32 - 1) as usize];
+    }
+
+    /// Cold Clear plays alone: no garbage exchange, and it starts over when it tops out.
+    #[func]
+    fn set_bot_solo(&mut self, on: bool) {
+        self.bot_solo = on;
+    }
+
+    #[func]
+    fn set_countdown(&mut self, on: bool) {
+        let c = self.game.config_mut();
+        c.countdown_steps = if on { Config::default().countdown_steps } else { 0 };
     }
 
     #[func]

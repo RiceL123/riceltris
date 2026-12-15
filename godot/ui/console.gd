@@ -61,7 +61,13 @@ var _bv: SubViewport
 var _bart: Control
 var _deep: Control
 var _ftilt := Vector2.ZERO
-var _view: Array = []
+var _view := {}
+var _live: LiveBoard
+var _skins: Array = []
+var _skin_data: Array = []
+var _skin_i := 0
+var _skin_t := 0.0
+var _replays: Array = []
 
 
 func _init(owner_app: Node, owner_pages: Node) -> void:
@@ -434,25 +440,28 @@ func _build_frame() -> void:
 
 func _board_rects() -> Array:
 	var w := _frame.size.x
-	var h := _frame.size.y
 	var versus: bool = app.MODES[selected].key == "versus"
-	var top := (64.0 if versus else 92.0) if fitted else 48.0
-	var bottom := 58.0 if fitted else 54.0
+	var viewing := _viewing >= 0
+	if viewing and not _view_has_board():
+		return []
+	var box := _boards_box()
 	var gap := 40.0 if fitted else 18.0
 	var vs_w := Style.text_width("VS", 44 if fitted else 28, Style.DISPLAY, 700, 0.06)
-	var bh := h - top - bottom
+	var bh := box.size.y
 	var bw := bh / 2.0
 	if not fitted:
-		bw = w * (0.44 if not versus else 0.36)
+		bw = w * (0.36 if versus or viewing else 0.44)
 		bh = bw * 2.0
-		if bh > h - top - bottom:
-			bh = h - top - bottom
+		if bh > box.size.y:
+			bh = box.size.y
 			bw = bh / 2.0
-	var cy := top + (h - top - bottom) / 2.0
-	if not versus:
+	var cy := box.get_center().y
+	if not versus and not viewing:
 		return [Rect2((w - bw) / 2.0, cy - bh / 2.0, bw, bh)]
 	var total := bw * 2 + vs_w + gap * 2
 	var x := (w - total) / 2.0
+	if viewing:
+		return [Rect2(maxf(22.0 if fitted else 14.0, x), cy - bh / 2.0, bw, bh)]
 	return [Rect2(x, cy - bh / 2.0, bw, bh), Rect2(x + bw + gap * 2 + vs_w, cy - bh / 2.0, bw, bh)]
 
 
@@ -488,9 +497,9 @@ func _draw_frame(b: Button) -> void:
 	var hx := 22.0 if fitted else 14.0
 	var hy := (16.0 if fitted else 12.0) + nfs * 0.85
 	var nm := str(TILES[_viewing][0] if viewing else m.name).to_upper()
-	var desc: String = _view[0] if viewing else m.sub
+	var desc: String = _view.desc if viewing else m.sub
 	_ptext(b, Vector2(hx, hy), nm, nfs, Color("eceef0"), Style.DISPLAY, 700, 0.08)
-	if fitted and not versus:
+	if fitted and not _wide_frame():
 		var sy := hy + 4 + 11
 		for line in _wrap(desc, 11, w - hx * 2):
 			_ptext(b, Vector2(hx, sy), line, 11, DIM, Style.MONO, 500, 0.04)
@@ -503,7 +512,7 @@ func _draw_frame(b: Button) -> void:
 	var hint := "CLICK TO OPEN" if viewing else "CLICK THE BOARD TO PLAY"
 	var hw := Style.text_width(hint, pfs, Style.MONO, 600, 0.16)
 	var px := w - (18.0 if fitted else 12.0) - hw
-	if fitted and not versus:
+	if fitted and not _wide_frame():
 		px = (w - hw - 20) / 2.0 + 20
 	var py := h - (14.0 if fitted else 10.0) - 8
 	var hc := Style.YELLOW if hot else DIM
@@ -647,7 +656,7 @@ func _select(i: int) -> void:
 
 
 func _frame_width() -> float:
-	return 740.0 if app.MODES[selected].key == "versus" else 380.0
+	return 740.0 if app.MODES[selected].key == "versus" or _viewing >= 0 else 380.0
 
 
 func _resize_frame(animate: bool) -> void:
@@ -695,10 +704,13 @@ func _sweep() -> void:
 func _place_boards() -> void:
 	var rects := _board_rects()
 	for k in 2:
-		_boards[k].visible = k < rects.size()
+		_boards[k].visible = k < rects.size() and not (k == 0 and _live != null)
 		if k < rects.size():
 			_boards[k].position = (rects[k] as Rect2).position
 			_boards[k].size = (rects[k] as Rect2).size
+	if _live and not rects.is_empty():
+		_live.position = (rects[0] as Rect2).position
+		_live.size = (rects[0] as Rect2).size
 	_deep.size = _frame.size
 	_bart.size = _frame.size
 	var k := clampf(_frame.get_global_transform_with_canvas().get_scale().x, 0.5, 3.0)
@@ -713,7 +725,7 @@ func _place_boards() -> void:
 func _sync_boards_view() -> void:
 	if _bv == null:
 		return
-	var on := _viewing < 0 and is_visible_in_tree()
+	var on := is_visible_in_tree() and (_viewing < 0 or _view_has_board())
 	_bart.visible = on
 	_bv.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
 
@@ -765,35 +777,37 @@ func _ptext(ci: CanvasItem, pos: Vector2, text: String, fs: int, col: Color, fam
 
 
 func _boards_box() -> Rect2:
-	var versus: bool = app.MODES[selected].key == "versus"
-	var top := (64.0 if versus else 92.0) if fitted else 48.0
+	var top := (64.0 if _wide_frame() else 92.0) if fitted else 48.0
 	var bottom := 58.0 if fitted else 54.0
 	return Rect2(0, top, _frame.size.x, _frame.size.y - top - bottom)
 
 
 func _draw_boards_art() -> void:
-	if _viewing >= 0:
-		return
 	var rects := _board_rects()
 	for r in rects:
 		_bart.draw_rect(r, Color(0, 0, 0, 0.5))
 		_bart.draw_rect(r.grow(0.5), Color("33373e"), false, 1.0)
-	if app.MODES[selected].key != "versus":
-		return
-	var names: Array[String] = [app.player_name().to_upper(), "COLD CLEAR"]
-	for k in 2:
-		var r: Rect2 = rects[k]
-		var tw := Style.text_width(names[k], 12, Style.DISPLAY, 700, 0.14) + 20
-		_bart.draw_rect(Rect2(r.position.x - 1, r.end.y + 26 - 20, tw, 20), Style.YELLOW if k == 1 else Color("eceae4"))
-		Style.text(_bart, Vector2(r.position.x + 9, r.end.y + 16 + Style.baseline(12, Style.DISPLAY, 700)), names[k], 12, Style.INK, Style.DISPLAY, 700, 0.14)
-	var vfs := 44 if fitted else 28
-	var mid: float = (rects[0].end.x + rects[1].position.x) / 2.0
-	Style.text(_bart, Vector2(mid - 60, rects[0].get_center().y + Style.baseline(vfs, Style.DISPLAY, 700)), "VS", vfs, Style.YELLOW, Style.DISPLAY, 700, 0.06,
-		HORIZONTAL_ALIGNMENT_CENTER, 120)
+	var tags: Array = []
+	if _viewing >= 0:
+		if rects.is_empty():
+			return
+		tags = [[rects[0], _view_tag(), _viewing == 6]]
+	elif app.MODES[selected].key == "versus":
+		tags = [[rects[0], app.player_name().to_upper(), false], [rects[1], "COLD CLEAR", true]]
+		var vfs := 44 if fitted else 28
+		var mid: float = (rects[0].end.x + rects[1].position.x) / 2.0
+		Style.text(_bart, Vector2(mid - 60, rects[0].get_center().y + Style.baseline(vfs, Style.DISPLAY, 700)), "VS", vfs, Style.YELLOW, Style.DISPLAY, 700, 0.06,
+			HORIZONTAL_ALIGNMENT_CENTER, 120)
+	for t in tags:
+		var r: Rect2 = t[0]
+		var label: String = t[1]
+		var tw := Style.text_width(label, 12, Style.DISPLAY, 700, 0.14) + 20
+		_bart.draw_rect(Rect2(r.position.x - 1, r.end.y + 6, tw, 20), Style.YELLOW if t[2] else Color("eceae4"))
+		Style.text(_bart, Vector2(r.position.x + 9, r.end.y + 16 + Style.baseline(12, Style.DISPLAY, 700)), label, 12, Style.INK, Style.DISPLAY, 700, 0.14)
 
 
 func _draw_deep() -> void:
-	if _viewing >= 0:
+	if not _bart.visible:
 		return
 	var s := _deep.size
 	if s.x <= 0 or s.y <= 0:
@@ -1116,16 +1130,19 @@ func _set_view(i: int) -> void:
 	if i == _viewing:
 		return
 	_viewing = i
-	_view = _view_data(i) if i >= 0 else []
+	_view = _view_data(i) if i >= 0 else {}
+	_enter_view()
+	_resize_frame(true)
 	_place_boards()
 
 
-func _view_data(i: int) -> Array:
+func _view_data(i: int) -> Dictionary:
 	var c: Dictionary = app.cfg
 	match i:
 		0:
 			var sdf := "Instant" if float(c.sdf) >= app.SDF_INSTANT else "%s×" % str(c.sdf)
-			return ["How pieces move when you hold a direction.", [["DAS", "%d ms" % int(c.das)], ["ARR", "%d ms" % int(c.arr)], ["Soft drop", sdf]]]
+			return {"desc": "How pieces move when you hold a direction.",
+				"rows": [["DAS", "%d ms" % int(c.das)], ["ARR", "%d ms" % int(c.arr)], ["Soft drop", sdf]]}
 		1:
 			var rows := []
 			for a in app.ACTION_ORDER:
@@ -1134,29 +1151,45 @@ func _view_data(i: int) -> Array:
 					if not app.is_pad(ev):
 						keys.append(app.event_label(ev))
 				rows.append([app.ACTION_LABELS[a], "  ".join(keys) if not keys.is_empty() else "—"])
-			return ["Keyboard and controller bindings.", rows]
+			return {"desc": "Keyboard and controller bindings.", "rows": rows}
 		2:
-			return ["Block style for every board.", [["Skin", app.skin_data(str(c.skin)).name]], "skin"]
+			_skins = app.skin_choices()
+			_skin_data = []
+			for v in _skins:
+				_skin_data.append(app.skin_data(str(v)))
+			return {"desc": "Block style for every board.", "rows": []}
 		3:
 			var pack: String = c.sound_pack
-			return ["Sound pack, voice and volume.", [["Volume", "%d%%" % int(c.volume)], ["Voice", app.voice],
-				["Pack", "Built in" if pack == "" or pack.begins_with("voice:") else pack]]]
+			return {"desc": "Sound pack, voice and volume.", "rows": [["Volume", "%d%%" % int(c.volume)], ["Voice", app.voice],
+				["Pack", "Built in" if pack == "" or pack.begins_with("voice:") else pack]]}
 		4:
-			var entries: Array = app.replay_entries()
-			var rows := [["Saved", str(entries.size())]]
-			for e in entries.slice(0, 6):
-				rows.append([e.info.mode, e.info.result])
-			return ["Watch, export or delete your recent rounds.", rows]
+			_replays = app.replay_entries()
+			if _replays.is_empty():
+				return {"desc": "Watch, export or delete your recent rounds.", "rows": [["Saved", "0"]],
+					"note": "No replays saved yet. Finish a round and it shows up here."}
+			var info: Dictionary = _replays[0].info
+			var when := int(info.get("date", 0))
+			return {"desc": "Watch, export or delete your recent rounds.", "rows": [
+				["Played", Time.get_datetime_string_from_unix_time(when, true) if when > 0 else "—"],
+				["Mode", str(info.mode)], ["Result", str(info.result) if str(info.result) != "" else "—"],
+				["Length", "%.1f s" % (float(info.duration_ms) / 1000.0)], ["Saved", str(_replays.size())]]}
 		5:
 			var rows := []
-			for r in (RiceltrisGame.scoring().rows as Array).slice(0, 8):
+			var sc: Dictionary = RiceltrisGame.scoring()
+			for r in sc.rows:
 				rows.append([r[0], str(r[1])])
-			return ["How lines turn into attack.", rows]
+			rows.append(["Back-to-back", "+%d" % int(sc.b2b)])
+			rows.append(["All clear", "+%d" % int(sc.all_clear)])
+			return {"desc": "How lines turn into attack.", "rows": rows}
 		6:
-			return ["Play a friend on your network. One room code, no server.",
-				[["Name", app.player_name()], ["Bag", ["7-bag", "14-bag", "Random"][clampi(int(c.randomizer), 0, 2)]]]]
+			return {"desc": "Play a friend on your network. One room code, no server.",
+				"rows": [["Name", app.player_name()], ["Bag", ["7-bag", "14-bag", "Random"][clampi(int(c.randomizer), 0, 2)]], ["Opponent", "Cold Clear demo"]]}
 	var a: Dictionary = RiceltrisGame.about()
-	return ["%s v%s" % [a.name, a.version], [["License", a.license], ["Bot", a.bot.name], ["Built with", ", ".join(a.languages)]]]
+	var rows := [["License", a.license], ["Source", a.repository], ["Bot", "%s · %s" % [a.bot.name, a.bot.license]],
+		["Built with", ", ".join(a.languages)]]
+	for lib in a.libraries:
+		rows.append([lib.name, lib.license])
+	return {"desc": "%s v%s" % [a.name, a.version], "rows": rows}
 
 
 func _fit(text: String, fs: int, family: int, weight: int, tracking: float, width: float) -> String:
@@ -1169,28 +1202,40 @@ func _fit(text: String, fs: int, family: int, weight: int, tracking: float, widt
 func _draw_view(b: Button) -> void:
 	var w := b.size.x
 	var hx := 22.0 if fitted else 14.0
-	var y := 96.0 if fitted else 70.0
-	for row in _view[1]:
-		if y + 22 > b.size.y - 58:
+	var rects := _board_rects()
+	var x0 := (rects[0] as Rect2).end.x + (40.0 if fitted else 18.0) if not rects.is_empty() else hx
+	var x1 := w - hx
+	var y := _boards_box().position.y + 4.0
+	var bottom := b.size.y - 58.0
+	if _viewing == 2:
+		for i in _skins.size():
+			if y + 22 > bottom:
+				break
+			var on := i == _skin_i
+			var label := _fit(str(_skin_data[i].name).to_upper(), 14, Style.DISPLAY, 600, 0.12, x1 - x0 - 90)
+			if on:
+				_prect(b, Rect2(x0, y, 4, 20), Style.YELLOW)
+			_ptext(b, Vector2(x0 + 14, y + 15), label, 14, Style.YELLOW if on else Color("eceae4"), Style.DISPLAY, 600, 0.12)
+			if str(_skins[i]) == str(app.cfg.skin):
+				var tw := Style.text_width("SAVED", 10, Style.MONO, 600, 0.14) + 14
+				_prect(b, Rect2(x1 - tw, y + 1, tw, 18), Color("2c2f35"))
+				_ptext(b, Vector2(x1 - tw + 7, y + 14), "SAVED", 10, Style.YELLOW, Style.MONO, 600, 0.14)
+			y += 28
+		return
+	if _view.has("note"):
+		for line in _wrap(str(_view.note), 12, x1 - x0):
+			_ptext(b, Vector2(x0, y + 14), line, 12, Style.YELLOW, Style.MONO, 600, 0.04)
+			y += 18
+		y += 12
+	for row in _view.rows:
+		if y + 22 > bottom:
 			break
 		var k := str(row[0]).to_upper()
-		_ptext(b, Vector2(hx, y + 14), k, 13, DIM, Style.DISPLAY, 600, 0.14)
+		_ptext(b, Vector2(x0, y + 14), k, 13, DIM, Style.DISPLAY, 600, 0.14)
 		var kw := Style.text_width(k, 13, Style.DISPLAY, 600, 0.14) + 18
-		var v := _fit(str(row[1]), 14, Style.MONO, 600, 0.0, w - hx * 2 - kw)
-		_ptext(b, Vector2(w - hx - Style.text_width(v, 14, Style.MONO, 600), y + 14), v, 14, Color("eceae4"), Style.MONO, 600)
+		var v := _fit(str(row[1]), 14, Style.MONO, 600, 0.0, x1 - x0 - kw)
+		_ptext(b, Vector2(x1 - Style.text_width(v, 14, Style.MONO, 600), y + 14), v, 14, Color("eceae4"), Style.MONO, 600)
 		y += 26
-	if _view.size() > 2 and _view[2] == "skin":
-		y += 12
-		var s := minf(1.0, (w - hx * 2) / 300.0)
-		var ox := (w - 300.0 * s) / 2.0
-		for kind in range(1, 8):
-			var cells := RiceltrisGame.piece_cells(kind)
-			var px := ox + (22 + ((kind - 1) % 3) * 92) * s
-			var py := y + (24 + floori((kind - 1) / 3.0) * 66) * s
-			for q in range(0, cells.size(), 2):
-				_at(b, Vector2(px + cells[q] * 18 * s, py + cells[q + 1] * 18 * s))
-				app.draw_block(b, Rect2(Vector2.ZERO, Vector2(18, 18) * s), kind)
-			b.draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
 func _process(dt: float) -> void:
@@ -1201,6 +1246,15 @@ func _process(dt: float) -> void:
 		_set_view(_tile_nodes.find(target))
 	elif target != _frame:
 		_set_view(-1)
+	if _viewing == 2 and _skin_data.size() > 1:
+		_skin_t += dt
+		if _skin_t >= 1.5:
+			_skin_t = 0.0
+			_skin_i = (_skin_i + 1) % _skin_data.size()
+			_boards[0].skin = _skin_data[_skin_i]
+			_boards[0].queue_redraw()
+			_bart.queue_redraw()
+			_frame.queue_redraw()
 	var want := _aim if fitted and not app.reduced_motion else Vector2.ZERO
 	if _par.distance_to(want) > 0.0005:
 		_par = _par.lerp(want, 1.0 - exp(-dt / 0.09))
@@ -1323,3 +1377,37 @@ func _draw_fx() -> void:
 		_fx.draw_rect(Rect2(-0.5, -7.5, 1, 15), Color(Style.YELLOW, a))
 		_fx.draw_rect(Rect2(-7.5, -0.5, 15, 1), Color(Style.YELLOW, a))
 	_fx.draw_set_transform(Vector2.ZERO)
+
+
+func _enter_view() -> void:
+	if _live:
+		_live.queue_free()
+		_live = null
+	_boards[0].skin = {}
+	if _viewing == 2:
+		_skin_i = maxi(0, _skins.find(str(app.cfg.skin)))
+		_skin_t = 0.0
+		_boards[0].skin = _skin_data[_skin_i]
+	elif _viewing == 4 and not _replays.is_empty():
+		_live = LiveBoard.new(app, "replay", _replays[0].text)
+		_bart.add_child(_live)
+	_boards[0].queue_redraw()
+
+
+func _view_has_board() -> bool:
+	return _viewing != 7
+
+
+func _view_tag() -> String:
+	match _viewing:
+		2:
+			return str(_skin_data[_skin_i].name).to_upper() if not _skin_data.is_empty() else "SKIN"
+		4:
+			return "LAST REPLAY" if _live else "DEMO"
+		6:
+			return "COLD CLEAR"
+	return app.player_name().to_upper()
+
+
+func _wide_frame() -> bool:
+	return _frame_width() >= 600.0
