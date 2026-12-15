@@ -10,7 +10,7 @@ const NODE_LADDER := [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 
 const MAX_WIDTH := 1104.0
 const BAR_H := 56.0
 const DRAWER_MAX := 420.0
-const SETTINGS_BOARD_W := 230.0
+const SETTINGS_BOARD_W := 360.0
 
 var app: Node
 var current := "play"
@@ -106,16 +106,12 @@ func _top_bar() -> Control:
 		b.focus_mode = Control.FOCUS_ALL
 		for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
 			b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-		var idx := "%02d" % (i + 1)
 		var label: String = TAB_LABELS[tab].to_upper()
 		b.draw.connect(func() -> void:
 			var on := current == tab
 			var col := Style.YELLOW if on else (Color.WHITE if b.is_hovered() or b.has_focus() else Color("b9bac0"))
 			var x := 16.0
 			var y := BAR_H / 2.0 + Style.baseline(16, Style.DISPLAY, 600)
-			if not narrow():
-				Style.text(b, Vector2(x, y - 1), idx, 10, Style.YELLOW if on else Style.MUTE_ON_INK, Style.MONO, 500)
-				x += Style.text_width(idx, 10, Style.MONO, 500) + 7
 			Style.text(b, Vector2(x, y), label, 16, col, Style.DISPLAY, 600, 0.1)
 			if on:
 				b.draw_rect(Rect2(12, BAR_H - 4, b.size.x - 24, 4), Style.YELLOW)
@@ -140,8 +136,6 @@ func _nav_sizes() -> void:
 	for tab in _nav:
 		var b: Button = _nav[tab]
 		var w := Style.text_width(TAB_LABELS[tab].to_upper(), 16, Style.DISPLAY, 600, 0.1) + 32
-		if not narrow():
-			w += Style.text_width("00", 10, Style.MONO, 500) + 7
 		b.custom_minimum_size = Vector2(w, BAR_H)
 		b.queue_redraw()
 
@@ -324,8 +318,8 @@ func _build_page() -> void:
 	_restore_focus.call_deferred(_page, focus)
 
 
-func _head(idx: String, section: String, title: String, lede: String) -> void:
-	_page.add_child(Kit.head(idx, section, title, lede, content_width()))
+func _head(section: String, title: String, lede: String) -> void:
+	_page.add_child(Kit.head(section, title, lede, content_width()))
 
 
 func _build_drawer(theme: Theme) -> void:
@@ -464,7 +458,7 @@ func cycle_drawer_tab(d: int) -> void:
 	_drawer_tabs.get_child(drawer_tab).grab_focus()
 
 
-func _tab_row(row: HBoxContainer, tabs: Array, selected: int, numbered: bool, on_pick: Callable) -> void:
+func _tab_row(row: HBoxContainer, tabs: Array, selected: int, large: bool, on_pick: Callable) -> void:
 	for c in row.get_children():
 		row.remove_child(c)
 		c.queue_free()
@@ -477,14 +471,11 @@ func _tab_row(row: HBoxContainer, tabs: Array, selected: int, numbered: bool, on
 		b.focus_mode = Control.FOCUS_ALL
 		for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
 			b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-		var idx := "%02d" % (i + 1)
 		var label: String = str(tabs[i][0]).to_upper()
-		var size := 16 if numbered else 14
-		var w := Style.text_width(label, size, Style.DISPLAY, 600, 0.1) + (36.0 if numbered else 20.0)
-		if numbered:
-			w += Style.text_width(idx, 10, Style.MONO, 500) + 6
-		b.custom_minimum_size = Vector2(w, 40 if numbered else 34)
-		if not numbered:
+		var size := 16 if large else 14
+		var w := Style.text_width(label, size, Style.DISPLAY, 600, 0.1) + (36.0 if large else 20.0)
+		b.custom_minimum_size = Vector2(w, 40 if large else 34)
+		if not large:
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.draw.connect(func() -> void:
 			var on := b.button_pressed
@@ -494,10 +485,6 @@ func _tab_row(row: HBoxContainer, tabs: Array, selected: int, numbered: bool, on
 			var tw := Style.text_width(label, size, Style.DISPLAY, 600, 0.1)
 			var x := (b.size.x - tw) / 2.0
 			var y := b.size.y / 2.0 + Style.baseline(size, Style.DISPLAY, 600) + 1
-			if numbered:
-				x = 18.0
-				Style.text(b, Vector2(x, y - 1), idx, 10, col, Style.MONO, 500)
-				x += Style.text_width(idx, 10, Style.MONO, 500) + 6
 			Style.text(b, Vector2(x, y), label, size, col, Style.DISPLAY, 600, 0.1)
 			if b.has_focus():
 				b.draw_rect(Rect2(2, 2, b.size.x - 4, b.size.y - 4), Style.YELLOW if on else Style.INK, false, 1.0))
@@ -535,7 +522,7 @@ func _draw_tab_rule() -> void:
 
 
 func _build_settings() -> void:
-	_head("05", "Configuration", "Settings", "Saved on this computer. Everything except Cold Clear can also be changed mid-game with Tab, in a panel beside the board.")
+	_head("Configuration", "Settings", "Saved on this computer. Everything except Cold Clear can also be changed mid-game with Tab, in a panel beside the board.")
 	var strip := HBoxContainer.new()
 	strip.add_theme_constant_override("separation", 0)
 	strip.draw.connect(func() -> void: strip.draw_rect(Rect2(0, strip.size.y - 2, strip.size.x, 2), Style.INK))
@@ -547,7 +534,7 @@ func _build_settings() -> void:
 	var split: BoxContainer = VBoxContainer.new() if narrow() else HBoxContainer.new()
 	split.add_theme_constant_override("separation", 22 if narrow() else 32)
 	var board := LiveBoard.new(app, "bot" if tab == "bot" else "zen")
-	board.custom_minimum_size = Vector2(0, 380) if narrow() else Vector2(SETTINGS_BOARD_W, 500)
+	board.custom_minimum_size = Vector2(0, 500) if narrow() else Vector2(SETTINGS_BOARD_W, 560)
 	board.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	split.add_child(board)
 	var body := VBoxContainer.new()
@@ -945,7 +932,7 @@ func _skin_card(value: String, d: Dictionary, selected: bool) -> Button:
 
 
 func _build_replays() -> void:
-	_head("03", "Archive", "Replays", "Every finished round is kept on this computer, the latest %d. Watch with ← → to seek, ↑ ↓ for speed, Space to pause." % app.REPLAY_KEEP)
+	_head("Archive", "Replays", "Every finished round is kept on this computer, the latest %d. Watch with ← → to seek, ↑ ↓ for speed, Space to pause." % app.REPLAY_KEEP)
 	var box := Box.new("Saved rounds")
 	var entries: Array = app.replay_entries()
 	if entries.is_empty():
@@ -1006,7 +993,7 @@ func _build_replays() -> void:
 
 func _build_scoring() -> void:
 	var sc: Dictionary = RiceltrisGame.scoring()
-	_head("04", "Reference", "Scoring", "Lines sent to your opponent. Attacks cancel garbage waiting on your own board first; whatever is left is sent.")
+	_head("Reference", "Scoring", "Lines sent to your opponent. Attacks cancel garbage waiting on your own board first; whatever is left is sent.")
 	var cols := BoxContainer.new()
 	cols.vertical = narrow()
 	cols.add_theme_constant_override("separation", 16)
@@ -1111,7 +1098,7 @@ func _score_row(name: String, sub: String, lines: int, tint: Color, last: bool, 
 
 func _build_about() -> void:
 	var a: Dictionary = RiceltrisGame.about()
-	_head("06", "Credits", "About", "A falling-block puzzle game for the desktop, the browser and the terminal. Rules, replays and netcode live in one Rust core; this window is a Godot shell around it, with no server behind it.")
+	_head("Credits", "About", "A falling-block puzzle game for the desktop, the browser and the terminal. Rules, replays and netcode live in one Rust core; this window is a Godot shell around it, with no server behind it.")
 	var opp := Box.new("Opponent", true)
 	var line := HFlowContainer.new()
 	line.add_theme_constant_override("h_separation", 24)
@@ -1309,7 +1296,7 @@ func _build_rules(body: Control, compact: bool) -> void:
 
 
 func _build_lan() -> void:
-	_head("02", "Local network", "LAN", "Play a friend on the same network, a VPN (WireGuard, Tailscale) or through a forwarded port. No server: the host shows one room code, paste it and you're in.")
+	_head("Local network", "LAN", "Play a friend on the same network, a VPN (WireGuard, Tailscale) or through a forwarded port. No server: the host shows one room code, paste it and you're in.")
 	var st: Dictionary = app.net
 	var active: bool = st.get("active", false)
 	var err := Style.label(app.net_error, 15, Style.RED, Style.SANS, 600)

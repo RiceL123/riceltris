@@ -137,15 +137,11 @@ static func row(text: String, control: Control, hint := "", compact := false) ->
 	return m
 
 
-static func head(idx: String, section: String, title: String, lede: String, width: float) -> Control:
+static func head(section: String, title: String, lede: String, width: float) -> Control:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 0)
 	var kicker := HBoxContainer.new()
 	kicker.add_theme_constant_override("separation", 10)
-	var badge := PanelContainer.new()
-	badge.add_theme_stylebox_override("panel", Style.box(Style.INK, Style.INK, 0, Vector2(6, 1)))
-	badge.add_child(Style.label(idx, 11, Style.YELLOW, Style.MONO, 600, 0.14))
-	kicker.add_child(badge)
 	kicker.add_child(Style.label(section.to_upper(), 11, Style.MUTE, Style.MONO, 500, 0.14))
 	var rule := Control.new()
 	rule.size_flags_horizontal = Control.SIZE_EXPAND_FILL

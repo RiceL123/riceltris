@@ -3,6 +3,7 @@ extends Control
 
 const GHOST := 0x40
 const FLASH_TIME := 0.18
+const SIDE := 4.4
 
 var app: Node
 var kind := "zen"
@@ -12,6 +13,7 @@ var game := RiceltrisGame.new()
 var _sig := ""
 var _stats := {}
 var _flashes: Array = []
+var _done_at := -1.0
 var _worker: JavaScriptObject
 var _worker_cb: JavaScriptObject
 
@@ -55,6 +57,18 @@ func restart() -> void:
 			_start_worker()
 		_:
 			game.reset(start, RiceltrisGame.MODE_ZEN, 0)
+			_paint_stack()
+
+
+func _paint_stack() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var grid := Attract.build_stack(rng)
+	var top := RiceltrisGame.BOARD_HEIGHT - Attract.H
+	for y in Attract.H:
+		for x in Attract.W:
+			if grid[y][x] != 0:
+				game.paint(x, top + y, grid[y][x])
 
 
 func _start_worker() -> void:
@@ -103,7 +117,11 @@ func _process(dt: float) -> void:
 			_flashes.append([ev.rows, now])
 	_stats = game.get_bot_stats() if kind == "bot" else game.get_stats()
 	if kind == "replay" and game.replay_info().get("finished", false):
-		restart()
+		if _done_at < 0.0:
+			_done_at = now
+		elif now - _done_at > 2.5:
+			_done_at = -1.0
+			restart()
 	elif kind == "zen" and str(_stats.get("state", "")) in ["top_out", "finished"]:
 		restart()
 	queue_redraw()
@@ -149,14 +167,16 @@ func _draw() -> void:
 	var w := RiceltrisGame.BOARD_WIDTH
 	var h := RiceltrisGame.BOARD_HEIGHT
 	var above := RiceltrisGame.SHOWN_ABOVE
-	var foot := 0.0 if bare else 30.0
-	var cell := size.y / (h - above) if bare else minf(size.x / w, (size.y - foot) / (h - above + 0.5))
+	var foot := 0.0 if bare else 26.0
+	var sides := 0.0 if bare else SIDE * 2.0
+	var cell := minf(size.x / (w + sides), (size.y - foot) / h)
 	var x0 := floorf((size.x - cell * w) / 2.0)
-	var fy := size.y - foot - (h - above) * cell
-	var y0 := fy - above * cell
-	var fh := (h - above) * cell
+	var y0 := floorf(size.y - foot - h * cell) if bare else 0.0
+	var fy := y0 + above * cell
+	var panel := Rect2(x0, y0, w * cell, h * cell)
 	if not bare:
-		draw_rect(Rect2(x0, fy, w * cell, fh), Style.FIELD)
+		draw_rect(panel, Style.FIELD)
+		draw_rect(Rect2(x0, y0, w * cell, above * cell), Color(1, 1, 1, 0.03))
 	for i in range(above * w, mini(bytes.size(), w * h)):
 		if bytes[i] == 0:
 			draw_rect(Rect2(x0 + (i % w) * cell + cell / 2 - 1, y0 + floori(i / float(w)) * cell + cell / 2 - 1, 2, 2), Color(1, 1, 1, 0.07))
@@ -176,11 +196,26 @@ func _draw() -> void:
 	if bare:
 		return
 	var edge := Style.YELLOW if has_focus() else Color("4a4d55")
-	draw_rect(Rect2(x0 - 2, fy, 2, fh + 2), edge)
-	draw_rect(Rect2(x0 + w * cell, fy, 2, fh + 2), edge)
-	draw_rect(Rect2(x0 - 2, fy + fh, w * cell + 4, 3), Style.YELLOW if has_focus() or kind == "bot" else Style.TEXT)
-	if has_focus():
-		draw_rect(Rect2(x0 - 2, fy - 2, w * cell + 4, 2), edge)
+	draw_rect(Rect2(x0, fy, w * cell, 1), Color(1, 1, 1, 0.12))
+	draw_rect(panel.grow(1.0), edge, false, 2.0)
+	draw_rect(Rect2(x0 - 2, panel.end.y, w * cell + 4, 3), Style.YELLOW if has_focus() or kind == "bot" else Style.TEXT)
+	var m := cell * 0.62
+	_mini(Vector2(x0 - 8.0 - m * 4.0, fy), m, int(_stats.get("hold", 0)), "HOLD")
+	var next: PackedByteArray = _stats.get("next", PackedByteArray())
+	for i in mini(next.size(), 5):
+		_mini(Vector2(x0 + w * cell + 8.0, fy + i * m * 3.4), m, next[i], "NEXT" if i == 0 else "")
 	var cap := caption()
-	Style.text(self, Vector2(0, size.y - 8), cap, 11, Style.YELLOW if has_focus() else Style.DIM, Style.MONO, 600, 0.14,
+	Style.text(self, Vector2(0, panel.end.y + 20), cap, 11, Style.YELLOW if has_focus() else Style.DIM, Style.MONO, 600, 0.14,
 		HORIZONTAL_ALIGNMENT_CENTER, size.x)
+
+
+func _mini(pos: Vector2, m: float, k: int, label: String) -> void:
+	var y := pos.y
+	if label != "":
+		Style.text(self, Vector2(pos.x, y + 9), label, 9, Style.DIM, Style.MONO, 600, 0.14)
+		y += 14
+	if k <= 0:
+		return
+	var cells := RiceltrisGame.piece_cells(k)
+	for i in range(0, cells.size(), 2):
+		_block(Rect2(Vector2(pos.x + cells[i] * m, y + cells[i + 1] * m), Vector2(m, m)), k, false)
