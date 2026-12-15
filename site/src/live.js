@@ -1,5 +1,5 @@
 import { ACTION_IDS, SDF_INSTANT } from "./store.js";
-import { drawBlock, drawBomb } from "./blocks.js";
+import { drawBlock, drawBomb, drawPiece } from "./blocks.js";
 
 const BOMB = 0x20;
 const GHOST = 0x40;
@@ -20,6 +20,8 @@ export class LiveBoard {
     this.last = performance.now();
     this.live = true;
     this.worker = null;
+    this.cells = [null];
+    for (let k = 1; k <= 7; k++) this.cells.push(app.wasm.piece_cells(k));
     this.configure();
     this.restart();
     this.raf = requestAnimationFrame((t) => this.frame(t));
@@ -30,6 +32,7 @@ export class LiveBoard {
     this.s.set_handling(st.das, st.arr, st.sdf, SDF_INSTANT);
     this.s.set_countdown(false);
     if (this.kind === "bot") {
+      this.s.reset_bot_params();
       for (const [k, v] of Object.entries(st.bot_params)) this.s.set_bot_param(k, v);
       this.s.set_bot(false, st.bot_pps, st.bot_think);
       this.s.set_bot_solo(true);
@@ -72,12 +75,12 @@ export class LiveBoard {
     if (!this.canvas.isConnected) { this.stop(); return; }
     const dt = Math.min(0.1, (t - this.last) / 1000);
     this.last = t;
-    this.s.tick(dt);
+    if (!this.opts.paused?.()) this.s.tick(dt);
     if (this.worker) for (const msg of JSON.parse(this.s.bot_take_messages())) this.worker.postMessage(msg);
     if (this.kind === "replay") {
       const info = JSON.parse(this.s.replay_info());
       if (info.finished) this.restart();
-    } else if (this.kind === "zen" && ["top_out", "finished"].includes(JSON.parse(this.s.stats()).state)) this.restart();
+    } else if (["top_out", "finished"].includes(this.stats().state)) this.restart();
     this.draw(t);
     this.opts.onFrame?.(this);
   }
@@ -85,10 +88,12 @@ export class LiveBoard {
   draw(now) {
     const { ctx, canvas, W, H, above } = this;
     const bytes = this.kind === "bot" ? this.s.bot_board() : this.s.board();
-    const cell = Math.min(canvas.width / W, canvas.height / (H - above + 0.5));
+    const side = this.opts.queue ? 5 : 0;
+    const cell = Math.min(canvas.width / (W + side * 2), canvas.height / (H - above + (side ? 1.5 : 0.5)));
     const x0 = Math.floor((canvas.width - cell * W) / 2);
     const y0 = canvas.height - cell * H;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (side) this.queue(x0, y0 + above * cell, cell);
     ctx.fillStyle = "rgba(255,255,255,0.05)";
     for (let y = above; y < H; y++) for (let x = 0; x < W; x++) ctx.fillRect(x0 + x * cell + cell / 2 - 1, y0 + y * cell + cell / 2 - 1, 2, 2);
     const skin = this.app.skin;
@@ -101,6 +106,25 @@ export class LiveBoard {
       if (c === BOMB) drawBomb(ctx, x, y, cell, cell, now);
       else drawBlock(ctx, x, y, cell, cell, c & 0x0f, skin, (c & GHOST) !== 0);
     }
+  }
+
+  queue(x0, top, cell) {
+    const { ctx, W } = this;
+    const st = this.stats();
+    const skin = this.app.skin;
+    const size = cell * 0.8;
+    const left = x0 - cell * 4.6;
+    const right = x0 + W * cell + cell * 0.6;
+    ctx.strokeStyle = "rgba(255,255,255,0.14)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 - 0.5, top - 0.5, W * cell + 1, this.canvas.height - top);
+    ctx.fillStyle = "#8d9098";
+    ctx.font = `600 ${Math.max(9, Math.round(cell * 0.5))}px "JetBrains Mono", monospace`;
+    ctx.textBaseline = "top";
+    ctx.fillText("HOLD", left, top);
+    ctx.fillText("NEXT", right, top);
+    if (st.hold > 0) drawPiece(ctx, this.cells[st.hold], st.hold, left, top + cell, size, skin, st.hold_used);
+    (st.next || []).forEach((k, i) => drawPiece(ctx, this.cells[k], k, right, top + cell + i * cell * 2.2, size, skin));
   }
 
   stop() {

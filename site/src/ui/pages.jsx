@@ -5,6 +5,7 @@ import { route, patch } from "../router.js";
 import { skin, replaysChanged, bumpReplays } from "../state.js";
 import { Box, Btn, Head, ago, download } from "./widgets.jsx";
 import { Handling, Controls, ColdClear, Sound, Skins } from "./panes.jsx";
+import { Tryout } from "./tryout.jsx";
 
 export function Replays(props) {
   const app = props.app;
@@ -178,7 +179,16 @@ export function Settings(props) {
           )}
         </For>
       </div>
-      <Pane app={props.app} tab={settingsTab()} />
+      <div class="tryside">
+        <aside>
+          <Show when={settingsTab() === "coldclear" ? "bot" : "zen"} keyed>
+            {(kind) => <Tryout app={props.app} kind={kind} />}
+          </Show>
+        </aside>
+        <div class="panes">
+          <Pane app={props.app} tab={settingsTab()} />
+        </div>
+      </div>
     </>
   );
 }
