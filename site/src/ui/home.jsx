@@ -59,8 +59,10 @@ export function Home(props) {
   const cards = [];
   const tiles = [];
 
+  let swept = 0;
   const sweep = () => {
-    if (reduced()) return;
+    if (reduced() || performance.now() - swept < 80) return;
+    swept = performance.now();
     fx.classList.remove("run");
     void fx.offsetWidth;
     fx.classList.add("run");
@@ -79,6 +81,12 @@ export function Home(props) {
     const demos = [new Attract(left, sk, m.art === "cheese" ? 7 : 0)];
     if (m.key === "versus") demos.push(new Attract(right, sk, 0));
     return () => demos.forEach((d) => d.stop());
+  });
+
+  let shownView;
+  createEffect(viewing, (v) => {
+    if (shownView !== undefined && v !== shownView) sweep();
+    shownView = v;
   });
 
   createEffect(() => [viewing(), replaysChanged()], ([v]) => {
@@ -176,6 +184,9 @@ export function Home(props) {
     modeRecords().then(setRecords);
     let hovered = null;
     let lastXY = "";
+    let laneY = null;
+    let back = null;
+    let keyed = false;
     let raf = 0;
     const focused = () => (stage.contains(document.activeElement) && document.activeElement.matches("button, .frame") ? document.activeElement : null);
     const target = () => (hovered?.isConnected ? hovered : null) || focused() || frame;
@@ -185,6 +196,9 @@ export function Home(props) {
       lastXY = xy;
       const over = e.target.closest("button, .frame");
       if (over && stage.contains(over)) hovered = over;
+      laneY = null;
+      back = null;
+      keyed = false;
     };
     stage.addEventListener("pointermove", onMove);
     const follow = () => {
@@ -196,6 +210,10 @@ export function Home(props) {
       const r = t.getBoundingClientRect();
       const pad = t === frame ? 22 : 9;
       ring.style.cssText = `left:${(r.left - sr.left) / k - pad}px;top:${(r.top - sr.top) / k - pad}px;width:${r.width / k + pad * 2}px;height:${r.height / k + pad * 2}px`;
+      if (keyed && !reduced()) {
+        const ty = t === frame && laneY !== null ? laneY : r.top + r.height / 2;
+        setTilt([((r.left + r.width / 2) / innerWidth - 0.5).toFixed(3), (ty / innerHeight - 0.5).toFixed(3)]);
+      }
       raf = requestAnimationFrame(follow);
     };
     raf = requestAnimationFrame(follow);
@@ -210,25 +228,32 @@ export function Home(props) {
       const sel = selected();
       const cur = (hovered?.isConnected ? hovered : null) || focused() || cards[sel];
       hovered = null;
+      keyed = true;
       if (dir[0] === 0 && cur.classList.contains("card")) {
         cards[(sel + (dir[1] > 0 ? 1 : MODES.length - 1)) % MODES.length].focus();
         return;
       }
       const c = cur.getBoundingClientRect();
-      const [cx, cy] = [c.left + c.width / 2, c.top + c.height / 2];
+      const cx = c.left + c.width / 2;
+      const lane = cur === frame && dir[0] !== 0 && laneY !== null;
+      const cy = lane ? laneY : c.top + c.height / 2;
       const gap = (lo, hi, v) => (v < lo ? lo - v : v > hi ? v - hi : 0);
       let best = null;
       let bestScore = Infinity;
       for (const n of [...cards, frame, ...tiles, ...root.querySelectorAll(".under button, .notice")]) {
         if (n === cur || !n.getClientRects().length) continue;
         const r = n.getBoundingClientRect();
-        if ((r.left + r.width / 2 - cx) * dir[0] + (r.top + r.height / 2 - cy) * dir[1] <= 4) continue;
+        const ahead = dir[0] > 0 ? r.left + r.width / 2 - c.right : dir[0] < 0 ? c.left - (r.left + r.width / 2) : dir[1] > 0 ? r.top + r.height / 2 - c.bottom : c.top - (r.top + r.height / 2);
+        if (ahead <= 0) continue;
         const along = dir[0] ? gap(r.left, r.right, cx) : gap(r.top, r.bottom, cy);
         const perp = dir[0] ? gap(r.top, r.bottom, cy) : gap(r.left, r.right, cx);
         const score = along + 2.5 * perp;
         if (score < bestScore) { bestScore = score; best = n; }
       }
-      if (best?.classList.contains("card") && !cur.classList.contains("card")) best = cards[sel];
+      if (best?.classList.contains("card") && !cur.classList.contains("card") && !lane) best = cards[sel];
+      const next = best === frame && dir[0] !== 0 ? (back && back.from === cur ? back.lane : cy) : null;
+      back = cur === frame && lane && best ? { from: best, lane: laneY } : null;
+      laneY = next;
       best?.focus();
     };
     app.consoleApi = {
@@ -263,6 +288,7 @@ export function Home(props) {
       style={tilt() ? { "--sx": tilt()[0], "--sy": tilt()[1] } : undefined}
       onPointerMove={(e) => {
         if (reduced()) return;
+        if (keyed) return;
         setTilt([(e.clientX / innerWidth - 0.5).toFixed(3), (e.clientY / innerHeight - 0.5).toFixed(3)]);
       }}
     >

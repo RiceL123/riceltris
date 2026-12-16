@@ -100,11 +100,12 @@ jobs:
       - name: Install Godot
         run: |
           base=https://github.com/godotengine/godot/releases/download/4.7.2-stable
+          extract() { if command -v unzip >/dev/null; then unzip -q "$1" -d "$2"; else 7z x -y -o"$2" "$1" >/dev/null; fi; }
           curl -fsSLo editor.zip "$base/${{ matrix.editor }}"
-          unzip -q editor.zip -d editor
+          extract editor.zip editor
           if [ ! -d templates ]; then
             curl -fsSLo templates.tpz "$base/Godot_v4.7.2-stable_export_templates.tpz"
-            unzip -q templates.tpz
+            extract templates.tpz .
           fi
           case "$RUNNER_OS" in
             Linux) dir="$HOME/.local/share/godot/export_templates/4.7.2.stable"; godot="$PWD/editor/Godot_v4.7.2-stable_linux.x86_64" ;;
