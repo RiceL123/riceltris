@@ -50,13 +50,11 @@ var _ring: Control
 var _ring_rect := Rect2()
 var _hovered: Control
 var _par := Vector2.ZERO
-var _aim := Vector2.ZERO
 var _fw := 740.0
 var _fw_tween: Tween
 var _fx_t := -1.0
 var _hoverables: Array[Control] = []
 var _last_mouse := Vector2(-1, -1)
-var _aim_focus := false
 var _frame_ref := INF
 var _viewing := -1
 var _bv: SubViewport
@@ -821,7 +819,10 @@ func _draw_deep() -> void:
 	var s := _deep.size
 	if s.x <= 0 or s.y <= 0:
 		return
-	var shift := Vector2(_par.x * 20, _par.y * 14)
+	var c := _boards_box().get_center()
+	var shift := Vector2(_par.x * 26, _par.y * 18)
+	var ay := deg_to_rad(2.0 * _par.x)
+	var ax := deg_to_rad(-1.4 * _par.y)
 	var n := 6
 	var tex := _bv.get_texture()
 	var white := PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE])
@@ -830,7 +831,7 @@ func _draw_deep() -> void:
 			var uv := PackedVector2Array([Vector2(i, j) / n, Vector2(i + 1, j) / n, Vector2(i + 1, j + 1) / n, Vector2(i, j + 1) / n])
 			var pts := PackedVector2Array()
 			for u in uv:
-				pts.append(_fp(u * s + shift))
+				pts.append(_fp(_persp(u * s, c, ay, ax, 700.0) + shift))
 			_deep.draw_polygon(pts, white, uv, tex)
 
 
@@ -1034,18 +1035,15 @@ func _input(e: InputEvent) -> void:
 		var mm := e as InputEventMouseMotion
 		if mm.position != _last_mouse:
 			_last_mouse = mm.position
-			_aim_focus = false
-			var vp := get_viewport().get_visible_rect().size
-			_aim = mm.position / vp.max(Vector2.ONE) - Vector2(0.5, 0.5)
 			var over := _hover_at(mm.position)
-			if over:
+			if over and over != _hovered:
 				_hovered = over
+				_frame_ref = INF
 		return
 	if _name.has_focus():
 		return
 	if e is InputEventKey and e.pressed and (e as InputEventKey).physical_keycode == KEY_TAB:
 		_hovered = null
-		_aim_focus = true
 		return
 	for pair in [["ui_left", Vector2.LEFT], ["ui_right", Vector2.RIGHT], ["ui_up", Vector2.UP], ["ui_down", Vector2.DOWN]]:
 		if e.is_action_pressed(pair[0], true):
@@ -1096,7 +1094,6 @@ func _nav(dir: Vector2) -> void:
 	if cur == null:
 		cur = _cards[selected]
 	_hovered = null
-	_aim_focus = true
 	var n := _cards.size()
 	if dir.x == 0 and cur in _cards:
 		_cards[(selected + (1 if dir.y > 0 else n - 1)) % n].grab_focus()
@@ -1271,10 +1268,7 @@ func _process(dt: float) -> void:
 			_boards[0].queue_redraw()
 			_bart.queue_redraw()
 			_frame.queue_redraw()
-	if _aim_focus:
-		var t := _ring_target()
-		_aim = (_stage_rect(t).get_center() / STAGE - Vector2(0.5, 0.5)).clamp(Vector2(-0.5, -0.5), Vector2(0.5, 0.5))
-	var want := _aim if fitted and not app.reduced_motion else Vector2.ZERO
+	var want := _aim() if fitted and not app.reduced_motion else Vector2.ZERO
 	if _par.distance_to(want) > 0.0005:
 		_par = _par.lerp(want, 1.0 - exp(-dt / 0.09))
 		_apply_parallax()
@@ -1286,14 +1280,22 @@ func _process(dt: float) -> void:
 		_fx.queue_redraw()
 
 
+func _aim() -> Vector2:
+	var t := _ring_target()
+	var c := _stage_rect(t).get_center()
+	if t == _frame and _frame_ref != INF:
+		c.y = _frame_ref
+	return (c / STAGE - Vector2(0.5, 0.5)).clamp(Vector2(-0.5, -0.5), Vector2(0.5, 0.5))
+
+
 func _apply_parallax() -> void:
-	_deco.position = Vector2(_par.x * 30, _par.y * 22)
-	_side.position = Vector2(_par.x * -16, _par.y * -10)
-	_mid.position = Vector2(_par.x * -7, _par.y * -5)
-	_hud.position = Vector2(_par.x * -4, _par.y * -3)
+	_deco.position = Vector2(_par.x * 60, _par.y * 44)
+	_side.position = Vector2(_par.x * -30, _par.y * -20)
+	_mid.position = Vector2(_par.x * -14, _par.y * -10)
+	_hud.position = Vector2(_par.x * -8, _par.y * -6)
 	_tilt(_cards)
 	_tilt(_tile_nodes)
-	_ftilt = Vector2(deg_to_rad(3.0 * _par.x), deg_to_rad(-2.0 * _par.y))
+	_ftilt = Vector2(deg_to_rad(6.0 * _par.x), deg_to_rad(-4.0 * _par.y))
 	_frame.queue_redraw()
 	_deep.queue_redraw()
 
@@ -1302,8 +1304,8 @@ func _tilt(items: Array[Button]) -> void:
 	var box := Rect2(items[0].position, items[0].size)
 	for b in items:
 		box = box.merge(Rect2(b.position, b.size))
-	var ay := deg_to_rad(7.0 * _par.x)
-	var ax := deg_to_rad(-4.0 * _par.y)
+	var ay := deg_to_rad(14.0 * _par.x)
+	var ax := deg_to_rad(-8.0 * _par.y)
 	for b in items:
 		var d := b.position + b.size / 2.0 - box.get_center()
 		var z := -d.x * sin(ay) + d.y * sin(ax)
