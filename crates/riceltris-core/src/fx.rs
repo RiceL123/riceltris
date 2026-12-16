@@ -213,16 +213,12 @@ impl Fx {
         let piece = self.palette[c.piece as usize & 15];
         let Some(impact) = impact else { return };
         for (row, cells) in &impact.cleared {
-            for (x, &cell) in cells.iter().enumerate() {
-                let color = match cell & 0x0f {
-                    0 => WHITE,
-                    k => self.palette[k as usize],
-                };
+            for x in 0..cells.len() {
                 let n = ((if quad { 4.0 } else { 2.0 }) * density + self.rand()).round() as usize;
                 for _ in 0..n {
                     let px = x as f32 + self.rand();
                     let py = *row as f32 + self.rand();
-                    let rgba = if self.rand() < 0.18 { WHITE } else { color };
+                    let rgba = if self.rand() < 0.18 { WHITE } else { piece };
                     self.spark(px, py, rgba, if quad { 1.6 } else { 1.0 }, now);
                 }
             }
@@ -304,7 +300,7 @@ impl Fx {
 
     fn push(&mut self, q: Quad, now: f64) {
         if !self.alive(now) && now - self.epoch > EPOCH_SPAN_MS {
-            for q in self.data.chunks_exact_mut(STRIDE) {
+            for q in self.data.as_chunks_mut::<STRIDE>().0 {
                 q[LIFE] = 0.0;
             }
             self.epoch = now;
@@ -358,6 +354,18 @@ mod tests {
         assert!(fx.alive(1400.0));
         assert!(!fx.busy(3000.0));
         assert_eq!(fx.shake_offset(3000.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn clear_pixels_take_the_placed_piece_colour() {
+        let mut fx = Fx::new(512, 9);
+        fx.set_palette(&[0, 0x1111_11ff, 0x2222_22ff, 0x3333_33ff, 0x4444_44ff, 0x5555_55ff, 0x6666_66ff, 0x7777_77ff, 0x8888_88ff]);
+        fx.react(&[GameEvent::Impact(impact(&[21])), GameEvent::Clear(ClearInfo { piece: PieceKind::L, ..clear(1, Spin::None) })], 0.0);
+        let (_, end) = fx.take_dirty().unwrap();
+        let piece = (PieceKind::L as usize * 0x11) as f32 / 255.0;
+        for q in fx.data()[..end * STRIDE].chunks(STRIDE) {
+            assert!(q[RGBA] == 1.0 || q[RGBA] == piece, "{}", q[RGBA]);
+        }
     }
 
     #[test]

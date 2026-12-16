@@ -528,6 +528,7 @@ table.t td.n.zero { color: var(--hair); }
   touch-action: none;
 }
 #stage[hidden] { display: none; }
+#stage .fx-layer { position: absolute; left: 0; top: 0; pointer-events: none; }
 #screen { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; height: 100%; }
 #stage.drawer-open #screen { width: calc(100% - var(--drawer-w)); }
 

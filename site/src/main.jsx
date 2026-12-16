@@ -4,8 +4,9 @@ import { Root } from "./ui/root.jsx";
 
 async function main() {
   const wasm = await import(/* @vite-ignore */ new URL("pkg/riceltris_web.js", document.baseURI).href);
-  await wasm.default();
+  const exports = await wasm.default();
   const app = new App(wasm);
+  app.memory = exports.memory;
   window.riceltris = app;
   await app.loadSkin();
   render(() => <Root app={app} />, document.body);

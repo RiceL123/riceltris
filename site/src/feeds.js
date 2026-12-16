@@ -8,7 +8,7 @@ export class SessionFeed {
   releaseAll() { this.s.release_all(); }
   board() { return this.s.board(); }
   stats() { return JSON.parse(this.s.stats()); }
-  events() { return JSON.parse(this.s.events()); }
+  events(fx, now) { return JSON.parse(this.s.events_fx(fx, now)); }
   history() { return this.s.history(); }
   inReplay() { return this.s.in_replay(); }
   replayInfo() { return JSON.parse(this.s.replay_info()); }
@@ -22,7 +22,7 @@ export class SessionFeed {
       name: "Cold Clear",
       board: () => this.s.bot_board(),
       stats: st,
-      events: () => JSON.parse(this.s.bot_events()),
+      events: (fx, now) => JSON.parse(this.s.bot_events_fx(fx, now)),
       history: () => this.s.bot_history(),
       bot: true,
     }];
@@ -45,9 +45,9 @@ export class RoomFeed {
   releaseAll() { this.r.release_all(); }
   board() { return this.r.board(this.watched()); }
   stats() { return JSON.parse(this.r.stats(this.watched())); }
-  events() {
+  events(fx, now) {
     const w = this.watched();
-    return JSON.parse(w < 0 ? this.r.events() : this.r.mirror_events(w));
+    return JSON.parse(w < 0 ? this.r.events_fx(fx, now) : this.r.mirror_events_fx(w, fx, now));
   }
   history() { return this.r.history(this.watched()); }
   inReplay() { return false; }
@@ -77,7 +77,7 @@ export class RoomFeed {
         alive: p.alive,
         board: () => this.r.board(id),
         stats: JSON.parse(this.r.stats(id)),
-        events: () => JSON.parse(this.r.mirror_events(id)),
+        events: (fx, now) => JSON.parse(this.r.mirror_events_fx(id, fx, now)),
         history: () => this.r.history(id),
       };
     });

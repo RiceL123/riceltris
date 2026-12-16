@@ -1,4 +1,4 @@
-import { BoardFx } from "./fx.js";
+import { FxLayer, fxCapacity, reducedMotion, rgba } from "./fx.js";
 import { BOMB, drawBlock, drawBomb, drawPiece } from "./blocks.js";
 
 const C = {
@@ -42,7 +42,10 @@ export class GameScreen {
     this.dirty = true;
     this.drawnAt = 0;
     this.flashes = [];
-    this.fx = new BoardFx();
+    this.fx = this.newFx();
+    this.layer = new FxLayer(app.memory, canvas);
+    this.palette = null;
+    this.flags = "";
     this.callout = { lines: [], at: -1e9 };
     this.finesseAt = -1e9;
     this.goAt = -1e9;
@@ -69,6 +72,29 @@ export class GameScreen {
     this.canvas.height = Math.max(1, Math.round(r.height * dpr));
     this.dpr = dpr;
     this.dirty = true;
+    this.layer.resize(this.canvas.width, this.canvas.height, dpr);
+  }
+
+  newFx() {
+    const fx = new this.app.wasm.WebFx(fxCapacity(), Math.floor(Math.random() * 2 ** 32));
+    this.tune(fx);
+    return fx;
+  }
+
+  tune(fx) {
+    if (this.palette) fx.set_palette(this.palette);
+    const st = this.app.settings;
+    fx.set_flags(st.shake !== false, st.effects !== false, reducedMotion());
+  }
+
+  syncFx() {
+    const st = this.app.settings;
+    const flags = `${st.shake !== false}${st.effects !== false}${reducedMotion()}${this.app.skin.colors.join()}`;
+    if (flags === this.flags) return;
+    this.flags = flags;
+    this.palette = new Uint32Array(this.app.skin.colors.map((c) => (typeof c === "string" ? rgba(c) : 0xffffffff)));
+    this.tune(this.fx);
+    for (const st of Object.values(this.opp)) this.tune(st.fx);
   }
 
   callouts(ev) {
@@ -90,21 +116,17 @@ export class GameScreen {
     const app = this.app;
     const feed = app.feed;
     const heard = new Set();
-    const fxOpts = { shake: app.settings.shake !== false, effects: app.settings.effects !== false };
-    const colors = app.skin.colors;
-    let cleared = [];
-    let clearEv = null;
-    for (const ev of feed.events()) {
+    this.syncFx();
+    for (const ev of feed.events(this.fx, now)) {
       if (ev.cue && !heard.has(ev.cue + ev.variant)) {
         heard.add(ev.cue + ev.variant);
         app.audio.play(ev.cue, ev.variant);
       }
       switch (ev.type) {
-        case "clear": this.callout = { lines: this.callouts(ev), at: now }; clearEv = ev; break;
-        case "garbage_received": this.fx.hit(ev.lines, fxOpts, now); break;
+        case "clear": this.callout = { lines: this.callouts(ev), at: now }; break;
         case "finesse_fault": this.finesseAt = now; break;
-        case "lines_cleared": this.flashes.push([ev.rows, now]); cleared = ev.rows; break;
-        case "started": this.callout = { lines: [], at: -1e9 }; this.goAt = now; this.fx = new BoardFx(); break;
+        case "lines_cleared": this.flashes.push([ev.rows, now]); break;
+        case "started": this.callout = { lines: [], at: -1e9 }; this.goAt = now; break;
         case "finished": case "top_out": app.roundOver(); break;
       }
       this.dirty = true;
@@ -113,27 +135,26 @@ export class GameScreen {
     const seen = new Set();
     for (const o of opps) {
       seen.add(o.id);
-      const st = (this.opp[o.id] ??= { board: new Uint8Array(), flashes: [], callout: { lines: [], at: -1e9 }, fx: new BoardFx() });
-      let oRows = [];
-      let oClear = null;
-      for (const ev of o.events()) {
-        if (ev.type === "clear") { st.callout = { lines: this.callouts(ev), at: now }; oClear = ev; }
-        if (ev.type === "lines_cleared") { st.flashes.push([ev.rows, now]); oRows = ev.rows; }
-        if (ev.type === "garbage_received") st.fx.hit(ev.lines, fxOpts, now);
-        if (ev.type === "started") st.fx = new BoardFx();
+      const st = (this.opp[o.id] ??= { board: new Uint8Array(), flashes: [], callout: { lines: [], at: -1e9 }, fx: this.newFx() });
+      for (const ev of o.events(st.fx, now)) {
+        if (ev.type === "clear") st.callout = { lines: this.callouts(ev), at: now };
+        if (ev.type === "lines_cleared") st.flashes.push([ev.rows, now]);
         this.dirty = true;
       }
       const b = o.board();
-      if (oClear) st.fx.burst(oClear, oRows, st.board, b, this.W, colors, fxOpts, now);
       if (!sameBytes(b, st.board)) { st.board = b; this.dirty = true; }
       st.flashes = st.flashes.filter((f) => now - f[1] < FLASH_MS);
       st.info = o;
     }
-    for (const id of Object.keys(this.opp)) if (!seen.has(isNaN(id) ? id : Number(id))) delete this.opp[id];
+    for (const id of Object.keys(this.opp)) {
+      if (seen.has(isNaN(id) ? id : Number(id))) continue;
+      this.layer.forget(`o${id}`);
+      this.opp[id].fx.free();
+      delete this.opp[id];
+    }
     if (opps.length !== this.oppCount) { this.oppCount = opps.length; this.dirty = true; }
     this.opps = opps;
     const board = feed.board();
-    if (clearEv) this.fx.burst(clearEv, cleared, this.board, board, this.W, colors, fxOpts, now);
     if (!sameBytes(board, this.board)) { this.board = board; this.dirty = true; }
     this.flashes = this.flashes.filter((f) => now - f[1] < FLASH_MS);
     const due = now - this.drawnAt >= IDLE_REDRAW_MS;
@@ -146,7 +167,7 @@ export class GameScreen {
     const animating = this.flashes.length || opps.some((o) => this.opp[o.id].flashes.length || now - this.opp[o.id].callout.at < CALLOUT_MS)
       || now - this.callout.at < CALLOUT_MS || now - this.goAt < 600 || now - this.finesseAt < CALLOUT_MS
       || this.stats.state === "countdown" || feed.inReplay() || app.touchHeld() || this.stats.danger
-      || this.fx.busy || this.fx.shaking(now) || opps.some((o) => this.opp[o.id].fx.busy || this.opp[o.id].fx.shaking(now) || o.stats?.danger);
+      || this.fx.shaking(now) || opps.some((o) => this.opp[o.id].fx.shaking(now) || o.stats?.danger);
     if (this.dirty || animating) {
       this.history = feed.history();
       this.oppHistory = opps.length === 1 ? opps[0].history() : new Float32Array();
@@ -157,6 +178,7 @@ export class GameScreen {
       this.renderStats();
       this.drawnAt = now;
     }
+    this.layer.frame(now);
   }
 
   layout() {
@@ -194,7 +216,7 @@ export class GameScreen {
     ctx.letterSpacing = opts.display ? `${Math.round(size * 0.08)}px` : "0px";
     ctx.textBaseline = "middle";
     ctx.textAlign = opts.align || "left";
-    ctx.fillText(s, ox + col * cw, oy + row * ch + ch / 2);
+    ctx.fillText(s, ox + col * cw, oy + row * ch + ch / 2, opts.fit ? opts.fit * cw : undefined);
   }
 
   tag(x, y, label, bg, fg, align = "left") {
@@ -288,9 +310,9 @@ export class GameScreen {
 
   player(base, s, view, now, o) {
     const fx = o ? this.opp[o.id].fx : this.fx;
-    const [sx, sy] = fx.offset(now);
+    const ch = this.L.ch;
     this.ctx.save();
-    this.ctx.translate(sx, sy);
+    this.ctx.translate(Math.round(fx.shake_x(now) * ch), Math.round(fx.shake_y(now) * ch));
     this.holdBox(base, 1, SIDE, s);
     this.calloutText(base, 6.5, SIDE, view.callout, now);
     const field = this.boardAt(base + BOARD_COL, 0, view.board, view.flashes, s, now, o?.name);
@@ -299,8 +321,9 @@ export class GameScreen {
     if (s.danger && s.state === "playing") this.danger(field, now);
     this.meter(s.pending, field);
     const next = this.nextBox(base + NEXT_COL, 1, SIDE, o ? (s.next ?? []).slice(0, 5) : s.next);
-    fx.draw(this.ctx, field, this.above, this.W, now);
     this.ctx.restore();
+    this.layer.board(o ? `o${o.id}` : "me", fx);
+    this.layer.place(o ? `o${o.id}` : "me", field.x, field.y - this.above * field.cell, field.cell);
     this.graphs(base + NEXT_COL + 1, next + 2, SIDE - 1, view.history, o ? C.accent : C.text);
     this.statsBlock(base, o ? this.oppLines(s, o) : this.myLines(s), !o);
     return field;
@@ -308,9 +331,8 @@ export class GameScreen {
 
   renderPortrait(now, s) {
     const bcol = 9;
-    const [sx, sy] = this.fx.offset(now);
     this.ctx.save();
-    this.ctx.translate(sx, sy);
+    this.ctx.translate(Math.round(this.fx.shake_x(now) * this.L.ch), Math.round(this.fx.shake_y(now) * this.L.ch));
     this.holdBox(1, 1, 9, s);
     this.nextBox(30.25, 1, 9, s.next.slice(0, 4));
     const field = this.boardAt(bcol, 0, this.board, this.flashes, s, now);
@@ -318,8 +340,9 @@ export class GameScreen {
     if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
     if (s.danger) this.danger(field, now);
     this.meter(s.pending, field);
-    this.fx.draw(this.ctx, field, this.above, this.W, now);
     this.ctx.restore();
+    this.layer.board("me", this.fx);
+    this.layer.place("me", field.x, field.y - this.above * field.cell, field.cell);
     this.calloutText(1, 6.5, 9, this.callout, now);
     this.statsArea = { col: 0, row: 24, w: 40, h: 1.8, portrait: true };
     this.portraitLine(s);
@@ -416,6 +439,8 @@ export class GameScreen {
     }
     const hRows = ((H - above) * cell) / ch;
     this.frame(x0 - 2, y0 + above * cell - 2, W * cell + 3, (H - above) * cell + 3);
+    this.layer.board(`o${o.id}`, st.fx);
+    this.layer.place(`o${o.id}`, x0, y0, cell);
     const dead = o.stats.state === "top_out" || o.alive === false;
     const teamMark = o.team !== undefined && this.app.net.info?.mode?.kind === "teams" ? `T${o.team + 1} ` : "";
     this.tag(x0 - 2, y0 + above * cell - ch * 0.45, `${teamMark}${o.name}`.slice(0, W).toUpperCase(), dead ? C.bad : C.accent, C.ink);
@@ -441,7 +466,7 @@ export class GameScreen {
     if (age >= CALLOUT_MS) return;
     const a = Math.min(1, (CALLOUT_MS - age) / 400);
     this.ctx.globalAlpha = a;
-    c.lines.forEach(([t, color], i) => this.text(col + w / 2, row + i * 1.1, t, color, { align: "center", bold: true, display: true, scale: i === 0 ? 1.35 : 1.1 }));
+    c.lines.forEach(([t, color], i) => this.text(col + w / 2, row + i * 1.1, t, color, { align: "center", bold: true, display: true, scale: i === 0 ? 1.35 : 1.1, fit: w - 1 }));
     this.ctx.globalAlpha = 1;
   }
 

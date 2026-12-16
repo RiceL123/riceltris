@@ -1,163 +1,264 @@
-const SHAKE_MS = 240;
-const LIFE_MS = 650;
-const GRAVITY = 38;
-const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Draws the effect pools that the Rust core fills (riceltris_core::fx). Every quad's motion is a
+// closed-form function of time, so quads are uploaded once, straight from wasm memory, when they
+// spawn, and each board is drawn in a single instanced call. Without WebGL2 the same data is drawn
+// with a 2D canvas.
 
-export class BoardFx {
-  constructor() {
-    this.parts = [];
-    this.rings = [];
-    this.bands = [];
-    this.shake = { at: -1e9, amp: 0, kick: 0 };
-  }
+const STRIDE = 16;
+const BYTES = STRIDE * 4;
 
-  get busy() {
-    return this.parts.length > 0 || this.rings.length > 0 || this.bands.length > 0;
+const VERT = `#version 300 es
+layout(location = 0) in vec4 a0;
+layout(location = 1) in vec4 a1;
+layout(location = 2) in vec4 a2;
+layout(location = 3) in vec4 a3;
+uniform vec2 uOrigin;
+uniform float uCell;
+uniform float uClock;
+uniform vec2 uView;
+uniform float uDpr;
+out vec4 vColor;
+void main() {
+  float age = uClock - a1.y;
+  if (age < 0.0 || age >= a1.z) {
+    gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+    vColor = vec4(0.0);
+    return;
   }
+  float t = age / 1000.0;
+  vec2 p = a0.xy + a0.zw * t + vec2(0.0, 0.5 * a1.x * t * t);
+  vec2 size = max(a2.xy + a2.zw * t, vec2(0.0));
+  float f = age / a1.z;
+  float alpha = f < a1.w ? 1.0 : (1.0 - f) / max(1.0 - a1.w, 0.001);
+  vec2 lo = floor((uOrigin + (p - size * 0.5) * uCell) * uDpr + 0.5);
+  vec2 hi = max(lo + 1.0, floor((uOrigin + (p + size * 0.5) * uCell) * uDpr + 0.5));
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+  vec2 px = mix(lo, hi, corner) / uDpr;
+  gl_Position = vec4(px / uView * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+  float a = a3.a * alpha;
+  vColor = vec4(a3.rgb * a, a);
+}`;
 
-  hit(lines, opts, now) {
-    if (!opts.shake || reduced() || lines <= 0) return;
-    const amp = Math.min(7, 1.5 + lines * 0.8);
-    if (now - this.shake.at < 120 && this.shake.amp >= amp) return;
-    this.shake = { at: now, amp, kick: -amp * 0.6 };
-  }
+const FRAG = `#version 300 es
+precision mediump float;
+in vec4 vColor;
+out vec4 color;
+void main() { color = vColor; }`;
 
-  burst(ev, rows, before, after, W, colors, opts, now) {
-    const lines = ev.lines ?? rows.length;
-    const spin = ev.spin && ev.spin !== "none";
-    const mini = ev.spin === "mini";
-    const quad = lines >= 4;
-    const calm = reduced();
-    let amp = [0, 2, 3, 5, 8][Math.min(4, lines)] + (spin ? (mini ? 1 : 2) : 0) + (ev.all_clear ? 4 : 0) + Math.min(3, Math.floor((ev.combo ?? 0) / 3));
-    if (opts.shake && !calm && amp > 0) this.shake = { at: now, amp, kick: quad || ev.all_clear ? amp * 0.8 : 0 };
-    if (!opts.effects) return;
-    const pieceColor = colors[ev.piece] ?? "#ffffff";
-    const density = calm ? 0.35 : 1;
-    for (const r of rows) {
-      for (let x = 0; x < W; x++) {
-        const c = before[r * W + x] & 0x0f;
-        const color = c ? colors[c] ?? "#ffffff" : "#ffffff";
-        const n = Math.round((quad ? 4 : 2) * density + Math.random());
-        for (let k = 0; k < n; k++) this.spark(x + Math.random(), r + Math.random(), Math.random() < 0.18 ? "#ffffff" : color, quad ? 1.6 : 1, now);
-      }
-    }
-    if (quad) {
-      for (const r of rows) this.bands.push({ row: r, at: now, color: pieceColor, streak: Math.random() < 0.5 ? 1 : -1 });
-    }
-    if (spin) {
-      let cx, cy;
-      if (rows.length) {
-        cx = W / 2;
-        cy = rows.reduce((a, b) => a + b, 0) / rows.length + 0.5;
-        const cells = placed(before, after, W, ev.piece);
-        if (cells.length) cx = cells.reduce((a, [x]) => a + x, 0) / cells.length + 0.5;
-      } else {
-        const cells = placed(before, after, W, ev.piece);
-        if (!cells.length) return;
-        cx = cells.reduce((a, [x]) => a + x, 0) / cells.length + 0.5;
-        cy = cells.reduce((a, [, y]) => a + y, 0) / cells.length + 0.5;
-      }
-      const n = Math.round((mini ? 14 : 30) * density);
-      for (let k = 0; k < n; k++) {
-        const a = (k / n) * Math.PI * 2 + Math.random() * 0.4;
-        const v = (mini ? 6 : 10) + Math.random() * (mini ? 4 : 8);
-        this.parts.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 3, at: now, life: LIFE_MS * (0.7 + Math.random() * 0.5), color: Math.random() < 0.25 ? "#ffffff" : pieceColor, size: 0.22 + Math.random() * 0.14, g: 0.35 });
-      }
-      this.rings.push({ x: cx, y: cy, at: now, color: pieceColor, size: mini ? 2.2 : 3.6 });
-    }
-  }
-
-  spark(x, y, color, power, now) {
-    const side = Math.random() < 0.5 ? -1 : 1;
-    this.parts.push({
-      x, y,
-      vx: side * (2 + Math.random() * 9) * power,
-      vy: -(3 + Math.random() * 9) * power,
-      at: now,
-      life: LIFE_MS * (0.6 + Math.random() * 0.6),
-      color,
-      size: 0.2 + Math.random() * 0.15,
-      g: 1,
-    });
-  }
-
-  offset(now) {
-    const t = now - this.shake.at;
-    if (t >= SHAKE_MS || !this.shake.amp) return [0, 0];
-    const k = 1 - t / SHAKE_MS;
-    const d = this.shake.amp * k * k;
-    const kick = this.shake.kick * Math.max(0, 1 - t / 90);
-    return [Math.round(Math.sin(t * 0.21) * d), Math.round(Math.cos(t * 0.17) * d * 0.6 + kick)];
-  }
-
-  shaking(now) {
-    return now - this.shake.at < SHAKE_MS;
-  }
-
-  draw(ctx, f, above, W, now) {
-    const cell = f.cell;
-    const px = (x) => f.x + x * cell;
-    const py = (y) => f.y + (y - above) * cell;
-    this.bands = this.bands.filter((b) => now - b.at < 420);
-    for (const b of this.bands) {
-      const t = (now - b.at) / 420;
-      const y = py(b.row);
-      ctx.globalAlpha = (1 - t) * 0.85;
-      ctx.fillStyle = t < 0.25 ? "#ffffff" : b.color;
-      const grow = cell * 0.5 * t;
-      ctx.fillRect(f.x - grow, y - grow / 2, W * cell + grow * 2, cell + grow);
-      ctx.globalAlpha = 1 - t;
-      ctx.fillStyle = "#ffffff";
-      const sx = b.streak > 0 ? f.x + W * cell * t * 1.4 - cell * 2 : f.x + W * cell * (1 - t * 1.4);
-      ctx.fillRect(Math.round(sx), Math.round(y + cell * 0.4), Math.round(cell * 2.5), Math.max(1, Math.round(cell * 0.18)));
-    }
-    this.rings = this.rings.filter((r) => now - r.at < 520);
-    for (const r of this.rings) {
-      const t = (now - r.at) / 520;
-      const half = (0.6 + r.size * Math.sqrt(t)) * cell;
-      const cx = px(r.x);
-      const cy = py(r.y);
-      const lw = Math.max(1, Math.round(cell * 0.2 * (1 - t)));
-      ctx.globalAlpha = 1 - t;
-      ctx.strokeStyle = r.color;
-      ctx.lineWidth = lw;
-      ctx.strokeRect(Math.round(cx - half), Math.round(cy - half), Math.round(half * 2), Math.round(half * 2));
-      ctx.fillStyle = "#ffffff";
-      const d = half * 1.35;
-      const s = Math.max(2, Math.round(cell * 0.26));
-      for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-        for (let j = 0; j < 3; j++) {
-          const q = d - j * s * 1.2;
-          if (q > 0) ctx.fillRect(Math.round(cx + dx * q - s / 2), Math.round(cy + dy * q - s / 2), s, s);
-        }
-      }
-    }
-    ctx.lineWidth = 1;
-    const alive = [];
-    for (const p of this.parts) {
-      const t = (now - p.at) / p.life;
-      if (t >= 1) continue;
-      alive.push(p);
-      const sec = (now - p.at) / 1000;
-      const x = p.x + p.vx * sec;
-      const y = p.y + p.vy * sec + 0.5 * GRAVITY * p.g * sec * sec;
-      const s = Math.max(1, Math.round(p.size * cell * (1 - t * 0.5)));
-      ctx.globalAlpha = t < 0.7 ? 1 : (1 - t) / 0.3;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(Math.round(px(x) - s / 2), Math.round(py(y) - s / 2), s, s);
-    }
-    this.parts = alive;
-    ctx.globalAlpha = 1;
-  }
+export function fxCapacity() {
+  const mem = navigator.deviceMemory ?? 4;
+  const cores = navigator.hardwareConcurrency ?? 4;
+  return mem <= 2 || cores <= 2 ? 1024 : 2048;
 }
 
-function placed(before, after, W, piece) {
-  const cells = [];
-  for (let i = 0; i < after.length; i++) {
-    const c = after[i];
-    if (c && !(c & 0x40) && (c & 0x0f) === piece && (before[i] & 0x0f) !== piece) cells.push([i % W, Math.floor(i / W)]);
+export function reducedMotion() {
+  return matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+export function rgba(hex) {
+  const h = hex.replace("#", "");
+  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h.slice(0, 6);
+  return ((parseInt(full, 16) << 8) | 0xff) >>> 0;
+}
+
+export class FxLayer {
+  constructor(memory, under) {
+    this.memory = memory;
+    this.canvas = document.createElement("canvas");
+    this.canvas.className = "fx-layer";
+    this.canvas.setAttribute("aria-hidden", "true");
+    under.after(this.canvas);
+    this.under = under;
+    this.boards = new Map();
+    this.drawn = false;
+    this.lost = false;
+    this.canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; });
+    this.canvas.addEventListener("webglcontextrestored", () => { this.lost = false; this.initGl(); });
+    this.initGl();
   }
-  if (!cells.length) return cells;
-  const low = Math.max(...cells.map(([, y]) => y));
-  return cells.filter(([, y]) => low - y <= 3);
+
+  initGl() {
+    const gl = this.canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: "low-power" });
+    this.gl = gl;
+    this.ctx = gl ? null : this.canvas.getContext("2d");
+    for (const b of this.boards.values()) { b.buf = null; b.vao = null; b.full = true; }
+    if (!gl) return;
+    const shader = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return s;
+    };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, shader(gl.VERTEX_SHADER, VERT));
+    gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FRAG));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      this.gl = null;
+      this.ctx = this.canvas.getContext("2d");
+      return;
+    }
+    this.prog = prog;
+    this.u = Object.fromEntries(["uOrigin", "uCell", "uClock", "uView", "uDpr"].map((n) => [n, gl.getUniformLocation(prog, n)]));
+    gl.useProgram(prog);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  /** Registers a board's pool; `fx` is a wasm WebFx. */
+  board(key, fx) {
+    let b = this.boards.get(key);
+    if (!b || b.fx !== fx) {
+      b = { fx, buf: null, vao: null, full: true, rect: null, view: null };
+      this.boards.set(key, b);
+    }
+    return b;
+  }
+
+  forget(key) {
+    const b = this.boards.get(key);
+    if (b && this.gl) { this.gl.deleteBuffer(b.buf); this.gl.deleteVertexArray(b.vao); }
+    this.boards.delete(key);
+  }
+
+  /** Where a board's exported row 0, column 0 sits, in CSS pixels, plus its cell size. */
+  place(key, x, y, cell) {
+    const b = this.boards.get(key);
+    if (b) b.rect = [x, y, cell];
+  }
+
+  resize(width, height, dpr) {
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+      this.drawn = true;
+    }
+    this.dpr = dpr;
+    const r = this.under.getBoundingClientRect();
+    this.canvas.style.width = `${r.width}px`;
+    this.canvas.style.height = `${r.height}px`;
+  }
+
+  pool(b) {
+    const buffer = this.memory.buffer;
+    if (!b.view || b.view.buffer !== buffer || b.ptr !== b.fx.ptr()) {
+      b.ptr = b.fx.ptr();
+      b.view = new Float32Array(buffer, b.ptr, b.fx.capacity() * STRIDE);
+    }
+    return b.view;
+  }
+
+  upload(b) {
+    const gl = this.gl;
+    const cap = b.fx.capacity();
+    const dirty = b.fx.take_dirty();
+    if (!b.buf) {
+      b.buf = gl.createBuffer();
+      b.vao = gl.createVertexArray();
+      gl.bindVertexArray(b.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, cap * BYTES, gl.DYNAMIC_DRAW);
+      for (let i = 0; i < 4; i++) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, 4, gl.FLOAT, false, BYTES, i * 16);
+        gl.vertexAttribDivisor(i, 1);
+      }
+      b.full = true;
+    } else {
+      gl.bindVertexArray(b.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+    }
+    const data = this.pool(b);
+    const put = (first, end) => { if (end > first) gl.bufferSubData(gl.ARRAY_BUFFER, first * BYTES, data, first * STRIDE, (end - first) * STRIDE); };
+    if (b.full) {
+      put(0, cap);
+      b.full = false;
+    } else if (dirty >= 0) {
+      const first = dirty >>> 16;
+      const end = dirty & 0xffff;
+      if (end > first) put(first, end);
+      else { put(first, cap); put(0, end); }
+    }
+  }
+
+  /** Draws every busy board; returns whether anything is still animating. */
+  frame(now) {
+    if (this.lost) return false;
+    const cssW = this.canvas.width / this.dpr;
+    const cssH = this.canvas.height / this.dpr;
+    let any = false;
+    for (const b of this.boards.values()) if (b.rect && b.fx.alive(now)) any = true;
+    if (!any) {
+      if (this.drawn) this.wipe();
+      return false;
+    }
+    if (this.gl) {
+      const gl = this.gl;
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(this.prog);
+      gl.uniform2f(this.u.uView, cssW, cssH);
+      gl.uniform1f(this.u.uDpr, this.dpr);
+      for (const b of this.boards.values()) {
+        if (!b.rect) continue;
+        this.upload(b);
+        if (!b.fx.alive(now)) continue;
+        const [x, y, cell] = b.rect;
+        gl.uniform2f(this.u.uOrigin, x + b.fx.shake_x(now) * cell, y + b.fx.shake_y(now) * cell);
+        gl.uniform1f(this.u.uCell, cell);
+        gl.uniform1f(this.u.uClock, b.fx.clock(now));
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.fx.capacity());
+      }
+      gl.bindVertexArray(null);
+    } else {
+      this.draw2d(now);
+    }
+    this.drawn = true;
+    return true;
+  }
+
+  draw2d(now) {
+    const ctx = this.ctx;
+    const dpr = this.dpr;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    for (const b of this.boards.values()) {
+      if (!b.rect || !b.fx.alive(now)) continue;
+      b.fx.take_dirty();
+      const d = this.pool(b);
+      const [ox, oy, cell] = b.rect;
+      const sx = ox + b.fx.shake_x(now) * cell;
+      const sy = oy + b.fx.shake_y(now) * cell;
+      const clock = b.fx.clock(now);
+      const n = b.fx.capacity();
+      for (let i = 0; i < n; i++) {
+        const o = i * STRIDE;
+        const age = clock - d[o + 5];
+        const life = d[o + 6];
+        if (age < 0 || age >= life) continue;
+        const t = age / 1000;
+        const f = age / life;
+        const fade = d[o + 7];
+        const a = d[o + 15] * (f < fade ? 1 : (1 - f) / Math.max(1 - fade, 0.001));
+        const w = Math.max(0, d[o + 8] + d[o + 10] * t);
+        const h = Math.max(0, d[o + 9] + d[o + 11] * t);
+        const x = d[o] + d[o + 2] * t;
+        const y = d[o + 1] + d[o + 3] * t + 0.5 * d[o + 4] * t * t;
+        const lx = Math.round((sx + (x - w / 2) * cell) * dpr);
+        const ly = Math.round((sy + (y - h / 2) * cell) * dpr);
+        ctx.globalAlpha = a;
+        ctx.fillStyle = `rgb(${(d[o + 12] * 255) | 0},${(d[o + 13] * 255) | 0},${(d[o + 14] * 255) | 0})`;
+        ctx.fillRect(lx, ly, Math.max(1, Math.round((sx + (x + w / 2) * cell) * dpr) - lx), Math.max(1, Math.round((sy + (y + h / 2) * cell) * dpr) - ly));
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  wipe() {
+    if (this.gl) {
+      this.gl.clearColor(0, 0, 0, 0);
+      this.gl.clear(this.gl.COLOR_BUFFER_BIT);
+    } else this.ctx?.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.drawn = false;
+  }
 }

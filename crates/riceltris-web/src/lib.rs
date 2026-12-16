@@ -8,7 +8,10 @@ use riceltris_core::{
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
+mod fx;
 mod room;
+
+use fx::WebFx;
 
 const PREVIEW: usize = 5;
 
@@ -234,6 +237,12 @@ impl Session {
         Value::Array(self.events.drain(..).map(|e| event_json(&e)).collect()).to_string()
     }
 
+    /// Drains this frame's events as JSON, spawning their effects into `fx` first.
+    pub fn events_fx(&mut self, fx: &mut WebFx, now: f64) -> String {
+        fx.react(&self.events, now);
+        self.events()
+    }
+
     pub fn history(&self) -> Vec<f32> {
         history(&self.game)
     }
@@ -255,6 +264,11 @@ impl Session {
         v["bot_pps"] = json!(bot.map_or(0.0, |b| b.pps));
         v["replay"] = json!(self.replay.is_some());
         v.to_string()
+    }
+
+    pub fn bot_events_fx(&mut self, fx: &mut WebFx, now: f64) -> String {
+        fx.react(&self.bot_events, now);
+        self.bot_events()
     }
 
     pub fn bot_events(&mut self) -> String {

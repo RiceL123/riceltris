@@ -4,6 +4,7 @@ use riceltris_net::protocol::{ATTACK_PERCENT_STEPS, Mode, Passthrough, Room, Roo
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
+use crate::fx::WebFx;
 use crate::{event_json, history, stats_json};
 
 fn passthrough(p: u8) -> Passthrough {
@@ -193,12 +194,16 @@ impl WebRoom {
         self.game_of(player).map(history).unwrap_or_default()
     }
 
-    pub fn events(&mut self) -> String {
-        Value::Array(self.room.drain_game_events().iter().map(event_json).collect()).to_string()
+    pub fn events_fx(&mut self, fx: &mut WebFx, now: f64) -> String {
+        let events = self.room.drain_game_events();
+        fx.react(&events, now);
+        Value::Array(events.iter().map(event_json).collect()).to_string()
     }
 
-    pub fn mirror_events(&mut self, player: u8) -> String {
-        Value::Array(self.room.drain_mirror_events(player).iter().map(event_json).collect()).to_string()
+    pub fn mirror_events_fx(&mut self, player: u8, fx: &mut WebFx, now: f64) -> String {
+        let events = self.room.drain_mirror_events(player);
+        fx.react(&events, now);
+        Value::Array(events.iter().map(event_json).collect()).to_string()
     }
 }
 
