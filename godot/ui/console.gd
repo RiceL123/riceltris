@@ -820,7 +820,7 @@ func _draw_deep() -> void:
 	if s.x <= 0 or s.y <= 0:
 		return
 	var c := _boards_box().get_center()
-	var shift := Vector2(_par.x * 26, _par.y * 18)
+	var shift := Vector2(_par.x * -26, _par.y * -18)
 	var ay := deg_to_rad(2.0 * _par.x)
 	var ax := deg_to_rad(-1.4 * _par.y)
 	var n := 6
