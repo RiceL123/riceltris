@@ -56,6 +56,8 @@ var _fw_tween: Tween
 var _fx_t := -1.0
 var _hoverables: Array[Control] = []
 var _last_mouse := Vector2(-1, -1)
+var _aim_focus := false
+var _frame_ref := INF
 var _viewing := -1
 var _bv: SubViewport
 var _bart: Control
@@ -696,7 +698,7 @@ func _place_hug() -> void:
 
 
 func _sweep() -> void:
-	if app.reduced_motion:
+	if app.reduced_motion or (_fx_t >= 0.0 and _fx_t < 0.05):
 		return
 	_fx_t = 0.0
 	app.play_cue("menu", 0)
@@ -819,10 +821,7 @@ func _draw_deep() -> void:
 	var s := _deep.size
 	if s.x <= 0 or s.y <= 0:
 		return
-	var c := _boards_box().get_center()
-	var shift := Vector2(_par.x * 14, _par.y * 10)
-	var ay := deg_to_rad(10.0 * _par.x)
-	var ax := deg_to_rad(-7.0 * _par.y)
+	var shift := Vector2(_par.x * 20, _par.y * 14)
 	var n := 6
 	var tex := _bv.get_texture()
 	var white := PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE])
@@ -831,7 +830,7 @@ func _draw_deep() -> void:
 			var uv := PackedVector2Array([Vector2(i, j) / n, Vector2(i + 1, j) / n, Vector2(i + 1, j + 1) / n, Vector2(i, j + 1) / n])
 			var pts := PackedVector2Array()
 			for u in uv:
-				pts.append(_fp(_persp(u * s, c, ay, ax, 700.0) + shift))
+				pts.append(_fp(u * s + shift))
 			_deep.draw_polygon(pts, white, uv, tex)
 
 
@@ -1033,11 +1032,11 @@ func _input(e: InputEvent) -> void:
 		return
 	if e is InputEventMouseMotion:
 		var mm := e as InputEventMouseMotion
-		if fitted and not app.reduced_motion:
-			var vp := get_viewport().get_visible_rect().size
-			_aim = mm.position / vp.max(Vector2.ONE) - Vector2(0.5, 0.5)
 		if mm.position != _last_mouse:
 			_last_mouse = mm.position
+			_aim_focus = false
+			var vp := get_viewport().get_visible_rect().size
+			_aim = mm.position / vp.max(Vector2.ONE) - Vector2(0.5, 0.5)
 			var over := _hover_at(mm.position)
 			if over:
 				_hovered = over
@@ -1046,6 +1045,7 @@ func _input(e: InputEvent) -> void:
 		return
 	if e is InputEventKey and e.pressed and (e as InputEventKey).physical_keycode == KEY_TAB:
 		_hovered = null
+		_aim_focus = true
 		return
 	for pair in [["ui_left", Vector2.LEFT], ["ui_right", Vector2.RIGHT], ["ui_up", Vector2.UP], ["ui_down", Vector2.DOWN]]:
 		if e.is_action_pressed(pair[0], true):
@@ -1096,15 +1096,20 @@ func _nav(dir: Vector2) -> void:
 	if cur == null:
 		cur = _cards[selected]
 	_hovered = null
+	_aim_focus = true
 	var n := _cards.size()
 	if dir.x == 0 and cur in _cards:
 		_cards[(selected + (1 if dir.y > 0 else n - 1)) % n].grab_focus()
 		return
 	var c := _stage_rect(cur).get_center()
+	if cur == _frame and dir.x != 0 and _frame_ref != INF:
+		c.y = _frame_ref
 	var best: Control = null
 	var best_score := INF
 	for cand in _nav_items():
 		if cand == cur or not cand.is_visible_in_tree():
+			continue
+		if cur == _frame and dir.x != 0 and not (cand in _cards or cand in _tile_nodes):
 			continue
 		var r := _stage_rect(cand)
 		if (r.get_center() - c).dot(dir) <= 4.0:
@@ -1116,7 +1121,10 @@ func _nav(dir: Vector2) -> void:
 			best_score = score
 			best = cand
 	if best in _cards and not (cur in _cards):
-		best = _cards[selected]
+		var r := _stage_rect(best)
+		if cur != _frame or _frame_ref == INF or _gap(r.position.y, r.end.y, c.y) > 0.0:
+			best = _cards[selected]
+	_frame_ref = c.y if best == _frame and dir.x != 0 else INF
 	if best:
 		best.grab_focus()
 
@@ -1139,6 +1147,7 @@ func _set_view(i: int) -> void:
 	_viewing = i
 	_view = _view_data(i) if i >= 0 else {}
 	_enter_view()
+	_sweep()
 	_resize_frame(true)
 	_place_boards()
 
@@ -1262,6 +1271,9 @@ func _process(dt: float) -> void:
 			_boards[0].queue_redraw()
 			_bart.queue_redraw()
 			_frame.queue_redraw()
+	if _aim_focus:
+		var t := _ring_target()
+		_aim = (_stage_rect(t).get_center() / STAGE - Vector2(0.5, 0.5)).clamp(Vector2(-0.5, -0.5), Vector2(0.5, 0.5))
 	var want := _aim if fitted and not app.reduced_motion else Vector2.ZERO
 	if _par.distance_to(want) > 0.0005:
 		_par = _par.lerp(want, 1.0 - exp(-dt / 0.09))
