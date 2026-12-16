@@ -29,6 +29,11 @@ impl WebFx {
         self.fx.data().as_ptr()
     }
 
+    /// How many quads from the start of the pool can be alive; only these need drawing.
+    pub fn span(&self) -> u32 {
+        self.fx.span() as u32
+    }
+
     pub fn capacity(&self) -> u32 {
         self.fx.capacity() as u32
     }

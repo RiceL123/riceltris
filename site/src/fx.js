@@ -207,7 +207,7 @@ export class FxLayer {
         gl.uniform2f(this.u.uOrigin, x + b.fx.shake_x(now) * cell, y + b.fx.shake_y(now) * cell);
         gl.uniform1f(this.u.uCell, cell);
         gl.uniform1f(this.u.uClock, b.fx.clock(now));
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.fx.capacity());
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.fx.span());
       }
       gl.bindVertexArray(null);
     } else {
@@ -230,7 +230,7 @@ export class FxLayer {
       const sx = ox + b.fx.shake_x(now) * cell;
       const sy = oy + b.fx.shake_y(now) * cell;
       const clock = b.fx.clock(now);
-      const n = b.fx.capacity();
+      const n = b.fx.span();
       for (let i = 0; i < n; i++) {
         const o = i * STRIDE;
         const age = clock - d[o + 5];
