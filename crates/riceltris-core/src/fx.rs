@@ -51,6 +51,7 @@ pub struct Fx {
     data: Vec<f32>,
     capacity: usize,
     head: usize,
+    span: usize,
     epoch: f64,
     alive_until: f64,
     dirty: Option<(usize, usize)>,
@@ -93,6 +94,7 @@ impl Fx {
             data: vec![0.0; capacity * STRIDE],
             capacity,
             head: 0,
+            span: 0,
             epoch: 0.0,
             alive_until: f64::NEG_INFINITY,
             dirty: None,
@@ -109,6 +111,11 @@ impl Fx {
 
     pub fn capacity(&self) -> usize {
         self.capacity
+    }
+
+    /// How many quads from the start of the pool can be on screen; a renderer need draw no more.
+    pub fn span(&self) -> usize {
+        self.span
     }
 
     /// The pool, `capacity * STRIDE` floats, laid out as described by the field constants.
@@ -312,6 +319,13 @@ impl Fx {
     }
 
     fn push(&mut self, q: Quad, now: f64) {
+        if !self.alive(now) && self.head != 0 {
+            if self.dirty.is_some() {
+                self.written = self.capacity;
+            }
+            self.head = 0;
+            self.span = 0;
+        }
         if !self.alive(now) && now - self.epoch > EPOCH_SPAN_MS {
             for q in self.data.as_chunks_mut::<STRIDE>().0 {
                 q[LIFE] = 0.0;
@@ -322,6 +336,7 @@ impl Fx {
         }
         let i = self.head;
         self.head = (self.head + 1) % self.capacity;
+        self.span = self.span.max(i + 1);
         let d = &mut self.data[i * STRIDE..(i + 1) * STRIDE];
         let [r, g, b, a] = q.rgba.to_be_bytes().map(|v| v as f32 / 255.0);
         d.copy_from_slice(&[q.x, q.y, q.vx, q.vy, q.ay, (now - self.epoch) as f32, q.life, q.fade, q.w, q.h, q.dw, q.dh, r, g, b, a]);
@@ -390,6 +405,20 @@ mod tests {
 
     fn impact(rows: &[u8]) -> Impact {
         Impact { kind: PieceKind::T, cells: vec![(4, 20), (5, 20), (6, 20), (5, 19)], cleared: rows.iter().map(|&r| (r, [1; WIDTH])).collect() }
+    }
+
+    #[test]
+    fn span_restarts_once_the_pool_is_dead() {
+        let mut fx = Fx::new(2048, 1);
+        let burst = [GameEvent::Impact(impact(&[20, 21])), GameEvent::Clear(clear(2, Spin::None))];
+        fx.react(&burst, 0.0);
+        let first = fx.span();
+        fx.react(&burst, 100.0);
+        assert!(fx.span() > first);
+        fx.take_dirty();
+        fx.react(&burst, 5000.0);
+        assert!(fx.span() < first * 2);
+        assert_eq!(fx.take_dirty().map(|d| d.0), Some(0));
     }
 
     #[test]
