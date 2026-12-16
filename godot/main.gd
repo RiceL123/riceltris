@@ -10,7 +10,7 @@ const REPLAY_KEEP := 100
 const SKIN_DIR := "user://skins"
 const SOUND_DIR := "user://sounds"
 const FLASH_TIME := 0.15
-const CALLOUT_TIME := 1.6
+const CALLOUT_TIME := 1.3
 const STICK_DEADZONE := 0.5
 const TOUCH_SOURCE := 200
 const OVERLAY_FLASH := 0.12
@@ -81,6 +81,8 @@ var callout: Array = []
 var callout_at := -100.0
 var bot_callout: Array = []
 var bot_callout_at := -100.0
+var callout_row := 0.0
+var bot_callout_row := 0.0
 var finesse_at := -100.0
 var go_at := -100.0
 var flashes: Array = []
@@ -132,6 +134,7 @@ var _painting := -1
 var _field := {}
 var _fx: Array[FxLayer] = []
 var _fx_now := 0.0
+var _over := RID()
 var _brush_rects: Array = []
 var _u := 10.0
 var _c := 20.0
@@ -162,6 +165,9 @@ func _ready() -> void:
 		var layer := FxLayer.new(who, game.fx_capacity())
 		add_child(layer)
 		_fx.append(layer)
+	_over = RenderingServer.canvas_item_create()
+	RenderingServer.canvas_item_set_parent(_over, get_canvas_item())
+	RenderingServer.canvas_item_set_draw_index(_over, 1 << 20)
 	_fx_sync()
 	pages = Pages.new(self)
 	add_child(pages)
@@ -1305,6 +1311,7 @@ func _process(delta: float) -> void:
 			"clear":
 				callout = _callout_for(ev)
 				callout_at = now
+				callout_row = ev.get("row", RiceltrisGame.BOARD_HEIGHT / 2.0)
 			"finesse_fault":
 				finesse_at = now
 			"lines_cleared":
@@ -1323,6 +1330,7 @@ func _process(delta: float) -> void:
 			"clear":
 				bot_callout = _callout_for(ev)
 				bot_callout_at = now
+				bot_callout_row = ev.get("row", RiceltrisGame.BOARD_HEIGHT / 2.0)
 			"lines_cleared":
 				bot_flashes.append([ev.rows, now])
 	if pages.is_open():
@@ -1362,7 +1370,7 @@ func _callout_for(ev: Dictionary) -> Array:
 	elif ev.lines >= 4:
 		color = skin_colors[1]
 	if ev.title != "":
-		out.append([str(ev.title).to_upper(), color])
+		out.push_front([str(ev.title).to_upper(), color])
 	if ev.combo >= 1:
 		out.append(["%d COMBO" % ev.combo, Style.ORANGE])
 	if ev.all_clear:
@@ -1424,11 +1432,12 @@ func _piece_at(kind: int, origin: Vector2, size: float, dim := false) -> void:
 	Blocks.piece(self, kind, origin, size, skin_style, skin_colors, dim, skin_tex, skin_src)
 
 
-func _hold_box(col: float, row: float, w: float, s: Dictionary, right := -1.0) -> void:
+func _hold_box(col: float, row: float, w: float, s: Dictionary, right := -1.0) -> Rect2:
 	var r := _box(col, row, w, 4, "HOLD", -1.0, right)
 	if s.hold > 0:
 		var size := _c * PIECE
 		_piece_at(s.hold, r.position + (r.size - Vector2(4 * size, 2 * size)) / 2.0, size, s.hold_used)
+	return r
 
 
 func _next_box(col: float, row: float, w: float, next: PackedByteArray, left := -1.0) -> float:
@@ -1521,13 +1530,56 @@ func _meter(x0: float, pending: int, fy: float, fh: float) -> void:
 		draw_rect(Rect2(x0, fy + fh - hgt, mw, hgt), Style.BAD)
 
 
-func _callout(col: float, row: float, w: float, entries: Array, at: float) -> void:
+## Draws a clear's callout on the board, above its effects, centred on `row` (exported board rows): it pops in
+## from the left, holds, then drifts up a row and fades.
+func _callout(f: Dictionary, entries: Array, at: float, row: float, shake: Vector2) -> void:
 	var age := Time.get_ticks_msec() / 1000.0 - at
-	if age >= CALLOUT_TIME:
+	if age >= CALLOUT_TIME or entries.is_empty():
 		return
-	var a := minf(1.0, (CALLOUT_TIME - age) / 0.4)
+	var cell: float = f.cell
+	var width := cell * RiceltrisGame.BOARD_WIDTH
+	var room := (width - 2.0 * _u) / 1.15
+	var sizes: Array[int] = []
+	var height := 0.0
 	for i in entries.size():
-		_t(col + w / 2.0, row + i * 1.1, entries[i][0], Color(entries[i][1], a), true, true, 1.35 if i == 0 else 1.1, HORIZONTAL_ALIGNMENT_CENTER)
+		var size := int(_u / 0.6 * (1.75 if i == 0 else 1.05) * 1.12)
+		var tw := Style.text_width(entries[i][0], size, Style.DISPLAY, 700, 0.06)
+		if tw > room:
+			size = int(size * room / tw)
+		sizes.append(size)
+		height += size * (1.05 if i == 0 else 1.15)
+	var top: float = f.y - RiceltrisGame.SHOWN_ABOVE * cell
+	var edge := cell * 0.6 + height / 2.0
+	var cy := clampf(top + row * cell - sizes[0] * 0.5 + height / 2.0, f.y + edge, f.y + float(f.h) * cell - edge)
+	var pop := 0.18
+	var out := 0.5
+	var scale := 1.0
+	var slide := 0.0
+	var alpha := 1.0
+	var lift := 0.0
+	if age < pop:
+		var k := age / pop
+		scale = lerpf(0.6, 1.12, k / 0.55) if k < 0.55 else lerpf(1.12, 1.0, (k - 0.55) / 0.45)
+		slide = -cell * 1.5 * pow(1.0 - minf(1.0, age / 0.12), 2.0)
+		alpha = minf(1.0, age / 0.08)
+	elif age > CALLOUT_TIME - out:
+		var k := (age - (CALLOUT_TIME - out)) / out
+		lift = -cell * k * (2.0 - k)
+		alpha = 1.0 - k
+	var centre := Vector2(f.x + width / 2.0 + slide, cy + lift) + shake
+	RenderingServer.canvas_item_add_set_transform(_over, Transform2D(deg_to_rad(-8.0), Vector2(scale, scale), 0.0, centre))
+	var y := -height / 2.0
+	for i in entries.size():
+		var size: int = sizes[i]
+		var line := size * (1.05 if i == 0 else 1.15)
+		var font := Style.font(Style.DISPLAY, 700, Style.em(size, 0.06))
+		var base := y + line / 2.0 + Style.baseline(size, Style.DISPLAY, 700)
+		var pos := Vector2(-room / 2.0 - _u, base)
+		var outline := maxi(2, int(size * 0.16))
+		font.draw_string_outline(_over, pos, entries[i][0], HORIZONTAL_ALIGNMENT_CENTER, room + 2.0 * _u, size, outline, Color(Style.INK, 0.85 * alpha))
+		font.draw_string(_over, pos, entries[i][0], HORIZONTAL_ALIGNMENT_CENTER, room + 2.0 * _u, size, Color(entries[i][1], alpha))
+		y += line
+	RenderingServer.canvas_item_add_set_transform(_over, Transform2D.IDENTITY)
 
 
 func _overlay(col: float, row: float, now: float, replayed: Variant) -> void:
@@ -1584,21 +1636,38 @@ func _opp_lines(s: Dictionary) -> Array:
 	return _chains(lines, s)
 
 
-func _stats_block(col: float, lines: Array) -> void:
+func _stats_block(box: Rect2, lines: Array) -> void:
+	var pad := maxf(3.0, roundf(_u * 0.6))
+	var left := box.position.x + pad
+	var right := box.end.x - pad
+	var step := roundf(_c * 0.8)
 	var r0 := mini(STATS_ROW, 24 - lines.size())
+	var label_size := int(_u / 0.6 * 0.72 * 1.12)
+	var value_size := int(_u / 0.6 * 0.8)
 	for i in lines.size():
-		_t(col, r0 + i, lines[i][0], Style.DIM, true, false, 0.85)
-		_t(col + SIDE, r0 + i, lines[i][1], lines[i][2], false, true, 1.0, HORIZONTAL_ALIGNMENT_RIGHT)
+		var cy := _gy(r0) + i * step + step / 2.0
+		var lw := Style.text_width(lines[i][0], label_size, Style.DISPLAY, 600, 0.08)
+		var room := right - left - lw - pad
+		var vs := value_size
+		var vw := Style.text_width(lines[i][1], vs, Style.MONO, 700)
+		if vw > room:
+			vs = maxi(4, int(vs * room / vw))
+		Style.text(self, Vector2(left, cy + Style.baseline(label_size, Style.DISPLAY, 600)), lines[i][0], label_size, Style.DIM,
+			Style.DISPLAY, 600, 0.08)
+		Style.text(self, Vector2(right - 200.0, cy + Style.baseline(vs, Style.MONO, 700)), lines[i][1], vs, lines[i][2],
+			Style.MONO, 700, 0.0, HORIZONTAL_ALIGNMENT_RIGHT, 200.0)
 
 
-func _graphs(col: float, row: float, w: float, hist: PackedFloat32Array, color: Color) -> void:
+func _graphs(x: float, w: float, row: float, hist: PackedFloat32Array, color: Color) -> void:
 	var n := hist.size() / 3
+	var size := int(_u / 0.6 * 0.72 * 1.12)
 	for g in [[1, "PPS %.2f", 1.0, 0.0], [2, "APM %.0f", 10.0, 2.5]]:
 		var idx: int = g[0]
 		var cur := hist[hist.size() - 3 + idx] if n > 0 else 0.0
 		var r: float = row + g[3]
-		_t(col, r, g[1] % cur, Style.DIM, true, false, 0.85)
-		var box := Rect2(_gx(col), _gy(r) + _c * 0.95, w * _u, _c * 1.3).abs()
+		Style.text(self, Vector2(x, _gy(r) + _c / 2.0 + Style.baseline(size, Style.DISPLAY, 600)), g[1] % cur, size, Style.DIM,
+			Style.DISPLAY, 600, 0.08)
+		var box := Rect2(x, _gy(r) + _c * 0.95, w, _c * 1.3).abs()
 		box = Rect2(box.position.round(), box.size.round())
 		for k in 4:
 			var gy := box.position.y + roundf(box.size.y * k / 3.0)
@@ -1628,19 +1697,32 @@ func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: 
 		opponent: bool, label: String) -> Dictionary:
 	var who := 1 if opponent else 0
 	var shake := _shake_offset(who)
-	draw_set_transform(shake)
 	var x0 := _gx(base + BOARD_COL + 1)
+	var next_left := x0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0
+	var next_right := _gx(base + NEXT_COL + 0.5) + (SIDE - 1) * _u
+	var hold := Rect2(Vector2(_gx(base + 0.5), _gy(1.5)), Vector2(x0 - 2.0 - _gx(base + 0.5), 3 * _c))
+	_panel_frame(hold.position.x, next_right, RiceltrisGame.BOARD_HEIGHT)
+	draw_set_transform(shake)
 	_hold_box(base, 1, SIDE, s, x0 - 2.0)
-	_callout(base, 6.5, SIDE, co, co_at)
 	var field := _board_at(base + BOARD_COL, 0, bytes, fl, s, label, opponent)
 	_board_marks(field, s, opponent)
 	_fx[who].place(field, shake)
 	var next: PackedByteArray = s.next
-	var bottom := _next_box(base + NEXT_COL, 1, SIDE, next.slice(0, 5) if opponent else next, x0 + field.cell * RiceltrisGame.BOARD_WIDTH + 2.0)
+	var bottom := _next_box(base + NEXT_COL, 1, SIDE, next.slice(0, 5) if opponent else next, next_left)
+	_callout(field, co, co_at, bot_callout_row if opponent else callout_row, shake)
 	draw_set_transform(Vector2.ZERO)
-	_graphs(base + NEXT_COL, bottom + 2, SIDE, hist, Style.YELLOW if opponent else Style.TEXT)
-	_stats_block(base, _opp_lines(s) if opponent else _my_lines(s))
+	var pad := maxf(3.0, roundf(_u * 0.6))
+	_graphs(next_left + pad, next_right - next_left - 2.0 * pad, bottom + 2, hist, Style.YELLOW if opponent else Style.TEXT)
+	_stats_block(hold, _opp_lines(s) if opponent else _my_lines(s))
 	return field
+
+
+## A hairline frame around one player's whole panel, from above the hold and next tags to below the name tag.
+func _panel_frame(left: float, right: float, board_rows: int) -> void:
+	var pad := roundf(_u * 0.75)
+	var top := _gy(1.5) - _c * 0.39 - pad
+	var bottom := _gy(board_rows) + _c * 1.01 + pad
+	Style.frame(self, Rect2(left - pad, top, right - left + 2.0 * pad, bottom - top), maxf(5.0, _u * 1.1))
 
 
 func _banner(f: Dictionary, row: float, label: String, bg: Color) -> void:
@@ -1655,6 +1737,11 @@ func _banner(f: Dictionary, row: float, label: String, bg: Color) -> void:
 
 
 func _center(f: Dictionary, row: float, s: String, color: Color, scale := 1.0, mono := false) -> void:
+	var size := int(_u / 0.6 * scale * (1.0 if mono else 1.12))
+	var room: float = f.cell * RiceltrisGame.BOARD_WIDTH - 2.0 * _u
+	var tw := Style.text_width(s, size, Style.MONO if mono else Style.DISPLAY, 700, 0.0 if mono else 0.08)
+	if tw > room:
+		scale *= room / tw
 	_t(f.col + f.w / 2.0, f.row + row, s, color, not mono, true, scale, HORIZONTAL_ALIGNMENT_CENTER)
 
 
@@ -1732,7 +1819,14 @@ func _draw_replay_bar(cols: float) -> void:
 	_t(cols / 2.0, y + 0.9, keys, Style.DIM, true, false, 0.8, HORIZONTAL_ALIGNMENT_CENTER)
 
 
+func _exit_tree() -> void:
+	if _over.is_valid():
+		RenderingServer.free_rid(_over)
+		_over = RID()
+
+
 func _draw() -> void:
+	RenderingServer.canvas_item_clear(_over)
 	if stats.is_empty() or pages.is_open():
 		return
 	var stage := _stage()
@@ -1767,8 +1861,8 @@ func _draw() -> void:
 		_field = pf
 		_board_marks(pf, stats, false)
 		_fx[0].place(pf, shake)
+		_callout(pf, callout, callout_at, callout_row, shake)
 		draw_set_transform(Vector2.ZERO)
-		_callout(0, 6.5, 9, callout, callout_at)
 		var prog: String = ("%d pts" % stats.score) if stats.blitz else (("%d/%d" % [stats.progress, stats.goal]) if stats.goal > 0 else "%dL" % stats.lines)
 		var clock := _fmt_time(stats.goal * 1000 - stats.time_ms) if stats.blitz else _fmt_time(stats.time_ms)
 		_t(20, 24.4, "%s   %s   %.2f pps" % [prog, clock, stats.pps], Style.TEXT, false, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
