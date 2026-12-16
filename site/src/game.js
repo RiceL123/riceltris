@@ -16,7 +16,8 @@ const SIDE = 12;
 const BOARD_COL = SIDE - 1;
 const NEXT_COL = BOARD_COL + 20.75;
 const PANEL = NEXT_COL + SIDE;
-const GAP = 3;
+const GAP = 0;
+const HEAD = 4;
 const PIECE = 0.8;
 const STATS_ROW = 15;
 const REPLAY_ROWS = 2;
@@ -34,10 +35,6 @@ export function fmtTime(ms) {
   return `${Math.floor(t / 60000)}:${String(Math.floor(t / 1000) % 60).padStart(2, "0")}.${String(t % 1000).padStart(3, "0")}`;
 }
 
-
-function mean(rows) {
-  return rows.length ? rows.reduce((a, b) => a + b, 0) / rows.length : 12;
-}
 
 export class GameScreen {
   constructor(app, canvas) {
@@ -128,10 +125,10 @@ export class GameScreen {
         app.audio.play(ev.cue, ev.variant);
       }
       switch (ev.type) {
-        case "impact": this.impactRow = ev.row; break;
-        case "clear": this.callout = { lines: this.callouts(ev), at: now, row: this.impactRow ?? 12 }; break;
+        case "impact": this.impactTop = ev.top; break;
+        case "clear": this.callout = { lines: this.callouts(ev), at: now, row: this.impactTop ?? 12 }; break;
         case "finesse_fault": this.finesseAt = now; break;
-        case "lines_cleared": this.flashes.push([ev.rows, now]); if (this.callout.at === now) this.callout.row = mean(ev.rows); break;
+        case "lines_cleared": this.flashes.push([ev.rows, now]); if (this.callout.at === now) this.callout.row = Math.min(...ev.rows); break;
         case "started": this.callout = { lines: [], at: -1e9 }; this.goAt = now; break;
         case "finished": case "top_out": app.roundOver(); break;
       }
@@ -143,13 +140,14 @@ export class GameScreen {
       seen.add(o.id);
       const st = (this.opp[o.id] ??= { board: new Uint8Array(), flashes: [], callout: { lines: [], at: -1e9 }, fx: this.newFx() });
       for (const ev of o.events(st.fx, now)) {
-        if (ev.type === "impact") st.impactRow = ev.row;
-        if (ev.type === "clear") st.callout = { lines: this.callouts(ev), at: now, row: st.impactRow ?? 12 };
-        if (ev.type === "lines_cleared") { st.flashes.push([ev.rows, now]); if (st.callout.at === now) st.callout.row = mean(ev.rows); }
+        if (ev.type === "impact") st.impactTop = ev.top;
+        if (ev.type === "clear") st.callout = { lines: this.callouts(ev), at: now, row: st.impactTop ?? 12 };
+        if (ev.type === "lines_cleared") { st.flashes.push([ev.rows, now]); if (st.callout.at === now) st.callout.row = Math.min(...ev.rows); }
         this.dirty = true;
       }
       const b = o.board();
       if (!sameBytes(b, st.board)) { st.board = b; this.dirty = true; }
+      if (st.callout.at === now) st.callout.row = Math.min(st.callout.row ?? this.H, this.stackTop(b));
       st.flashes = st.flashes.filter((f) => now - f[1] < FLASH_MS);
       st.info = o;
     }
@@ -163,6 +161,7 @@ export class GameScreen {
     this.opps = opps;
     const board = feed.board();
     if (!sameBytes(board, this.board)) { this.board = board; this.dirty = true; }
+    if (this.callout.at === now) this.callout.row = Math.min(this.callout.row ?? this.H, this.stackTop(board));
     this.flashes = this.flashes.filter((f) => now - f[1] < FLASH_MS);
     const due = now - this.drawnAt >= IDLE_REDRAW_MS;
     if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state || feed.inReplay()) this.stats = feed.stats();
@@ -201,12 +200,12 @@ export class GameScreen {
     const gridCols = n >= 2 ? Math.ceil(n / 2) : 0;
     const cols = n === 1 ? 2 * PANEL + GAP : n >= 2 ? PANEL + 2 + gridCols * 13 : portrait ? 40 : PANEL;
     const top = this.app.feed.inReplay() ? REPLAY_ROWS : 0;
-    const rows = (portrait ? 27 : 25) + top;
+    const rows = (portrait ? 27 : 25) + top + HEAD;
     let cw = Math.floor(Math.min(usableW / cols, usableH / (rows * 2)) * this.dpr) / this.dpr;
     cw = Math.max(3, cw);
     const ch = cw * 2;
     const ox = cssW * sideL + Math.floor((usableW - cols * cw) / 2);
-    const oy = Math.floor((usableH - rows * ch) / 2) + top * ch;
+    const oy = Math.floor((usableH - rows * ch) / 2) + (top + HEAD) * ch;
     return { cssW, cssH, cw, ch, ox, oy, cols, rows, portrait, touchTop: cssH * (1 - reserve) };
   }
 
@@ -477,6 +476,15 @@ export class GameScreen {
     this.frame(x, y, (PANEL - 0.2) * cw, (this.H + 0.3) * ch);
   }
 
+  /** The highest row holding a locked block, ignoring the falling piece and its ghost. */
+  stackTop(bytes) {
+    for (let i = this.above * this.W; i < bytes.length; i++) {
+      const c = bytes[i];
+      if (c && !(c & 0xc0)) return Math.floor(i / this.W);
+    }
+    return this.H;
+  }
+
   boardCallout(f, c, now) {
     const age = now - c.at;
     if (!c.lines?.length || age >= CALLOUT_MS || age < 0) return;
@@ -487,23 +495,31 @@ export class GameScreen {
     const slide = age < 160 ? -0.25 * w * (1 - ease(age / 160)) : 0;
     const out = Math.max(0, (age - 900) / (CALLOUT_MS - 900));
     const alpha = Math.min(1, age / 80) * (1 - out);
-    const row = Math.max(this.above + 1.5, Math.min(this.H - 1 - (c.lines.length - 1) * 0.78, c.row ?? 12));
-    const cx = f.x + w / 2 + slide;
-    const cy = f.y + (row - this.above + 0.5) * f.cell - out * f.cell;
+    const lines = [...c.lines.filter((l) => l[2]), ...c.lines.filter((l) => !l[2])];
+    const sizes = lines.map((l, i) => f.cell * (l[2] || (i === 0 && !lines.some((x) => x[2])) ? 1.2 : 0.72));
+    const offsets = [];
+    let span = 0;
+    sizes.forEach((size, i) => {
+      if (i) span += (sizes[i - 1] + size) * 0.52;
+      offsets.push(span);
+    });
+    const height = span + sizes[0] / 2 + sizes[sizes.length - 1] / 2;
+    const slant = Math.abs(Math.sin(CALLOUT_TILT)) * w * 0.46;
+    const line = f.y + ((c.row ?? 12) - this.above) * f.cell - f.cell * 0.2;
+    let bottom = line;
+    if (line - height - slant < f.y) bottom = f.y - this.above * f.cell - f.cell * 0.1;
+    const y0 = bottom - slant / 2 - (height - sizes[0] / 2) - out * f.cell;
     ctx.save();
-    ctx.translate(cx, cy);
+    ctx.translate(f.x + w / 2 + slide, y0 + span / 2);
     ctx.rotate(CALLOUT_TILT);
     ctx.scale(pop, pop);
     ctx.globalAlpha = alpha;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
-    const lines = [...c.lines.filter((l) => l[2]), ...c.lines.filter((l) => !l[2])];
-    const sizes = lines.map((l, i) => f.cell * (l[2] || (i === 0 && !lines.some((x) => x[2])) ? 1.2 : 0.72));
-    let y = 0;
     lines.forEach(([t, color], i) => {
       const size = sizes[i];
-      if (i) y += (sizes[i - 1] + size) * 0.52;
+      const y = offsets[i] - span / 2;
       ctx.font = `700 ${size}px ${DISPLAY}`;
       ctx.letterSpacing = `${Math.round(size * 0.06)}px`;
       ctx.lineWidth = Math.max(2, size * 0.16);

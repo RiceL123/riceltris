@@ -71,6 +71,7 @@ fn event_json(ev: &GameEvent) -> Value {
         GameEvent::Impact(i) => {
             if !i.cells.is_empty() {
                 d["row"] = json!(i.cells.iter().map(|c| c.1 as f64).sum::<f64>() / i.cells.len() as f64);
+                d["top"] = json!(i.cells.iter().map(|c| c.1).min());
             }
         }
     }
