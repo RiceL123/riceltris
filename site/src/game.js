@@ -9,7 +9,8 @@ const C = {
 const DISPLAY = '"Barlow Condensed", "Arial Narrow", sans-serif';
 const MONO = '"JetBrains Mono", monospace';
 const FLASH_MS = 150;
-const CALLOUT_MS = 1600;
+const CALLOUT_MS = 1300;
+const CALLOUT_TILT = (-8 * Math.PI) / 180;
 const IDLE_REDRAW_MS = 100;
 const SIDE = 12;
 const BOARD_COL = SIDE - 1;
@@ -33,6 +34,10 @@ export function fmtTime(ms) {
   return `${Math.floor(t / 60000)}:${String(Math.floor(t / 1000) % 60).padStart(2, "0")}.${String(t % 1000).padStart(3, "0")}`;
 }
 
+
+function mean(rows) {
+  return rows.length ? rows.reduce((a, b) => a + b, 0) / rows.length : 12;
+}
 
 export class GameScreen {
   constructor(app, canvas) {
@@ -104,7 +109,7 @@ export class GameScreen {
     let color = C.text;
     if (ev.spin !== "none") color = colors[ev.piece];
     else if (ev.lines >= 4) color = colors[1];
-    if (ev.title) out.push([ev.title, color]);
+    if (ev.title) out.push([ev.title, color, true]);
     if (ev.combo >= 1) out.push([`${ev.combo} COMBO`, C.orange]);
     if (ev.all_clear) out.push(["ALL CLEAR", C.purple]);
     if (ev.bombs) out.push([ev.bombs > 1 ? `BOMB ×${ev.bombs}` : "BOMB", C.bad]);
@@ -123,9 +128,10 @@ export class GameScreen {
         app.audio.play(ev.cue, ev.variant);
       }
       switch (ev.type) {
-        case "clear": this.callout = { lines: this.callouts(ev), at: now }; break;
+        case "impact": this.impactRow = ev.row; break;
+        case "clear": this.callout = { lines: this.callouts(ev), at: now, row: this.impactRow ?? 12 }; break;
         case "finesse_fault": this.finesseAt = now; break;
-        case "lines_cleared": this.flashes.push([ev.rows, now]); break;
+        case "lines_cleared": this.flashes.push([ev.rows, now]); if (this.callout.at === now) this.callout.row = mean(ev.rows); break;
         case "started": this.callout = { lines: [], at: -1e9 }; this.goAt = now; break;
         case "finished": case "top_out": app.roundOver(); break;
       }
@@ -137,8 +143,9 @@ export class GameScreen {
       seen.add(o.id);
       const st = (this.opp[o.id] ??= { board: new Uint8Array(), flashes: [], callout: { lines: [], at: -1e9 }, fx: this.newFx() });
       for (const ev of o.events(st.fx, now)) {
-        if (ev.type === "clear") st.callout = { lines: this.callouts(ev), at: now };
-        if (ev.type === "lines_cleared") st.flashes.push([ev.rows, now]);
+        if (ev.type === "impact") st.impactRow = ev.row;
+        if (ev.type === "clear") st.callout = { lines: this.callouts(ev), at: now, row: st.impactRow ?? 12 };
+        if (ev.type === "lines_cleared") { st.flashes.push([ev.rows, now]); if (st.callout.at === now) st.callout.row = mean(ev.rows); }
         this.dirty = true;
       }
       const b = o.board();
@@ -313,18 +320,19 @@ export class GameScreen {
     const ch = this.L.ch;
     this.ctx.save();
     this.ctx.translate(Math.round(fx.shake_x(now) * ch), Math.round(fx.shake_y(now) * ch));
+    this.panelFrame(base);
     this.holdBox(base, 1, SIDE, s);
-    this.calloutText(base, 6.5, SIDE, view.callout, now);
     const field = this.boardAt(base + BOARD_COL, 0, view.board, view.flashes, s, now, o?.name);
     if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
     if (!o) this.mine = field;
     if (s.danger && s.state === "playing") this.danger(field, now);
     this.meter(s.pending, field);
     const next = this.nextBox(base + NEXT_COL, 1, SIDE, o ? (s.next ?? []).slice(0, 5) : s.next);
+    this.boardCallout(field, view.callout, now);
     this.ctx.restore();
     this.layer.board(o ? `o${o.id}` : "me", fx);
     this.layer.place(o ? `o${o.id}` : "me", field.x, field.y - this.above * field.cell, field.cell);
-    this.graphs(base + NEXT_COL + 1, next + 2, SIDE - 1, view.history, o ? C.accent : C.text);
+    this.graphs(base + NEXT_COL + 1, next + 2, SIDE - 1.5, view.history, o ? C.accent : C.text);
     this.statsBlock(base, o ? this.oppLines(s, o) : this.myLines(s), !o);
     return field;
   }
@@ -340,10 +348,11 @@ export class GameScreen {
     if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
     if (s.danger) this.danger(field, now);
     this.meter(s.pending, field);
+    this.boardCallout(field, this.callout, now);
     this.ctx.restore();
     this.layer.board("me", this.fx);
     this.layer.place("me", field.x, field.y - this.above * field.cell, field.cell);
-    this.calloutText(1, 6.5, 9, this.callout, now);
+
     this.statsArea = { col: 0, row: 24, w: 40, h: 1.8, portrait: true };
     this.portraitLine(s);
     this.overlays(field, s, now, false);
@@ -461,14 +470,51 @@ export class GameScreen {
     this.ctx.fillRect(f.x - 2 - cw * 0.4, f.y + f.h * f.cell - h, cw * 0.32, h);
   }
 
-  calloutText(col, row, w, c, now) {
-    const age = now - c.at;
-    if (age >= CALLOUT_MS) return;
-    const a = Math.min(1, (CALLOUT_MS - age) / 400);
-    this.ctx.globalAlpha = a;
-    c.lines.forEach(([t, color], i) => this.text(col + w / 2, row + i * 1.1, t, color, { align: "center", bold: true, display: true, scale: i === 0 ? 1.35 : 1.1, fit: w - 1 }));
-    this.ctx.globalAlpha = 1;
+  panelFrame(base) {
+    const { cw, ch, ox, oy } = this.L;
+    const x = ox + (base + 0.1) * cw;
+    const y = oy + 1.1 * ch;
+    this.frame(x, y, (PANEL - 0.2) * cw, (this.H + 0.3) * ch);
   }
+
+  boardCallout(f, c, now) {
+    const age = now - c.at;
+    if (!c.lines?.length || age >= CALLOUT_MS || age < 0) return;
+    const ctx = this.ctx;
+    const w = f.cell * this.W;
+    const ease = (t) => 1 - (1 - t) ** 3;
+    const pop = age < 120 ? 0.6 + 0.52 * ease(age / 120) : age < 180 ? 1.12 - 0.12 * ((age - 120) / 60) : 1;
+    const slide = age < 160 ? -0.25 * w * (1 - ease(age / 160)) : 0;
+    const out = Math.max(0, (age - 900) / (CALLOUT_MS - 900));
+    const alpha = Math.min(1, age / 80) * (1 - out);
+    const row = Math.max(this.above + 1.5, Math.min(this.H - 1 - (c.lines.length - 1) * 0.78, c.row ?? 12));
+    const cx = f.x + w / 2 + slide;
+    const cy = f.y + (row - this.above + 0.5) * f.cell - out * f.cell;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(CALLOUT_TILT);
+    ctx.scale(pop, pop);
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    const lines = [...c.lines.filter((l) => l[2]), ...c.lines.filter((l) => !l[2])];
+    const sizes = lines.map((l, i) => f.cell * (l[2] || (i === 0 && !lines.some((x) => x[2])) ? 1.2 : 0.72));
+    let y = 0;
+    lines.forEach(([t, color], i) => {
+      const size = sizes[i];
+      if (i) y += (sizes[i - 1] + size) * 0.52;
+      ctx.font = `700 ${size}px ${DISPLAY}`;
+      ctx.letterSpacing = `${Math.round(size * 0.06)}px`;
+      ctx.lineWidth = Math.max(2, size * 0.16);
+      ctx.strokeStyle = C.ink;
+      ctx.strokeText(t, 0, y, w * 0.92);
+      ctx.fillStyle = color;
+      ctx.fillText(t, 0, y, w * 0.92);
+    });
+    ctx.restore();
+  }
+
 
   cellAt(px, py) {
     const f = this.mine;
@@ -566,8 +612,8 @@ export class GameScreen {
     const r0 = Math.min(STATS_ROW, 24 - lines.length);
     if (mine) this.statsArea = { col, row: r0, w: SIDE + 1, h: lines.length, portrait: false };
     lines.forEach(([k, v, color], i) => {
-      this.text(col, r0 + i, k, C.dim, { display: true, scale: 0.85 });
-      this.text(col + SIDE - 0.5, r0 + i, v, color, { align: "right", bold: true });
+      this.text(col + 1, r0 + i, k, C.dim, { display: true, scale: 0.7, fit: 4.6 });
+      this.text(col + SIDE - 1, r0 + i, v, color, { align: "right", bold: true, scale: 0.78, fit: SIDE - 6.8 });
     });
   }
 
@@ -630,7 +676,7 @@ export class GameScreen {
   }
 
   center(f, row, s, color, scale = 1, mono = false) {
-    this.text(f.col + f.w / 2, f.row + row, s, color, { align: "center", bold: true, scale, display: !mono });
+    this.text(f.col + f.w / 2, f.row + row, s, color, { align: "center", bold: true, scale, display: !mono, fit: (f.cell * this.W) / this.L.cw - 1 });
   }
 
   banner(f, row, label, bg, fg) {
