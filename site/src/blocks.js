@@ -95,7 +95,104 @@ export function drawBlock(ctx, x, y, w, h, k, skin, ghost = false, dim = false) 
   }
 }
 
-export function drawPiece(ctx, cells, kind, x, y, size, skin, dim = false) {
+/** Sprite rows in a sheet: plain blocks, ghosts, dimmed blocks (a used hold). */
+export const PLAIN = 0;
+export const GHOST = 1;
+export const DIM = 2;
+
+function surface(w, h) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+/**
+ * Every block of one skin drawn once at one device-pixel size, so a board is drawn with one
+ * drawImage per cell instead of re-running the skin's fills and strokes every frame. A matte
+ * colour bakes the cell background in, which makes the sprites opaque and lets them cover
+ * whatever grid sits underneath exactly as an empty cell would not.
+ */
+class Sheet {
+  constructor(skin, px, scale, matte) {
+    this.px = px;
+    this.scale = scale;
+    this.size = px / scale;
+    this.canvas = surface(px * 8, px * 3);
+    const ctx = this.canvas.getContext("2d");
+    for (let row = 0; row < 3; row++) {
+      for (let k = 1; k <= 8; k++) {
+        const x = (k - 1) * px;
+        const y = row * px;
+        if (matte) {
+          ctx.fillStyle = matte;
+          ctx.fillRect(x, y, px, px);
+        }
+        drawBlock(ctx, x, y, px, px, k, skin, row === GHOST, row === DIM);
+      }
+    }
+  }
+
+  draw(ctx, x, y, k, row = PLAIN) {
+    const px = this.px;
+    const s = this.scale;
+    ctx.drawImage(this.canvas, (k - 1) * px, row * px, px, px, Math.round(x * s) / s, Math.round(y * s) / s, this.size, this.size);
+  }
+}
+
+/** Sprite sheets for the current skin, one per (pixel size, matte); rebuilt when the skin changes. */
+export class BlockSprites {
+  constructor(limit = 8) {
+    this.limit = limit;
+    this.skin = null;
+    this.sheets = new Map();
+  }
+
+  /** `size` in canvas units, `scale` the canvas-to-device ratio (devicePixelRatio for a CSS-space context). */
+  sheet(skin, size, scale = 1, matte = null) {
+    if (skin !== this.skin) {
+      this.skin = skin;
+      this.sheets.clear();
+    }
+    const px = Math.max(1, Math.round(size * scale));
+    const key = `${px}/${scale}/${matte}`;
+    let sheet = this.sheets.get(key);
+    if (!sheet) {
+      if (this.sheets.size >= this.limit) this.sheets.delete(this.sheets.keys().next().value);
+      sheet = new Sheet(skin, px, scale, matte);
+      this.sheets.set(key, sheet);
+    }
+    return sheet;
+  }
+}
+
+/** An empty board's background and centre dots, drawn once per geometry. */
+export class GridCache {
+  constructor() {
+    this.key = "";
+    this.canvas = null;
+  }
+
+  get(cols, rows, size, scale, field, dot, dotPx) {
+    const px = Math.max(1, Math.round(size * scale));
+    const d = Math.max(1, Math.round(dotPx * scale));
+    const key = `${cols}x${rows}/${px}/${d}/${field}/${dot}`;
+    if (key !== this.key) {
+      this.key = key;
+      this.canvas = surface(cols * px, rows * px);
+      const ctx = this.canvas.getContext("2d");
+      ctx.fillStyle = field;
+      ctx.fillRect(0, 0, cols * px, rows * px);
+      ctx.fillStyle = dot;
+      const off = Math.round(px / 2 - d / 2);
+      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) ctx.fillRect(x * px + off, y * px + off, d, d);
+    }
+    return this.canvas;
+  }
+}
+
+export function drawPiece(ctx, cells, kind, x, y, size, skin, dim = false, sheet = null) {
+  if (sheet) size = sheet.size;
   let w = 0;
   let top = Infinity;
   let bottom = 0;
@@ -107,7 +204,8 @@ export function drawPiece(ctx, cells, kind, x, y, size, skin, dim = false) {
   const ox = x + ((4 - w) * size) / 2;
   const oy = y + ((2 - (bottom - top)) * size) / 2 - top * size;
   for (let i = 0; i < cells.length; i += 2) {
-    drawBlock(ctx, ox + cells[i] * size, oy + cells[i + 1] * size, size, size, kind, skin, false, dim);
+    if (sheet) sheet.draw(ctx, ox + cells[i] * size, oy + cells[i + 1] * size, kind, dim ? DIM : PLAIN);
+    else drawBlock(ctx, ox + cells[i] * size, oy + cells[i + 1] * size, size, size, kind, skin, false, dim);
   }
 }
 

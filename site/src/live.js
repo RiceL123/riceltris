@@ -1,5 +1,5 @@
 import { ACTION_IDS, SDF_INSTANT } from "./store.js";
-import { drawBlock, drawBomb, drawPiece } from "./blocks.js";
+import { BlockSprites, GHOST as GHOST_ROW, GridCache, PLAIN, drawBomb, drawPiece } from "./blocks.js";
 
 const BOMB = 0x20;
 const GHOST = 0x40;
@@ -11,6 +11,8 @@ export class LiveBoard {
     this.app = app;
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
+    this.sprites = new BlockSprites(4);
+    this.grid = new GridCache();
     this.kind = kind;
     this.opts = opts;
     this.s = new app.session.constructor();
@@ -102,23 +104,20 @@ export class LiveBoard {
     const framed = !!this.opts.spawn;
     const field = H - above;
     const pad = framed ? 0.4 : side ? 1.5 : 0.5;
-    const cell = column
+    const cell = Math.max(1, Math.floor(column
       ? Math.min(canvas.width / (W + 4.4), canvas.height / field)
-      : Math.min(canvas.width / (W + side * 2), canvas.height / (field + (framed ? above : 0) + pad));
+      : Math.min(canvas.width / (W + side * 2), canvas.height / (field + (framed ? above : 0) + pad))));
     const x0 = column ? 0 : Math.floor((canvas.width - cell * W) / 2);
     const top = column ? canvas.height - cell * field : Math.round(canvas.height - cell * (field + (framed ? pad / 2 : 0)));
     const y0 = top - above * cell;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (framed) {
-      ctx.fillStyle = "#08090a";
-      ctx.fillRect(x0, top, W * cell, field * cell);
-    }
     if (column) this.column(top, cell);
     else if (side) this.queue(x0, top, cell);
     const dot = Math.max(2, Math.round(cell * 0.12));
-    ctx.fillStyle = framed ? "#2c2f35" : "rgba(255,255,255,0.05)";
-    for (let y = above; y < H; y++) for (let x = 0; x < W; x++) if (!framed || !bytes[y * W + x]) ctx.fillRect(Math.round(x0 + x * cell + cell / 2 - dot / 2), Math.round(y0 + y * cell + cell / 2 - dot / 2), dot, dot);
+    ctx.drawImage(this.grid.get(W, field, cell, 1, framed ? "#08090a" : "rgba(0,0,0,0)", framed ? "#2c2f35" : "rgba(255,255,255,0.05)", dot), x0, top);
     const skin = this.app.skin;
+    const inField = this.sprites.sheet(skin, cell, 1, framed ? "#08090a" : null);
+    const overField = framed ? this.sprites.sheet(skin, cell, 1) : inField;
     for (let i = 0; i < bytes.length; i++) {
       const c = bytes[i];
       if (!c) continue;
@@ -126,7 +125,7 @@ export class LiveBoard {
       const y = y0 + Math.floor(i / W) * cell;
       if (y + cell <= 0) continue;
       if (c === BOMB) drawBomb(ctx, x, y, cell, cell, now);
-      else drawBlock(ctx, x, y, cell, cell, c & 0x0f, skin, (c & GHOST) !== 0);
+      else (i < above * W ? overField : inField).draw(ctx, x, y, c & 0x0f, c & GHOST ? GHOST_ROW : PLAIN);
     }
     if (framed) this.walls(x0, top, W * cell, field * cell, cell);
   }
@@ -161,8 +160,8 @@ export class LiveBoard {
     ctx.textBaseline = "top";
     ctx.fillText("HOLD", left, top);
     ctx.fillText("NEXT", right, top);
-    if (st.hold > 0) drawPiece(ctx, this.cells[st.hold], st.hold, left, top + cell, size, skin, st.hold_used);
-    (st.next || []).forEach((k, i) => drawPiece(ctx, this.cells[k], k, right, top + cell + i * cell * 2.2, size, skin));
+    if (st.hold > 0) drawPiece(ctx, this.cells[st.hold], st.hold, left, top + cell, size, skin, st.hold_used, this.sprites.sheet(skin, size));
+    (st.next || []).forEach((k, i) => drawPiece(ctx, this.cells[k], k, right, top + cell + i * cell * 2.2, size, skin, false, this.sprites.sheet(skin, size)));
   }
 
   column(top, cell) {
@@ -181,10 +180,10 @@ export class LiveBoard {
     ctx.font = `600 ${Math.max(9, Math.round(cell * 0.55))}px "JetBrains Mono", monospace`;
     ctx.textBaseline = "top";
     ctx.fillText("NEXT", qx, top);
-    (st.next || []).slice(0, 5).forEach((k, i) => drawPiece(ctx, this.cells[k], k, qx, top + cell * 1.1 + i * cell * 2.1, size, skin));
+    (st.next || []).slice(0, 5).forEach((k, i) => drawPiece(ctx, this.cells[k], k, qx, top + cell * 1.1 + i * cell * 2.1, size, skin, false, this.sprites.sheet(skin, size)));
     ctx.fillStyle = "#8d9098";
     ctx.fillText("HOLD", qx, top + cell * 12.4);
-    if (st.hold > 0) drawPiece(ctx, this.cells[st.hold], st.hold, qx, top + cell * 13.5, size, skin, st.hold_used);
+    if (st.hold > 0) drawPiece(ctx, this.cells[st.hold], st.hold, qx, top + cell * 13.5, size, skin, st.hold_used, this.sprites.sheet(skin, size));
   }
 
   stop() {

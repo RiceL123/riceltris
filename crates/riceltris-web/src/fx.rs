@@ -67,6 +67,12 @@ impl WebFx {
         self.fx.shake_offset(now).1
     }
 
+    /// Sends `lines` of attack from (x0, y0) to (x1, y1) in this board's cells; returns the landing time.
+    #[allow(clippy::too_many_arguments)]
+    pub fn launch(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, lines: u32, rgba: u32, now: f64) -> f64 {
+        self.fx.launch((x0, y0), (x1, y1), lines, rgba, now)
+    }
+
     pub fn clear(&mut self) {
         self.fx.clear();
     }

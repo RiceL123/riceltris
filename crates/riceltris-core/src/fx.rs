@@ -29,6 +29,10 @@ const GRAVITY: f32 = 38.0;
 const LIFE_MS: f32 = 520.0;
 const BAND_MS: f32 = 340.0;
 const RING_MS: f32 = 420.0;
+/// Flight time of an attack from the sender's clear to the receiver's garbage meter.
+pub const FLIGHT_MS: f32 = 420.0;
+const TRAIL_STEP_MS: f32 = 16.0;
+const FLIGHT_LIFT: f32 = 55.0;
 /// Particle opacity, so bursts read as light rather than solid.
 const PARTICLE_ALPHA: f32 = 0.75;
 const SHAKE_MS: f64 = 200.0;
@@ -318,7 +322,56 @@ impl Fx {
         }
     }
 
+    /// Sends `lines` of attack from `from` to `to`, both in this board's cells (a target on
+    /// another board is given relative to this one). The shot arcs up and over, trails sparks in
+    /// `rgba` and bursts on arrival. Returns the arrival time in the caller's clock, or `now_ms`
+    /// when effects are off so the receiver can update at once.
+    pub fn launch(&mut self, from: (f32, f32), to: (f32, f32), lines: u32, rgba: u32, now_ms: f64) -> f64 {
+        if !self.effects_on || lines == 0 {
+            return now_ms;
+        }
+        let secs = FLIGHT_MS / 1000.0;
+        let ay = FLIGHT_LIFT;
+        let vx = (to.0 - from.0) / secs;
+        let vy = (to.1 - from.1) / secs - ay * secs / 2.0;
+        let size = (0.5 + lines as f32 * 0.06).min(1.0);
+        let trail = if self.reduced { 3 } else { 8 + lines.min(8) as usize };
+        let flight = Quad { vx, vy, ay, life: FLIGHT_MS, ..Quad::square(from.0, from.1, size, FLIGHT_MS, rgba) };
+        for j in (1..trail).rev() {
+            let k = 1.0 - j as f32 / trail as f32;
+            let tint = alpha(self.tint(rgba), 0.25 + 0.5 * k);
+            self.push_at(Quad { w: size * (0.35 + 0.6 * k), h: size * (0.35 + 0.6 * k), rgba: tint, ..flight }, now_ms, j as f32 * TRAIL_STEP_MS);
+        }
+        self.push_at(Quad { w: size * 1.9, h: size * 1.9, rgba: alpha(rgba, 0.35), ..flight }, now_ms, 0.0);
+        self.push_at(Quad { rgba: alpha(WHITE, 0.95), ..flight }, now_ms, 0.0);
+        let land = FLIGHT_MS;
+        let n = if self.reduced { 4 } else { 10 + 2 * lines.min(8) as usize };
+        for k in 0..n {
+            let a = k as f32 / n as f32 * std::f32::consts::TAU + self.rand() * 0.5;
+            let v = 5.0 + self.rand() * 7.0;
+            let life = LIFE_MS * (0.5 + self.rand() * 0.4);
+            let sz = 0.18 + self.rand() * 0.14;
+            let c = alpha(self.tint(rgba), PARTICLE_ALPHA);
+            self.push_at(Quad {
+                vx: a.cos() * v,
+                vy: a.sin() * v,
+                ay: GRAVITY * 0.5,
+                fade: 0.6,
+                dw: -sz * 0.5 / (life / 1000.0),
+                dh: -sz * 0.5 / (life / 1000.0),
+                ..Quad::square(to.0, to.1, sz, life, c)
+            }, now_ms, land);
+        }
+        self.push_at(Quad { w: 1.4, h: 1.4, dw: 3.0, dh: 3.0, ..Quad::square(to.0, to.1, 1.4, 160.0, alpha(WHITE, 0.8)) }, now_ms, land);
+        now_ms + land as f64
+    }
+
     fn push(&mut self, q: Quad, now: f64) {
+        self.push_at(q, now, 0.0);
+    }
+
+    /// Adds a quad that appears `delay` ms after `now`.
+    fn push_at(&mut self, q: Quad, now: f64, delay: f32) {
         if !self.alive(now) && self.head != 0 {
             if self.dirty.is_some() {
                 self.written = self.capacity;
@@ -339,8 +392,8 @@ impl Fx {
         self.span = self.span.max(i + 1);
         let d = &mut self.data[i * STRIDE..(i + 1) * STRIDE];
         let [r, g, b, a] = q.rgba.to_be_bytes().map(|v| v as f32 / 255.0);
-        d.copy_from_slice(&[q.x, q.y, q.vx, q.vy, q.ay, (now - self.epoch) as f32, q.life, q.fade, q.w, q.h, q.dw, q.dh, r, g, b, a]);
-        self.alive_until = self.alive_until.max(now + q.life as f64);
+        d.copy_from_slice(&[q.x, q.y, q.vx, q.vy, q.ay, (now - self.epoch) as f32 + delay, q.life, q.fade, q.w, q.h, q.dw, q.dh, r, g, b, a]);
+        self.alive_until = self.alive_until.max(now + (delay + q.life) as f64);
         self.written += 1;
         self.dirty = Some(match self.dirty {
             None => (i, i + 1),
@@ -498,5 +551,24 @@ mod tests {
         let (first, end) = fx.take_dirty().unwrap();
         assert_ne!(first, 0);
         assert!(end < first || end - first < 64);
+    }
+
+    #[test]
+    fn attacks_fly_to_the_target_and_burst_there() {
+        let mut fx = Fx::new(512, 3);
+        let at = fx.launch((5.0, 18.0), (30.0, 22.0), 4, 0xff0000ff, 1000.0);
+        assert_eq!(at, 1000.0 + FLIGHT_MS as f64);
+        let q = fx.data().as_chunks::<STRIDE>().0;
+        let head = q.iter().find(|q| q[RGBA] == 1.0 && q[RGBA + 1] == 1.0 && q[W0] < 1.0).expect("white head");
+        let t = FLIGHT_MS / 1000.0;
+        let x = head[X0] + head[VX] * t;
+        let y = head[Y0] + head[VY] * t + head[AY] * t * t / 2.0;
+        assert!((x - 30.0).abs() < 1e-3 && (y - 22.0).abs() < 1e-3, "lands at ({x}, {y})");
+        assert!(head[VY] < 0.0, "arcs upward first");
+        let burst = q.iter().filter(|q| q[LIFE] > 0.0 && q[T0] >= FLIGHT_MS - 1.0 && q[X0] == 30.0).count();
+        assert!(burst >= 10, "burst at the meter: {burst}");
+        assert!(fx.alive(1000.0 + FLIGHT_MS as f64 + 100.0));
+        fx.effects_on = false;
+        assert_eq!(fx.launch((0.0, 0.0), (1.0, 1.0), 2, 0, 5.0), 5.0);
     }
 }
