@@ -210,8 +210,15 @@ export function Home(props) {
       const pad = t === frame ? 22 : 9;
       ring.style.cssText = `left:${(r.left - sr.left) / k - pad}px;top:${(r.top - sr.top) / k - pad}px;width:${r.width / k + pad * 2}px;height:${r.height / k + pad * 2}px`;
       if (!reduced()) {
-        const ty = t === frame && laneY !== null ? laneY : r.top + r.height / 2;
-        setTilt([((r.left + r.width / 2) / innerWidth - 0.5).toFixed(3), (ty / innerHeight - 0.5).toFixed(3)]);
+        // Aim from where the target sits at rest, not where the tilt has moved it, so the tilt has no feedback.
+        let x = t.offsetWidth / 2;
+        let y = t.offsetHeight / 2;
+        for (let n = t; n && n !== stage && stage.contains(n); n = n.offsetParent) {
+          x += n.offsetLeft;
+          y += n.offsetTop;
+        }
+        if (t === frame && laneY !== null) y = (laneY - sr.top) / k;
+        setTilt([(x / stage.offsetWidth - 0.5).toFixed(3), (y / stage.offsetHeight - 0.5).toFixed(3)]);
       }
       raf = requestAnimationFrame(follow);
     };

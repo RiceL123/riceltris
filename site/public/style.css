@@ -905,15 +905,22 @@ body.console-on { background: #101214; }
 .console.fitted .card { animation: card-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(0.18s + var(--i) * 0.05s); }
 .console.fitted .tile { animation: tile-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(0.22s + var(--r) * 0.06s); }
 .console.fitted .under, .console.fitted .pills, .console.fitted .notice, .console.fitted .badge { animation: fade-in 0.4s 0.3s both; }
-/* parallax */
-.console { --sx: 0; --sy: 0; }
-.console.fitted .plus, .console.fitted .sweep { translate: calc(var(--sx) * 60px) calc(var(--sy) * 44px); transition: translate 0.35s ease-out; }
-.console.fitted .cards { translate: calc(var(--sx) * -30px) calc(var(--sy) * -20px); transform: perspective(1400px) rotateY(calc(var(--sx) * 14deg)) rotateX(calc(var(--sy) * -8deg)); transition: translate 0.3s ease-out, transform 0.3s ease-out; }
-.console.fitted .tiles { translate: calc(var(--sx) * -30px) calc(var(--sy) * -20px); transform: perspective(1400px) rotateY(calc(var(--sx) * 14deg)) rotateX(calc(var(--sy) * -8deg)); transition: translate 0.3s ease-out, transform 0.3s ease-out; }
-.console.fitted .under { translate: calc(var(--sx) * -14px) calc(var(--sy) * -10px); transition: translate 0.3s ease-out; }
-.console.fitted .frame { translate: calc(var(--sx) * -14px) calc(var(--sy) * -10px); transform: perspective(1600px) rotateY(calc(var(--sx) * 6deg)) rotateX(calc(var(--sy) * -4deg)); transition: translate 0.3s ease-out, transform 0.3s ease-out; }
-.console.fitted .boards { translate: calc(var(--sx) * -26px) calc(var(--sy) * -18px); transform: perspective(1600px) rotateY(calc(var(--sx) * 2deg)) rotateX(calc(var(--sy) * -1.4deg)); transition: translate 0.35s ease-out, transform 0.35s ease-out; }
-.console.fitted .topl, .console.fitted .pills, .console.fitted .notice, .console.fitted .badge, .console.fitted .foot { translate: calc(var(--sx) * -8px) calc(var(--sy) * -6px); transition: translate 0.3s ease-out; }
+/* parallax: the menu is a cube pivoting on the board. Every layer turns by the same angle; a layer's
+   --z is its depth from the pivot, so the near face (cards, tiles) swings toward the focused item and
+   the far face (backdrop) swings the other way, as the two faces of a turning cube do. */
+.console { --sx: 0; --sy: 0; --spin: cubic-bezier(0.2, 1.3, 0.3, 1); }
+.console.fitted .stage { perspective: 1300px; }
+.console.fitted :is(.plus, .sweep, .under, .frame, .boards, .cards, .tiles, .topl, .pills, .notice, .badge, .foot) {
+  --z: 0;
+  translate: calc(var(--z) * var(--sx) * 110px) calc(var(--z) * var(--sy) * 72px);
+  transform: rotateY(calc(var(--sx) * 30deg)) rotateX(calc(var(--sy) * -20deg));
+  transition: translate 0.75s var(--spin), transform 0.75s var(--spin);
+}
+.console.fitted :is(.plus, .sweep) { --z: -1.2; }
+.console.fitted .under { --z: -0.5; }
+.console.fitted .frame { --z: 0.3; }
+.console.fitted :is(.topl, .pills, .notice, .badge, .foot) { --z: 0.6; }
+.console.fitted :is(.cards, .tiles) { --z: 1; }
 
 /* focus ring */
 .console .fring { position: absolute; z-index: 4; pointer-events: none; transition: left 0.16s, top 0.16s, width 0.16s, height 0.16s; }
