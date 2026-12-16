@@ -891,13 +891,13 @@ body.console-on { background: #101214; }
 .console.fitted .under, .console.fitted .pills, .console.fitted .notice, .console.fitted .badge { animation: fade-in 0.4s 0.3s both; }
 /* parallax */
 .console { --sx: 0; --sy: 0; }
-.console.fitted .plus, .console.fitted .sweep { translate: calc(var(--sx) * 30px) calc(var(--sy) * 22px); transition: translate 0.35s ease-out; }
-.console.fitted .cards { translate: calc(var(--sx) * -16px) calc(var(--sy) * -10px); transform: perspective(1400px) rotateY(calc(var(--sx) * 7deg)) rotateX(calc(var(--sy) * -4deg)); transition: translate 0.3s ease-out, transform 0.3s ease-out; }
-.console.fitted .tiles { translate: calc(var(--sx) * -16px) calc(var(--sy) * -10px); transform: perspective(1400px) rotateY(calc(var(--sx) * 7deg)) rotateX(calc(var(--sy) * -4deg)); transition: translate 0.3s ease-out, transform 0.3s ease-out; }
-.console.fitted .under { translate: calc(var(--sx) * -7px) calc(var(--sy) * -5px); transition: translate 0.3s ease-out; }
-.console.fitted .frame { translate: calc(var(--sx) * -7px) calc(var(--sy) * -5px); transform: perspective(1600px) rotateY(calc(var(--sx) * 3deg)) rotateX(calc(var(--sy) * -2deg)); transition: translate 0.3s ease-out, transform 0.3s ease-out; }
-.console.fitted .boards { translate: calc(var(--sx) * -14px) calc(var(--sy) * -10px); transform: perspective(1600px) rotateY(calc(var(--sx) * 1deg)) rotateX(calc(var(--sy) * -0.7deg)); transition: translate 0.35s ease-out, transform 0.35s ease-out; }
-.console.fitted .topl, .console.fitted .pills, .console.fitted .notice, .console.fitted .badge, .console.fitted .foot { translate: calc(var(--sx) * -4px) calc(var(--sy) * -3px); transition: translate 0.3s ease-out; }
+.console.fitted .plus, .console.fitted .sweep { translate: calc(var(--sx) * 60px) calc(var(--sy) * 44px); transition: translate 0.35s ease-out; }
+.console.fitted .cards { translate: calc(var(--sx) * -30px) calc(var(--sy) * -20px); transform: perspective(1400px) rotateY(calc(var(--sx) * 14deg)) rotateX(calc(var(--sy) * -8deg)); transition: translate 0.3s ease-out, transform 0.3s ease-out; }
+.console.fitted .tiles { translate: calc(var(--sx) * -30px) calc(var(--sy) * -20px); transform: perspective(1400px) rotateY(calc(var(--sx) * 14deg)) rotateX(calc(var(--sy) * -8deg)); transition: translate 0.3s ease-out, transform 0.3s ease-out; }
+.console.fitted .under { translate: calc(var(--sx) * -14px) calc(var(--sy) * -10px); transition: translate 0.3s ease-out; }
+.console.fitted .frame { translate: calc(var(--sx) * -14px) calc(var(--sy) * -10px); transform: perspective(1600px) rotateY(calc(var(--sx) * 6deg)) rotateX(calc(var(--sy) * -4deg)); transition: translate 0.3s ease-out, transform 0.3s ease-out; }
+.console.fitted .boards { translate: calc(var(--sx) * -26px) calc(var(--sy) * -18px); transform: perspective(1600px) rotateY(calc(var(--sx) * 2deg)) rotateX(calc(var(--sy) * -1.4deg)); transition: translate 0.35s ease-out, transform 0.35s ease-out; }
+.console.fitted .topl, .console.fitted .pills, .console.fitted .notice, .console.fitted .badge, .console.fitted .foot { translate: calc(var(--sx) * -8px) calc(var(--sy) * -6px); transition: translate 0.3s ease-out; }
 
 /* focus ring */
 .console .fring { position: absolute; z-index: 4; pointer-events: none; transition: left 0.16s, top 0.16s, width 0.16s, height 0.16s; }

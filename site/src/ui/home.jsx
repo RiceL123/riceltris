@@ -186,7 +186,6 @@ export function Home(props) {
     let lastXY = "";
     let laneY = null;
     let back = null;
-    let keyed = false;
     let raf = 0;
     const focused = () => (stage.contains(document.activeElement) && document.activeElement.matches("button, .frame") ? document.activeElement : null);
     const target = () => (hovered?.isConnected ? hovered : null) || focused() || frame;
@@ -198,7 +197,6 @@ export function Home(props) {
       if (over && stage.contains(over)) hovered = over;
       laneY = null;
       back = null;
-      keyed = false;
     };
     stage.addEventListener("pointermove", onMove);
     const follow = () => {
@@ -210,7 +208,7 @@ export function Home(props) {
       const r = t.getBoundingClientRect();
       const pad = t === frame ? 22 : 9;
       ring.style.cssText = `left:${(r.left - sr.left) / k - pad}px;top:${(r.top - sr.top) / k - pad}px;width:${r.width / k + pad * 2}px;height:${r.height / k + pad * 2}px`;
-      if (keyed && !reduced()) {
+      if (!reduced()) {
         const ty = t === frame && laneY !== null ? laneY : r.top + r.height / 2;
         setTilt([((r.left + r.width / 2) / innerWidth - 0.5).toFixed(3), (ty / innerHeight - 0.5).toFixed(3)]);
       }
@@ -228,7 +226,6 @@ export function Home(props) {
       const sel = selected();
       const cur = (hovered?.isConnected ? hovered : null) || focused() || cards[sel];
       hovered = null;
-      keyed = true;
       if (dir[0] === 0 && cur.classList.contains("card")) {
         cards[(sel + (dir[1] > 0 ? 1 : MODES.length - 1)) % MODES.length].focus();
         return;
@@ -286,11 +283,6 @@ export function Home(props) {
       ref={root}
       class={{ console: true, solo: !versus() && viewing() === null, viewing: viewing() !== null, fitted: fitted() }}
       style={tilt() ? { "--sx": tilt()[0], "--sy": tilt()[1] } : undefined}
-      onPointerMove={(e) => {
-        if (reduced()) return;
-        if (keyed) return;
-        setTilt([(e.clientX / innerWidth - 0.5).toFixed(3), (e.clientY / innerHeight - 0.5).toFixed(3)]);
-      }}
     >
       <div class="stage" ref={stage} style={fitted() ? { transform: `scale(${zoom()})` } : undefined}>
         <div class="fring" aria-hidden="true" ref={ring}><i class="tl" /><i class="tr" /><i class="bl" /><i class="br" /></div>
