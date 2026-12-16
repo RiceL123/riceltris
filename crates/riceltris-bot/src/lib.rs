@@ -318,6 +318,9 @@ impl BotPlayer {
     }
 
     pub fn update(&mut self, dt: f64) -> Vec<GameEvent> {
+        if self.game.is_held_in_place() != self.turn_based {
+            self.game.hold_in_place(self.turn_based);
+        }
         self.game.tick(dt);
         let mut events: Vec<GameEvent> = self.game.drain_events().collect();
         if self.game.state() != GameState::Playing {
@@ -484,6 +487,21 @@ mod tests {
             bot.update(0.01);
         }
         assert_eq!(bot.game.stats().pieces, 3, "exactly one piece per turn");
+    }
+
+    #[test]
+    fn turn_based_bot_has_no_gravity_while_waiting() {
+        let cfg = Config { mode: GameMode::Versus, countdown_steps: 0, ..Config::default() };
+        let mut bot = BotPlayer::new(Game::new(cfg, 42), 1.0, BotConfig::default());
+        bot.turn_based = true;
+        bot.update(0.01);
+        let y0 = bot.game.active().y;
+        for _ in 0..6_000 {
+            bot.update(0.01);
+        }
+        assert_eq!(bot.game.active().y, y0, "piece stayed put through a minute of waiting");
+        assert_eq!(bot.game.stats().pieces, 0);
+        assert_eq!(bot.game.state(), GameState::Playing);
     }
 
     #[test]

@@ -187,6 +187,7 @@ pub struct Game {
     das_held_ms: f64,
     arr_acc_ms: f64,
     gravity_acc_ms: f64,
+    held_in_place: bool,
     lock_ms: f64,
     lock_resets: u32,
     lowest_y: i32,
@@ -227,6 +228,7 @@ impl Game {
             das_held_ms: 0.0,
             arr_acc_ms: 0.0,
             gravity_acc_ms: 0.0,
+            held_in_place: false,
             lock_ms: 0.0,
             lock_resets: 0,
             lowest_y: 0,
@@ -430,6 +432,9 @@ impl Game {
         }
         self.history.record(&self.stats);
         self.step_auto_shift(dt);
+        if self.held_in_place {
+            return;
+        }
         self.step_gravity(dt);
         if self.state == GameState::Playing {
             self.step_lock(dt);
@@ -929,6 +934,17 @@ impl Game {
 
     pub fn board(&self) -> &Board {
         &self.board
+    }
+
+    /// Stops gravity and lock delay, so the active piece only moves or locks when told to.
+    pub fn hold_in_place(&mut self, on: bool) {
+        self.held_in_place = on;
+        self.gravity_acc_ms = 0.0;
+        self.lock_ms = 0.0;
+    }
+
+    pub fn is_held_in_place(&self) -> bool {
+        self.held_in_place
     }
 
     pub fn config(&self) -> &Config {
@@ -1479,4 +1495,23 @@ mod tests {
         g.tick(0.01);
         assert!(!g.paint(0, 21, cell::GARBAGE));
     }
+
+    #[test]
+    fn held_in_place_piece_never_falls_or_locks() {
+        let mut g = Game::new(zen(), 3);
+        g.hold_in_place(true);
+        let start = g.active().clone();
+        for _ in 0..6_000 {
+            g.tick(0.01);
+        }
+        assert_eq!(g.active().y, start.y);
+        assert_eq!(g.stats().pieces, 0);
+        assert_eq!(g.state(), GameState::Playing);
+        g.hold_in_place(false);
+        for _ in 0..150 {
+            g.tick(0.01);
+        }
+        assert!(g.active().y > start.y);
+    }
+
 }
