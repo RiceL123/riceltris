@@ -26,8 +26,12 @@ pub const DH: usize = 11;
 pub const RGBA: usize = 12;
 
 const GRAVITY: f32 = 38.0;
-const LIFE_MS: f32 = 650.0;
-const SHAKE_MS: f64 = 240.0;
+const LIFE_MS: f32 = 520.0;
+const BAND_MS: f32 = 340.0;
+const RING_MS: f32 = 420.0;
+/// Particle opacity, so bursts read as light rather than solid.
+const PARTICLE_ALPHA: f32 = 0.75;
+const SHAKE_MS: f64 = 200.0;
 const KICK_MS: f64 = 90.0;
 /// Shake amplitudes are tuned in pixels at this cell size and reported in cells.
 const SHAKE_CELL_PX: f32 = 32.0;
@@ -214,11 +218,11 @@ impl Fx {
         let Some(impact) = impact else { return };
         for (row, cells) in &impact.cleared {
             for x in 0..cells.len() {
-                let n = ((if quad { 4.0 } else { 2.0 }) * density + self.rand()).round() as usize;
+                let n = ((if quad { 2.4 } else { 1.1 }) * density + self.rand()).round() as usize;
                 for _ in 0..n {
                     let px = x as f32 + self.rand();
                     let py = *row as f32 + self.rand();
-                    let rgba = self.tint(piece);
+                    let rgba = alpha(self.tint(piece), PARTICLE_ALPHA);
                     self.spark(px, py, rgba, if quad { 1.6 } else { 1.0 }, now);
                 }
             }
@@ -234,13 +238,13 @@ impl Fx {
             (true, false) => (WIDTH as f32 / 2.0, mean(impact.cleared.iter().map(|r| r.0 as f32)) + 0.5),
             (false, _) => (mean(impact.cells.iter().map(|c| c.0 as f32)) + 0.5, mean(impact.cells.iter().map(|c| c.1 as f32)) + 0.5),
         };
-        let n = ((if mini { 14.0 } else { 30.0 }) * density) as usize;
+        let n = ((if mini { 9.0 } else { 18.0 }) * density) as usize;
         for k in 0..n {
             let a = k as f32 / n as f32 * std::f32::consts::TAU + self.rand() * 0.4;
             let v = if mini { 6.0 + self.rand() * 4.0 } else { 10.0 + self.rand() * 8.0 };
             let life = LIFE_MS * (0.7 + self.rand() * 0.5);
             let size = 0.22 + self.rand() * 0.14;
-            let rgba = self.tint(piece);
+            let rgba = alpha(self.tint(piece), PARTICLE_ALPHA);
             self.push(Quad {
                 vx: a.cos() * v,
                 vy: a.sin() * v - 3.0,
@@ -275,17 +279,18 @@ impl Fx {
     fn band(&mut self, row: f32, color: u32, now: f64) {
         let w = WIDTH as f32;
         let cy = row + 0.5;
-        let (dw, dh) = (1.0 / 0.42, 0.5 / 0.42);
-        self.push(Quad { w, h: 1.0, dw, dh, ..Quad::square(w / 2.0, cy, 1.0, 105.0, alpha(WHITE, 0.85)) }, now);
-        self.push(Quad { w, h: 1.0, dw, dh, ..Quad::square(w / 2.0, cy, 1.0, 420.0, alpha(color, 0.85)) }, now);
+        let secs = BAND_MS / 1000.0;
+        let (dw, dh) = (1.0 / secs, 0.5 / secs);
+        self.push(Quad { w, h: 1.0, dw, dh, ..Quad::square(w / 2.0, cy, 1.0, BAND_MS / 4.0, alpha(WHITE, 0.85)) }, now);
+        self.push(Quad { w, h: 1.0, dw, dh, ..Quad::square(w / 2.0, cy, 1.0, BAND_MS, alpha(color, 0.85)) }, now);
         let dir = if self.rand() < 0.5 { 1.0 } else { -1.0 };
         let span = w * 1.4 + 2.5;
         let start = if dir > 0.0 { -1.25 } else { w + 1.25 };
-        self.push(Quad { vx: dir * span / 0.42, w: 2.5, h: 0.18, ..Quad::square(start, row + 0.49, 1.0, 420.0, WHITE) }, now);
+        self.push(Quad { vx: dir * span / secs, w: 2.5, h: 0.18, ..Quad::square(start, row + 0.49, 1.0, BAND_MS, WHITE) }, now);
     }
 
     fn ring(&mut self, cx: f32, cy: f32, size: f32, color: u32, now: f64) {
-        let life = 520.0;
+        let life = RING_MS;
         let secs = life / 1000.0;
         let h0 = 0.6;
         let hv = size / secs;
@@ -393,9 +398,9 @@ mod tests {
         fx.react(&[GameEvent::Impact(impact(&[18, 19, 20, 21])), GameEvent::Clear(clear(4, Spin::None))], 1000.0);
         let (first, end) = fx.take_dirty().unwrap();
         assert_eq!(first, 0);
-        assert!(end > 150, "{end} quads");
+        assert!(end > 80, "{end} quads");
         assert!(fx.shaking(1100.0) && fx.shake_offset(1001.0) != (0.0, 0.0));
-        assert!(fx.alive(1400.0));
+        assert!(fx.alive(1300.0));
         assert!(!fx.busy(3000.0));
         assert_eq!(fx.shake_offset(3000.0), (0.0, 0.0));
     }
@@ -447,7 +452,7 @@ mod tests {
         let mut fx = Fx::new(256, 3);
         fx.react(&[GameEvent::Impact(impact(&[])), GameEvent::Clear(clear(0, Spin::Full))], 0.0);
         let (_, end) = fx.take_dirty().unwrap();
-        assert!(end >= 30);
+        assert!(end >= 18);
         let d = fx.data();
         assert_eq!((d[X0], d[Y0]), (5.5, 20.25));
     }
