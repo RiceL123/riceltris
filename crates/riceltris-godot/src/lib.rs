@@ -134,6 +134,34 @@ fn history_array(h: &[riceltris_core::Sample]) -> PackedFloat32Array {
     PackedFloat32Array::from(flat.as_slice())
 }
 
+/// Converts events to dictionaries. A clear also carries `row`, the board row its callout centres on: the
+/// middle of the cleared rows, or of the locked piece when nothing cleared.
+fn events_array(events: impl Iterator<Item = GameEvent>) -> VarArray {
+    let mut out = VarArray::new();
+    let mut row = None;
+    for ev in events {
+        let mut d = event_dict(&ev);
+        match &ev {
+            GameEvent::Impact(i) => {
+                let rows: Vec<f32> = if i.cleared.is_empty() {
+                    i.cells.iter().map(|c| c.1 as f32).collect()
+                } else {
+                    i.cleared.iter().map(|r| r.0 as f32).collect()
+                };
+                row = (!rows.is_empty()).then(|| rows.iter().sum::<f32>() / rows.len() as f32 + 0.5);
+            }
+            GameEvent::Clear(_) => {
+                if let Some(r) = row.take() {
+                    d.set("row", r);
+                }
+            }
+            _ => {}
+        }
+        out.push(&d.to_variant());
+    }
+    out
+}
+
 fn event_dict(ev: &GameEvent) -> VarDictionary {
     let mut d = vdict! { "type" => ev.kind_name() };
     match ev {
@@ -539,11 +567,7 @@ impl RiceltrisGame {
 
     #[func]
     fn pop_events(&mut self) -> VarArray {
-        let mut out = VarArray::new();
-        for ev in self.events.drain(..) {
-            out.push(&event_dict(&ev).to_variant());
-        }
-        out
+        events_array(self.events.drain(..))
     }
 
     #[func]
@@ -767,11 +791,7 @@ impl RiceltrisGame {
 
     #[func]
     fn pop_bot_events(&mut self) -> VarArray {
-        let mut out = VarArray::new();
-        for ev in self.bot_events.drain(..) {
-            out.push(&event_dict(&ev).to_variant());
-        }
-        out
+        events_array(self.bot_events.drain(..))
     }
 
     #[func]
