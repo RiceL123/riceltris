@@ -130,9 +130,8 @@ var _danger := false
 var brush := 8
 var _painting := -1
 var _field := {}
-var _sparks: Array = [[], []]
-var _shakes: Array = [[-10.0, 0.0, 0.0], [-10.0, 0.0, 0.0]]
-var _cleared_rows: Array = [PackedByteArray(), PackedByteArray()]
+var _fx: Array[FxLayer] = []
+var _fx_now := 0.0
 var _brush_rects: Array = []
 var _u := 10.0
 var _c := 20.0
@@ -158,6 +157,12 @@ func _ready() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		sfx_players.append(p)
+	game.fx_init(FxLayer.capacity())
+	for who in 2:
+		var layer := FxLayer.new(who, game.fx_capacity())
+		add_child(layer)
+		_fx.append(layer)
+	_fx_sync()
 	pages = Pages.new(self)
 	add_child(pages)
 	_build_hud()
@@ -428,6 +433,7 @@ func start_mode(i: int) -> void:
 func set_setting(key: String, value: Variant) -> void:
 	cfg[key] = value
 	_apply_handling()
+	_fx_sync()
 	save_settings()
 
 
@@ -687,6 +693,7 @@ func load_skin() -> void:
 	skin_colors = d.colors
 	skin_tex = d.tex
 	skin_src = d.src
+	_fx_sync()
 	queue_redraw()
 
 
@@ -1285,6 +1292,10 @@ func _process(delta: float) -> void:
 	if pages.drawer_open:
 		pages.set_drawer_live(drawer_pauses())
 	var now := Time.get_ticks_msec() / 1000.0
+	_fx_now = Time.get_ticks_usec() / 1000.0
+	game.fx_react(_fx_now)
+	for layer in _fx:
+		layer.step(game, _fx_now)
 	var heard := {}
 	for ev in game.pop_events():
 		if ev.has("cue") and not heard.has(ev.cue + str(ev.variant)):
@@ -1294,15 +1305,10 @@ func _process(delta: float) -> void:
 			"clear":
 				callout = _callout_for(ev)
 				callout_at = now
-				_clear_fx(0, ev, board, now)
 			"finesse_fault":
 				finesse_at = now
-			"garbage_received":
-				_shake(0, now, minf(7.0, 1.5 + 0.8 * float(ev.lines)), 3.0)
 			"lines_cleared":
 				flashes.append([ev.rows, now])
-				_cleared_rows[0] = ev.rows
-				_shatter(0, ev.rows, board, now)
 			"started":
 				callout = []
 				go_at = now
@@ -1317,13 +1323,8 @@ func _process(delta: float) -> void:
 			"clear":
 				bot_callout = _callout_for(ev)
 				bot_callout_at = now
-				_clear_fx(1, ev, bot_board, now)
-			"garbage_received":
-				_shake(1, now, minf(7.0, 1.5 + 0.8 * float(ev.lines)), 3.0)
 			"lines_cleared":
 				bot_flashes.append([ev.rows, now])
-				_cleared_rows[1] = ev.rows
-				_shatter(1, ev.rows, bot_board, now)
 	if pages.is_open():
 		return
 	var new_board := game.get_board_bytes()
@@ -1340,7 +1341,7 @@ func _process(delta: float) -> void:
 		play_cue("danger", 0)
 	_danger = stats.danger
 	var animating: bool = not flashes.is_empty() or not bot_flashes.is_empty() or now - callout_at < CALLOUT_TIME \
-		or not _sparks[0].is_empty() or not _sparks[1].is_empty() or bot_stats.get("danger", false) \
+		or game.fx_shaking(0, _fx_now) or game.fx_shaking(1, _fx_now) or bot_stats.get("danger", false) \
 		or now - bot_callout_at < CALLOUT_TIME or now - go_at < 0.6 or now - finesse_at < CALLOUT_TIME \
 		or stats.state == "countdown" or not touch_held.is_empty() or game.in_replay() \
 		or stats.danger or board.has(RiceltrisGame.CELL_BOMB) or bot_board.has(RiceltrisGame.CELL_BOMB)
@@ -1626,13 +1627,14 @@ func _graphs(col: float, row: float, w: float, hist: PackedFloat32Array, color: 
 func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: Array, co_at: float, hist: PackedFloat32Array,
 		opponent: bool, label: String) -> Dictionary:
 	var who := 1 if opponent else 0
-	draw_set_transform(_shake_offset(who))
+	var shake := _shake_offset(who)
+	draw_set_transform(shake)
 	var x0 := _gx(base + BOARD_COL + 1)
 	_hold_box(base, 1, SIDE, s, x0 - 2.0)
 	_callout(base, 6.5, SIDE, co, co_at)
 	var field := _board_at(base + BOARD_COL, 0, bytes, fl, s, label, opponent)
 	_board_marks(field, s, opponent)
-	_draw_sparks(who, field)
+	_fx[who].place(field, shake)
 	var next: PackedByteArray = s.next
 	var bottom := _next_box(base + NEXT_COL, 1, SIDE, next.slice(0, 5) if opponent else next, x0 + field.cell * RiceltrisGame.BOARD_WIDTH + 2.0)
 	draw_set_transform(Vector2.ZERO)
@@ -1755,7 +1757,8 @@ func _draw() -> void:
 	bot_flashes = bot_flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
 	var title: String = "LAN MATCH" if net.get("active", false) else stats.mode_name
 	if portrait:
-		draw_set_transform(_shake_offset(0))
+		var shake := _shake_offset(0)
+		draw_set_transform(shake)
 		var px0 := _gx(10)
 		_hold_box(0, 1, 9, stats, px0 - 2.0)
 		var next: PackedByteArray = stats.next
@@ -1763,7 +1766,7 @@ func _draw() -> void:
 		var pf := _board_at(9, 0, board, flashes, stats, title, false)
 		_field = pf
 		_board_marks(pf, stats, false)
-		_draw_sparks(0, pf)
+		_fx[0].place(pf, shake)
 		draw_set_transform(Vector2.ZERO)
 		_callout(0, 6.5, 9, callout, callout_at)
 		var prog: String = ("%d pts" % stats.score) if stats.blitz else (("%d/%d" % [stats.progress, stats.goal]) if stats.goal > 0 else "%dL" % stats.lines)
@@ -1792,136 +1795,14 @@ func _draw() -> void:
 
 
 func _shake_offset(who: int) -> Vector2:
-	var sh: Array = _shakes[who]
-	var t := Time.get_ticks_msec() / 1000.0 - float(sh[0])
-	var dur := 0.24
-	if reduced_motion or not cfg.shake or t < 0.0 or t >= dur:
-		return Vector2.ZERO
-	var d := 1.0 - t / dur
-	var amp: float = sh[1]
-	return Vector2(roundf(sin(t * 95.0) * amp * d), roundf(sin(t * 77.0 + 1.3) * amp * 0.45 * d + float(sh[2]) * d * d))
+	return (game.fx_shake(who, _fx_now) * _c).round()
 
 
-func _stack_top(bytes: PackedByteArray) -> int:
-	var w := RiceltrisGame.BOARD_WIDTH
-	for i in bytes.size():
-		var c := bytes[i]
-		if c != 0 and c & 0xc0 == 0:
-			return i / w
-	return RiceltrisGame.BOARD_HEIGHT - 1
-
-
-func _spark(who: int, kind: String, pos: Vector2, vel: Vector2, size: float, color: Color, now: float, life: float, extra := 0.0) -> void:
-	_sparks[who].append({"k": kind, "p": pos, "v": vel, "s": size, "c": color, "t": now, "life": life, "x": extra})
-
-
-## Cleared rows burst into square pixels coloured like the cells they came from.
-func _shatter(who: int, rows: PackedByteArray, bytes: PackedByteArray, now: float) -> void:
-	if not cfg.effects:
+func _fx_sync() -> void:
+	if _fx.is_empty():
 		return
-	var w := RiceltrisGame.BOARD_WIDTH
-	var quad := rows.size() >= 4
-	var per := 1 if reduced_motion else (4 if quad else 2)
-	for r in rows:
-		for x in w:
-			var i: int = r * w + x
-			var c := bytes[i] & 0x0f if i < bytes.size() else 8
-			var col: Color = skin_colors[c] if c > 0 and c < skin_colors.size() else skin_colors[8]
-			for _k in per:
-				var white := randf() < 0.25
-				var side := -1.0 if x < w / 2.0 else 1.0
-				_spark(who, "px", Vector2(x + randf(), r + randf()),
-					Vector2(side * randf_range(1.0, 7.0 + rows.size() * 1.5), randf_range(-11.0, -3.0)),
-					randf_range(0.2, 0.34), Color.WHITE if white else col, now, randf_range(0.5, 0.7))
-	if quad:
-		_spark(who, "band", Vector2(0, rows[0]), Vector2.ZERO, rows.size(), skin_colors[1], now, 0.32)
-		if not reduced_motion:
-			for k in 4:
-				_spark(who, "streak", Vector2(-2.0 - k * 1.5, rows[0] + randf() * rows.size()), Vector2(w + 8.0, 0), 0.0, Color.WHITE, now + k * 0.03, 0.34)
-
-
-func _clear_fx(who: int, ev: Dictionary, bytes: PackedByteArray, now: float) -> void:
-	var lines: int = ev.lines
-	var spin: String = ev.spin
-	var amp: float = [0.0, 2.0, 3.0, 5.0, 8.0][clampi(lines, 0, 4)]
-	if spin != "none":
-		amp += 2.0
-	if ev.all_clear:
-		amp += 3.0
-	if int(ev.combo) >= 4:
-		amp += 1.0
-	if amp > 0.0:
-		_shake(who, now, amp, 4.0 if lines >= 4 or ev.all_clear else 0.0)
-	if spin == "none" or not cfg.effects:
-		return
-	var rows: PackedByteArray = _cleared_rows[who] if lines > 0 else PackedByteArray()
-	var cy := float(_stack_top(bytes)) + 0.5
-	if not rows.is_empty():
-		cy = 0.0
-		for r in rows:
-			cy += r
-		cy = cy / rows.size() + 0.5
-	var centre := Vector2(RiceltrisGame.BOARD_WIDTH / 2.0, cy)
-	var col: Color = skin_colors[clampi(int(ev.piece), 1, 7)]
-	var mini := spin == "mini"
-	var n := 6 if reduced_motion else (10 if mini else 22)
-	for k in n:
-		var a := randf() * TAU
-		var sp := randf_range(4.0, 8.0 if mini else 13.0)
-		_spark(who, "px", centre + Vector2(randf_range(-0.5, 0.5), randf_range(-0.3, 0.3)), Vector2(cos(a), sin(a)) * sp - Vector2(0, 3),
-			randf_range(0.18, 0.3), Color.WHITE if k % 4 == 0 else col, now, randf_range(0.45, 0.65))
-	_spark(who, "ring", centre, Vector2.ZERO, 2.0 if mini else 4.0, col, now, 0.45)
-	_spark(who, "diag", centre, Vector2.ZERO, 2.5 if mini else 4.5, col, now, 0.4)
-	_cleared_rows[who] = PackedByteArray()
-
-
-func _draw_sparks(who: int, f: Dictionary) -> void:
-	var now := Time.get_ticks_msec() / 1000.0
-	var cell: float = f.cell
-	var w := RiceltrisGame.BOARD_WIDTH
-	var origin := Vector2(f.x, f.y - RiceltrisGame.SHOWN_ABOVE * cell)
-	var field := Rect2(f.x, f.y, w * cell, f.h * cell)
-	var keep: Array = []
-	for sp in _sparks[who]:
-		var age := now - float(sp.t)
-		if age >= float(sp.life):
-			continue
-		keep.append(sp)
-		if age < 0.0:
-			continue
-		var k := age / float(sp.life)
-		var col: Color = sp.c
-		match sp.k:
-			"px":
-				var pos: Vector2 = sp.p + sp.v * age + Vector2(0, 0.5 * 24.0 * age * age)
-				var sz := maxf(1.0, roundf(float(sp.s) * cell))
-				draw_rect(Rect2((origin + pos * cell).round(), Vector2(sz, sz)), Color(col, 1.0 - k * k))
-			"band":
-				var c := Color.WHITE.lerp(col, clampf(age / 0.08, 0.0, 1.0))
-				draw_rect(Rect2(origin.x, origin.y + float(sp.p.y) * cell, w * cell, float(sp.s) * cell), Color(c, 0.85 * (1.0 - k)))
-			"streak":
-				var x := float(sp.p.x) + float(sp.v.x) * k
-				var a := clampf(x, 0.0, w)
-				var b := clampf(x + 3.0, 0.0, w)
-				if b > a:
-					draw_rect(Rect2(origin.x + a * cell, origin.y + float(sp.p.y) * cell, (b - a) * cell, maxf(1.0, cell * 0.12)),
-						Color(col, 0.9 * (1.0 - k)))
-			"ring":
-				var half := lerpf(0.4, float(sp.s), 1.0 - pow(1.0 - k, 3.0)) * cell
-				var c := origin + Vector2(sp.p) * cell
-				var lw := maxf(1.0, roundf(cell * 0.12))
-				draw_rect(Rect2(c - Vector2(half, half), Vector2(half, half) * 2.0).intersection(field), Color(col, 1.0 - k), false, lw)
-			"diag":
-				var c := origin + Vector2(sp.p) * cell
-				var reach := float(sp.s) * cell
-				var lw := maxf(1.0, roundf(cell * 0.1))
-				for d: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-					var a := (c + d * reach * (0.2 + 0.6 * k)).clamp(field.position, field.end)
-					var b := (c + d * reach * (0.45 + 0.55 * k)).clamp(field.position, field.end)
-					draw_line(a, b, Color(col.lightened(0.3), 1.0 - k), lw)
-	_sparks[who] = keep
-
-
-func _shake(who: int, now: float, amp: float, kick: float) -> void:
-	if cfg.shake and not reduced_motion:
-		_shakes[who] = [now, amp, kick]
+	var palette := PackedInt64Array([Color.WHITE.to_rgba32()])
+	for k in range(1, 9):
+		palette.append(skin_colors[k].to_rgba32() if k < skin_colors.size() else Color.WHITE.to_rgba32())
+	game.fx_set_palette(palette)
+	game.fx_set_flags(bool(cfg.shake), bool(cfg.effects), reduced_motion)

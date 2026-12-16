@@ -1,5 +1,7 @@
+use godot::classes::RenderingServer;
 use godot::prelude::*;
 use riceltris_bot::{BotConfig, BotPlayer};
+use riceltris_core::fx::{self, Fx};
 use riceltris_core::replay::{Playback, Replay};
 use riceltris_core::{
     ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, GarbageStyle, PieceKind, Randomizer,
@@ -35,7 +37,14 @@ pub struct RiceltrisGame {
     room_settings: Option<RoomSettings>,
     #[cfg(not(target_os = "emscripten"))]
     hosting: Option<(riceltris_net::native::Host, String, Passthrough)>,
+    fx: Vec<FxBoard>,
     base: Base<RefCounted>,
+}
+
+/// One board's effects pool and the multimesh buffer it is uploaded through.
+struct FxBoard {
+    fx: Fx,
+    buffer: PackedFloat32Array,
 }
 
 enum Link {
@@ -94,6 +103,7 @@ impl IRefCounted for RiceltrisGame {
             room_settings: None,
             #[cfg(not(target_os = "emscripten"))]
             hosting: None,
+            fx: Vec::new(),
             base,
         }
     }
@@ -169,6 +179,10 @@ fn event_dict(ev: &GameEvent) -> VarDictionary {
 }
 
 impl RiceltrisGame {
+    fn fx_board(&self, board: i32) -> Option<&FxBoard> {
+        usize::try_from(board).ok().and_then(|i| self.fx.get(i))
+    }
+
     fn collect(&mut self) {
         let events: Vec<GameEvent> = self.game.drain_events().collect();
         for ev in &events {
@@ -409,6 +423,118 @@ impl RiceltrisGame {
         let min_y = cells.iter().map(|c| c.1).min().unwrap_or(0);
         let flat: Vec<i32> = cells.iter().flat_map(|&(x, y)| [x, y - min_y]).collect();
         PackedInt32Array::from(flat.as_slice())
+    }
+
+    /// Creates the effects pools for the player (board 0) and the opponent (board 1), `capacity` quads each.
+    #[func]
+    fn fx_init(&mut self, capacity: i32) {
+        let capacity = usize::try_from(capacity).unwrap_or(0);
+        self.fx = (0..2u64)
+            .map(|k| {
+                let fx = Fx::new(capacity, 0x5eed_f00d ^ k);
+                let mut buffer = PackedFloat32Array::new();
+                buffer.resize(fx.capacity() * fx::STRIDE);
+                FxBoard { fx, buffer }
+            })
+            .collect();
+    }
+
+    #[func]
+    fn fx_capacity(&self) -> i32 {
+        self.fx.first().map_or(0, |b| b.fx.capacity() as i32)
+    }
+
+    /// Spawns effects for the events queued since the last pop; call once per frame before popping them.
+    #[func]
+    fn fx_react(&mut self, now_ms: f64) {
+        if let [me, them] = self.fx.as_mut_slice() {
+            me.fx.react(&self.events, now_ms);
+            them.fx.react(&self.bot_events, now_ms);
+        }
+    }
+
+    /// Colours as 0xRRGGBBAA indexed by board cell code (1..=7 pieces, 8 garbage).
+    #[func]
+    fn fx_set_palette(&mut self, colors: PackedInt64Array) {
+        let colors: Vec<u32> = colors.as_slice().iter().map(|&c| c as u32).collect();
+        for b in &mut self.fx {
+            b.fx.set_palette(&colors);
+        }
+    }
+
+    #[func]
+    fn fx_set_flags(&mut self, shake: bool, effects: bool, reduced: bool) {
+        for b in &mut self.fx {
+            b.fx.shake_on = shake;
+            b.fx.effects_on = effects;
+            b.fx.reduced = reduced;
+        }
+    }
+
+    /// The board's shake offset in cells.
+    #[func]
+    fn fx_shake(&self, board: i32, now_ms: f64) -> Vector2 {
+        self.fx_board(board).map_or(Vector2::ZERO, |b| {
+            let (x, y) = b.fx.shake_offset(now_ms);
+            Vector2::new(x, y)
+        })
+    }
+
+    #[func]
+    fn fx_clock(&self, board: i32, now_ms: f64) -> f32 {
+        self.fx_board(board).map_or(0.0, |b| b.fx.clock(now_ms))
+    }
+
+    /// Whether quads are still on screen; shaking alone does not count.
+    #[func]
+    fn fx_alive(&self, board: i32, now_ms: f64) -> bool {
+        self.fx_board(board).is_some_and(|b| b.fx.alive(now_ms))
+    }
+
+    #[func]
+    fn fx_shaking(&self, board: i32, now_ms: f64) -> bool {
+        self.fx_board(board).is_some_and(|b| b.fx.shaking(now_ms))
+    }
+
+    #[func]
+    fn fx_busy(&self, board: i32, now_ms: f64) -> bool {
+        self.fx_board(board).is_some_and(|b| b.fx.busy(now_ms))
+    }
+
+    #[func]
+    fn fx_clear(&mut self) {
+        for b in &mut self.fx {
+            b.fx.clear();
+        }
+    }
+
+    /// Copies the quads written since the last upload into `multimesh` (2D transforms, colours and custom
+    /// data, so 16 floats an instance). Each instance carries x0 y0 vx vy in its first transform row,
+    /// ay t0 life fade in the second, r g b a as its colour and w0 h0 dw dh as its custom data. Returns
+    /// whether anything was uploaded. Only the pool's live span is drawn.
+    #[func]
+    fn fx_upload(&mut self, board: i32, multimesh: Rid) -> bool {
+        let Some(b) = usize::try_from(board).ok().and_then(|i| self.fx.get_mut(i)) else { return false };
+        let Some((first, end)) = b.fx.take_dirty() else { return false };
+        let cap = b.fx.capacity();
+        let data = b.fx.data();
+        let out = b.buffer.as_mut_slice();
+        let mut copy = |i: usize| {
+            let src = &data[i * fx::STRIDE..(i + 1) * fx::STRIDE];
+            let dst = &mut out[i * fx::STRIDE..(i + 1) * fx::STRIDE];
+            dst[..8].copy_from_slice(&src[..8]);
+            dst[8..12].copy_from_slice(&src[fx::RGBA..fx::RGBA + 4]);
+            dst[12..16].copy_from_slice(&src[fx::W0..fx::W0 + 4]);
+        };
+        if end > first {
+            (first..end).for_each(&mut copy);
+        } else {
+            (first..cap).chain(0..end).for_each(&mut copy);
+        }
+        let mut rs = RenderingServer::singleton();
+        rs.multimesh_set_buffer(multimesh, &b.buffer);
+        rs.multimesh_set_visible_instances(multimesh, b.fx.span() as i32);
+        true
     }
 
     #[func]
