@@ -15,6 +15,8 @@ const STICK_DEADZONE := 0.5
 const TOUCH_SOURCE := 200
 const OVERLAY_FLASH := 0.12
 const IDLE_REDRAW := 0.1
+## How long a garbage meter flashes white when an attack lands on it, in ms.
+const LAND_MS := 180.0
 const MAX_FPS := 60
 const OVERLAY_LAYOUT := [["rotate_ccw", "rotate_cw", "rotate_180", "hold"], ["move_left", "soft_drop", "move_right", "hard_drop"]]
 const SIDE := 12
@@ -134,6 +136,13 @@ var _danger := false
 var brush := 8
 var _painting := -1
 var _field := {}
+var _bot_field := {}
+## While an attack is in flight the receiver's meter keeps showing what it showed before: at most `value`
+## until `until` (fx clock, ms), then it flashes as the shot lands.
+var meter_hold := {"value": 0, "until": -1e9}
+var bot_meter_hold := {"value": 0, "until": -1e9}
+## The PPS and APM chart tops both players share.
+var _peaks := [1.1, 11.0]
 var _fx: Array[FxLayer] = []
 var _fx_now := 0.0
 var _over := RID()
@@ -1314,6 +1323,7 @@ func _process(delta: float) -> void:
 				callout = _callout_for(ev)
 				callout_at = now
 				callout_row = ev.get("row", RiceltrisGame.BOARD_HEIGHT)
+				_shoot(0, ev)
 			"finesse_fault":
 				finesse_at = now
 			"lines_cleared":
@@ -1333,6 +1343,7 @@ func _process(delta: float) -> void:
 				bot_callout = _callout_for(ev)
 				bot_callout_at = now
 				bot_callout_row = ev.get("row", RiceltrisGame.BOARD_HEIGHT)
+				_shoot(1, ev)
 			"lines_cleared":
 				bot_flashes.append([ev.rows, now])
 	if pages.is_open():
@@ -1358,7 +1369,8 @@ func _process(delta: float) -> void:
 		or game.fx_shaking(0, _fx_now) or game.fx_shaking(1, _fx_now) or bot_stats.get("danger", false) \
 		or now - bot_callout_at < CALLOUT_TIME or now - go_at < 0.6 or now - finesse_at < CALLOUT_TIME \
 		or stats.state == "countdown" or not touch_held.is_empty() or game.in_replay() \
-		or stats.danger or board.has(RiceltrisGame.CELL_BOMB) or bot_board.has(RiceltrisGame.CELL_BOMB)
+		or stats.danger or board.has(RiceltrisGame.CELL_BOMB) or bot_board.has(RiceltrisGame.CELL_BOMB) \
+		or _fx_now < meter_hold.until + LAND_MS or _fx_now < bot_meter_hold.until + LAND_MS
 	if changed or animating or now - drawn_at >= IDLE_REDRAW:
 		history = game.get_history()
 		bot_history = game.get_bot_history() if stats.versus else PackedFloat32Array()
@@ -1492,7 +1504,7 @@ func _board_at(col: float, row: float, bytes: PackedByteArray, fl: Array, s: Dic
 	var size := int(_u / 0.6 * 0.95 * 1.12)
 	Style.tag(self, x0 + w * cell / 2.0, _gy(row + h) + _c * 0.62, label.to_upper(), size, Style.YELLOW if opponent else Style.TEXT,
 		Style.INK, true, Color(0, 0, 0, 0), _c * 0.78)
-	_meter(x0, int(s.pending), fy, fh)
+	_meter(x0, int(s.pending), fy, fh, bot_meter_hold if opponent else meter_hold)
 	return {"col": col, "row": row + above, "w": w * 2 + 2, "h": h - above, "x": x0, "y": fy, "cell": cell}
 
 
@@ -1529,11 +1541,43 @@ func _bomb(r: Rect2, now: float) -> void:
 		Color8(230 + int(25 * pulse), 60 + int(40 * pulse), 40))
 
 
-func _meter(x0: float, pending: int, fy: float, fh: float) -> void:
-	if pending > 0:
-		var hgt := minf(pending * _c, fh)
-		var mw := maxf(3.0, roundf(_u * 0.4))
+func _meter(x0: float, pending: int, fy: float, fh: float, hold: Dictionary) -> void:
+	var now := Time.get_ticks_usec() / 1000.0
+	var shown := mini(pending, hold.value) if now < hold.until else pending
+	var hgt := minf(shown * _c, fh)
+	var mw := _meter_width()
+	if shown > 0:
 		draw_rect(Rect2(x0, fy + fh - hgt, mw, hgt), Style.BAD)
+	var since: float = now - hold.until
+	if since >= 0.0 and since < LAND_MS and hgt > 0.0:
+		var k := 1.0 - since / LAND_MS
+		var grow := roundf(_u * 0.4 * k)
+		draw_rect(Rect2(x0 - grow / 2.0, fy + fh - hgt, mw + grow, hgt), Color(1, 1, 1, 0.85 * k))
+
+
+func _meter_width() -> float:
+	return maxf(3.0, roundf(_u * 0.4))
+
+
+## Flies a clear's attack from player `who`'s cleared rows to the other player's garbage meter (1v1 only). The
+## shot lives in the sender's effects pool, so the target is given in the sender's board cells; the receiver's
+## meter holds what it showed until the shot lands.
+func _shoot(who: int, ev: Dictionary) -> void:
+	var from: Dictionary = _bot_field if who == 1 else _field
+	var to: Dictionary = _field if who == 1 else _bot_field
+	if int(ev.get("attack", 0)) <= 0 or from.is_empty() or to.is_empty() or not stats.get("versus", false):
+		return
+	var hold: Dictionary = meter_hold if who == 1 else bot_meter_hold
+	var pending := int((stats if who == 1 else bot_stats).get("pending", 0))
+	var shown := mini(pending, hold.value) if _fx_now < hold.until else pending
+	var cell: float = from.cell
+	var origin := Vector2(from.x, from.y - RiceltrisGame.SHOWN_ABOVE * cell)
+	var target := Vector2(to.x + _meter_width() / 2.0, to.y + maxf(0.0, to.h - shown - ev.attack / 2.0) * to.cell)
+	var piece := int(ev.get("piece", 0))
+	var rgba: int = skin_colors[piece].to_rgba32() if piece > 0 and piece < skin_colors.size() else 0xf0503cff
+	var start := Vector2(RiceltrisGame.BOARD_WIDTH / 2.0, float(ev.get("row", 12)) + 0.5)
+	hold.value = shown
+	hold.until = game.fx_launch(who, start, (target - origin) / cell, int(ev.attack), rgba, _fx_now)
 
 
 ## The highest exported row holding a locked block, ignoring the falling piece and its ghost.
@@ -1678,13 +1722,24 @@ func _stats_block(box: Rect2, lines: Array) -> void:
 			Style.MONO, 700, 0.0, HORIZONTAL_ALIGNMENT_RIGHT, 200.0)
 
 
+## The PPS and APM chart tops every chart on screen shares, so players compare at a glance: the highest value in
+## any history (at least 1 and 10) plus a tenth.
+func _shared_peaks(histories: Array) -> Array:
+	var out := [1.0, 10.0]
+	for h: PackedFloat32Array in histories:
+		for i in h.size() / 3:
+			out[0] = maxf(out[0], h[i * 3 + 1])
+			out[1] = maxf(out[1], h[i * 3 + 2])
+	return [out[0] * 1.1, out[1] * 1.1]
+
+
 func _graphs(x: float, w: float, row: float, hist: PackedFloat32Array, color: Color) -> void:
 	var n := hist.size() / 3
 	var size := int(_u / 0.6 * 0.72 * 1.12)
-	for g in [[1, "PPS %.2f", 1.0, 0.0], [2, "APM %.0f", 10.0, 2.5]]:
+	for g in [[1, "PPS %.2f", 0.0], [2, "APM %.0f", 2.5]]:
 		var idx: int = g[0]
 		var cur := hist[hist.size() - 3 + idx] if n > 0 else 0.0
-		var r: float = row + g[3]
+		var r: float = row + g[2]
 		Style.text(self, Vector2(x, _gy(r) + _c / 2.0 + Style.baseline(size, Style.DISPLAY, 600)), g[1] % cur, size, Style.DIM,
 			Style.DISPLAY, 600, 0.08)
 		var box := Rect2(x, _gy(r) + _c * 0.95, w, _c * 1.3).abs()
@@ -1694,10 +1749,7 @@ func _graphs(x: float, w: float, row: float, hist: PackedFloat32Array, color: Co
 			draw_rect(Rect2(box.position.x, gy, box.size.x, 1), Style.FAINT if k < 3 else Style.LINE)
 		if n < 2:
 			continue
-		var top: float = g[2]
-		for i in n:
-			top = maxf(top, hist[i * 3 + idx])
-		top *= 1.1
+		var top: float = _peaks[idx - 1]
 		var line := PackedVector2Array()
 		var span := maxf(1.0, n - 1.0)
 		for i in n:
@@ -1890,6 +1942,8 @@ func _draw() -> void:
 		_overlays(pf, stats, now, false, false)
 		_draw_replay_bar(cols)
 		return
+	_peaks = _shared_peaks([history, bot_history] if versus else [history])
+	_bot_field = {}
 	var field := _player(0, stats, board, flashes, callout, callout_at, history, false, title)
 	_field = field
 	if now - finesse_at < CALLOUT_TIME:
@@ -1905,6 +1959,7 @@ func _draw() -> void:
 				line += "   REMATCH?"
 			_t(PANEL + GAP + BOARD_COL + 11, 23.6, line, Style.DIM, true, false, 0.9, HORIZONTAL_ALIGNMENT_CENTER)
 		var bf := _player(PANEL + GAP, bot_stats, bot_board, bot_flashes, bot_callout, bot_callout_at, bot_history, true, name)
+		_bot_field = bf
 		_overlays(bf, bot_stats, now, true, true)
 	_draw_replay_bar(cols)
 

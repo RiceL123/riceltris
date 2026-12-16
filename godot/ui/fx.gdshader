@@ -7,7 +7,6 @@ render_mode skip_vertex_transform, blend_mix, unshaded;
 uniform vec2 origin;
 uniform float cell;
 uniform float clock;
-uniform vec4 clip;
 
 void vertex() {
 	vec4 a = vec4(MODEL_MATRIX[0][0], MODEL_MATRIX[1][0], MODEL_MATRIX[2][0], MODEL_MATRIX[3][0]);
@@ -19,8 +18,6 @@ void vertex() {
 	vec2 centre = origin + (a.xy + a.zw * t + vec2(0.0, 0.5 * b.x * t * t)) * cell;
 	vec2 lo = floor(centre - size * cell * 0.5 + 0.5);
 	vec2 hi = max(floor(centre + size * cell * 0.5 + 0.5), lo + 1.0);
-	lo = clamp(lo, clip.xy, clip.zw);
-	hi = clamp(hi, clip.xy, clip.zw);
 	float k = age / max(life, 1.0);
 	float fade = b.w;
 	float alpha = k < fade ? 1.0 : (1.0 - k) / max(1.0 - fade, 0.001);

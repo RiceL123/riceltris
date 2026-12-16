@@ -54,4 +54,3 @@ func place(f: Dictionary, shake: Vector2) -> void:
 	var y: float = f.y
 	_mat.set_shader_parameter("origin", Vector2(x, y - RiceltrisGame.SHOWN_ABOVE * cell) + shake)
 	_mat.set_shader_parameter("cell", cell)
-	_mat.set_shader_parameter("clip", Vector4(x + shake.x, y + shake.y - RiceltrisGame.SHOWN_ABOVE * cell, x + shake.x + RiceltrisGame.BOARD_WIDTH * cell, y + shake.y + float(f.h) * cell))

@@ -528,6 +528,15 @@ impl RiceltrisGame {
         self.fx_board(board).is_some_and(|b| b.fx.busy(now_ms))
     }
 
+    /// Sends `lines` of attack in `board`'s pool from `from` to `to`, both in that board's cells (a target on
+    /// the other board is given relative to this one), trailing `rgba` (0xRRGGBBAA). Returns the landing time
+    /// in the caller's clock, or `now_ms` when effects are off.
+    #[func]
+    fn fx_launch(&mut self, board: i32, from: Vector2, to: Vector2, lines: i32, rgba: i64, now_ms: f64) -> f64 {
+        let Some(b) = usize::try_from(board).ok().and_then(|i| self.fx.get_mut(i)) else { return now_ms };
+        b.fx.launch((from.x, from.y), (to.x, to.y), u32::try_from(lines).unwrap_or(0), rgba as u32, now_ms)
+    }
+
     #[func]
     fn fx_clear(&mut self) {
         for b in &mut self.fx {
