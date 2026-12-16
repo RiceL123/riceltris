@@ -103,6 +103,8 @@ static func seg(labels: Array, selected: int, on_pick: Callable) -> Control:
 
 
 static func row(text: String, control: Control, hint := "", compact := false) -> Control:
+	if compact and control is Stepper:
+		(control as Stepper).slider_w = 60.0
 	var m := MarginContainer.new()
 	m.set_meta("row", true)
 	m.add_theme_constant_override("margin_top", 9)

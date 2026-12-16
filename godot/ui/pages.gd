@@ -550,12 +550,15 @@ func _build_settings() -> void:
 		"skin": _build_skin(body, false)
 
 
-func _stepper(lo: float, hi: float, value: float, step: float, fmt: Callable, on_change: Callable) -> Stepper:
+func _stepper(lo: float, hi: float, value: float, step: float, fmt: Callable, on_change: Callable,
+		parse: Callable = Stepper.number, cap := INF) -> Stepper:
 	var s := Stepper.new()
 	s.lo = lo
 	s.hi = hi
+	s.cap = cap
 	s.step = step
 	s.fmt = fmt
+	s.parse = parse
 	s.set_value_no_signal(value)
 	s.value_changed.connect(on_change)
 	return s
@@ -567,9 +570,9 @@ func _build_handling(body: Control, compact: bool) -> void:
 	box.body.add_child(Kit.row("DAS", _stepper(0, 500, app.cfg.das, 1, ms, func(v: float) -> void: app.set_setting("das", v)),
 		"delay before auto-shift", compact))
 	box.body.add_child(Kit.row("ARR", _stepper(0, 100, app.cfg.arr, 1, func(v: float) -> String: return "instant" if v <= 0 else "%d ms" % int(v),
-		func(v: float) -> void: app.set_setting("arr", v)), "time per column while shifting", compact))
+		func(v: float) -> void: app.set_setting("arr", v), _word_or_number(["instant"], 0.0)), "time per column while shifting", compact))
 	var sdf := _stepper(1, app.SDF_INSTANT, app.cfg.sdf, 1, func(v: float) -> String: return "instant" if v >= app.SDF_INSTANT else "%d×" % int(v),
-		func(v: float) -> void: app.set_setting("sdf", v))
+		func(v: float) -> void: app.set_setting("sdf", v), _word_or_number(["instant", "inf", "∞"], app.SDF_INSTANT), app.SDF_INSTANT)
 	sdf.ladder = app.SDF_STEPS
 	box.body.add_child(Kit.row("SDF", sdf, "soft drop speed", compact))
 	body.add_child(box)
@@ -818,7 +821,12 @@ func _build_bot(body: Control) -> void:
 		if key == "node_limit":
 			var cap := "1M" if RiceltrisGame.bot_external() else "3M"
 			fmt = func(v: float) -> String: return cap + " (max)" if v <= 0 else ("%dk" % int(v / 1000))
-		var s := _stepper(p[2], p[3], current_params[key], step, fmt, func(v: float) -> void: app.set_bot_param(key, v))
+		var parse: Callable = Stepper.number
+		var cap := INF
+		if key == "node_limit":
+			parse = _word_or_number(["max"], 0.0)
+			cap = 1000000.0 if RiceltrisGame.bot_external() else 3000000.0
+		var s := _stepper(p[2], p[3], current_params[key], step, fmt, func(v: float) -> void: app.set_bot_param(key, v), parse, cap)
 		if key == "node_limit":
 			s.ladder = NODE_LADDER
 		_bot_steppers[key] = s
@@ -836,7 +844,7 @@ func _build_sound(body: Control, compact: bool) -> void:
 	box.body.add_child(Kit.row("Volume", _stepper(0, 100, app.cfg.volume, 5, func(v: float) -> String: return "muted" if v <= 0 else "%d%%" % int(v),
 		func(v: float) -> void:
 			app.set_setting("volume", v)
-			app.play_cue("rotate", 0)), "", compact))
+			app.play_cue("rotate", 0), _word_or_number(["muted", "mute", "off"], 0.0), 100.0), "", compact))
 	var voices := Array(RiceltrisGame.sound_voices())
 	var pack: String = app.cfg.sound_pack
 	var voice_now := -1
@@ -1259,7 +1267,7 @@ func _build_rules(body: Control, compact: bool) -> void:
 	box.body.add_child(Kit.row("Piece bag", Kit.seg(bags.map(func(b: Dictionary) -> String: return b.name), bag_i,
 		func(i: int) -> void: change.call("randomizer", bags[i].id)), "", compact))
 	var dmg := _stepper(0, damage.size() - 1, maxi(0, damage.find(int(r.attack_percent))), 1,
-		func(v: float) -> String: return "%d%%" % damage[int(v)], func(v: float) -> void: change.call("attack_percent", damage[int(v)]))
+		func(v: float) -> String: return "%d%%" % damage[int(v)], func(v: float) -> void: change.call("attack_percent", damage[int(v)]), Callable())
 	box.body.add_child(Kit.row("Damage", dmg, "lines sent per attack", compact))
 	box.body.add_child(Kit.row("Garbage", Kit.seg(garbage.map(func(g: Dictionary) -> String: return g.name), garbage_i,
 		func(i: int) -> void: change.call("garbage", garbage[i].id)), garbage[garbage_i].about if garbage_i >= 0 else "", compact))
@@ -1268,7 +1276,7 @@ func _build_rules(body: Control, compact: bool) -> void:
 		func(v: float) -> void:
 			if v >= 0:
 				_map_draft = maps[int(v)].text
-				change.call("map", maps[int(v)].text))
+				change.call("map", maps[int(v)].text), Callable())
 	map.custom_minimum_size.x = 210
 	box.body.add_child(Kit.row("Map", map, "rows on every board at the start", compact))
 	var edit := TextEdit.new()
@@ -1390,3 +1398,10 @@ func _build_lan() -> void:
 	_page.add_child(box)
 	if app.net_role == "host" or st.get("phase", "connecting") != "connecting":
 		_build_rules(_page, false)
+
+
+func _word_or_number(words: Array, word_value: float) -> Callable:
+	return func(text: String) -> float:
+		if text.to_lower().strip_edges() in words:
+			return word_value
+		return Stepper.number(text)
