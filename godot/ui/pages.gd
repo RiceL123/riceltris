@@ -879,6 +879,14 @@ func _folder_button(kind: String, dir: String) -> Button:
 
 
 func _build_skin(body: Control, compact: bool) -> void:
+	var fx := Box.new("Effects", false, compact)
+	fx.body.add_child(Kit.row("Board shake", Kit.seg(["Off", "On"], 1 if app.cfg.shake else 0, func(i: int) -> void:
+		app.set_setting("shake", i == 1)
+		rebuild()), "on clears, spins and incoming garbage", compact))
+	fx.body.add_child(Kit.row("Clear effects", Kit.seg(["Off", "On"], 1 if app.cfg.effects else 0, func(i: int) -> void:
+		app.set_setting("effects", i == 1)
+		rebuild()), "pixel bursts on clears and spins", compact))
+	body.add_child(fx)
 	var box := Box.new("Skin", false, compact)
 	var grid := GridContainer.new()
 	var w := drawer_width() - 80 if compact else settings_width() - 44

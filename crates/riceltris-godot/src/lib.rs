@@ -618,6 +618,7 @@ impl RiceltrisGame {
         let preview: Vec<u8> = g.preview(PREVIEW_PIECES).iter().map(|&k| k as u8).collect();
         vdict! {
             "state" => state_name(g.state()),
+            "danger" => g.state() == GameState::Playing && g.placing_tops_out(),
             "hold" => g.held_piece().map_or(0, |k| k as i64),
             "hold_used" => g.hold_used(),
             "next" => &PackedByteArray::from(preview.as_slice()),

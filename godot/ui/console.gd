@@ -1039,6 +1039,8 @@ func _input(e: InputEvent) -> void:
 			if over and over != _hovered:
 				_hovered = over
 				_frame_ref = INF
+				if over in _cards:
+					_select(_cards.find(over))
 		return
 	if _name.has_focus():
 		return
