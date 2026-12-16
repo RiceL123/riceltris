@@ -87,6 +87,8 @@ var bot_callout: Array = []
 var bot_callout_at := -100.0
 var callout_row := 0.0
 var bot_callout_row := 0.0
+var callout_col := 0.0
+var bot_callout_col := 0.0
 var finesse_at := -100.0
 var go_at := -100.0
 var flashes: Array = []
@@ -1323,6 +1325,7 @@ func _process(delta: float) -> void:
 				callout = _callout_for(ev)
 				callout_at = now
 				callout_row = ev.get("row", RiceltrisGame.BOARD_HEIGHT)
+				callout_col = ev.get("col", RiceltrisGame.BOARD_WIDTH / 2.0)
 				_shoot(0, ev)
 			"finesse_fault":
 				finesse_at = now
@@ -1343,6 +1346,7 @@ func _process(delta: float) -> void:
 				bot_callout = _callout_for(ev)
 				bot_callout_at = now
 				bot_callout_row = ev.get("row", RiceltrisGame.BOARD_HEIGHT)
+				bot_callout_col = ev.get("col", RiceltrisGame.BOARD_WIDTH / 2.0)
 				_shoot(1, ev)
 			"lines_cleared":
 				bot_flashes.append([ev.rows, now])
@@ -1589,32 +1593,40 @@ func _stack_top(bytes: PackedByteArray) -> float:
 	return float(RiceltrisGame.BOARD_HEIGHT)
 
 
-## Draws a clear's callout above its effects with its bottom just above `row` (exported board rows), so it never
-## covers the stack; when that would poke above the field it sits above the whole board instead, in the head room.
+## Draws a clear's callout above its effects with its bottom 1.7 cells above `row` (exported board rows), so it
+## never covers the stack, on the side of the board away from `col` (the piece's mean column); when that would poke
+## above the field it sits above the whole board instead, in the head room.
 ## It pops in from the left, holds, then drifts up a row and fades.
-func _callout(f: Dictionary, entries: Array, at: float, row: float, shake: Vector2) -> void:
+func _callout(f: Dictionary, entries: Array, at: float, row: float, col: float, shake: Vector2) -> void:
 	var age := Time.get_ticks_msec() / 1000.0 - at
 	if age >= CALLOUT_TIME or entries.is_empty():
 		return
 	var cell: float = f.cell
 	var width := cell * RiceltrisGame.BOARD_WIDTH
-	var room := (width - 2.0 * _u) / 1.15
+	var fit := width * 0.88
 	var sizes: Array[int] = []
 	var height := 0.0
+	var wide := 0.0
 	for i in entries.size():
 		var size := int(_u / 0.6 * (1.75 if i == 0 else 1.05) * 1.12)
 		var tw := Style.text_width(entries[i][0], size, Style.DISPLAY, 700, 0.06)
-		if tw > room:
-			size = int(size * room / tw)
+		if tw > fit:
+			size = int(size * fit / tw)
+			tw = Style.text_width(entries[i][0], size, Style.DISPLAY, 700, 0.06)
+		wide = maxf(wide, minf(fit, tw))
 		sizes.append(size)
 		height += size * (1.05 if i == 0 else 1.15)
+	# Sit on the side of the board away from the piece, anchored half a cell in from that wall. Tilted up to the
+	# right, right-aligned text hangs lower at its left end, so that block is lifted by the rise.
+	var left := col + 0.5 >= RiceltrisGame.BOARD_WIDTH / 2.0
+	var rise := absf(sin(deg_to_rad(8.0))) * wide * 1.12
+	var lowest := 0.0 if left else rise
 	var top: float = f.y - RiceltrisGame.SHOWN_ABOVE * cell
-	var slant := absf(sin(deg_to_rad(8.0))) * width * 0.5
-	var reach := (height + slant) * 1.12
-	var bottom := top + row * cell - cell * 0.2
-	if bottom - reach < f.y:
+	var bottom := top + row * cell - cell * 1.7
+	if bottom - height * 1.12 - rise < f.y:
 		bottom = top - cell * 0.1
-	var cy := bottom - (height + slant) / 2.0
+	var cy := bottom - lowest - height / 2.0
+	var ax: float = f.x + cell * 0.5 if left else f.x + width - cell * 0.5
 	var pop := 0.18
 	var out := 0.5
 	var scale := 1.0
@@ -1624,24 +1636,25 @@ func _callout(f: Dictionary, entries: Array, at: float, row: float, shake: Vecto
 	if age < pop:
 		var k := age / pop
 		scale = lerpf(0.6, 1.12, k / 0.55) if k < 0.55 else lerpf(1.12, 1.0, (k - 0.55) / 0.45)
-		slide = -cell * 1.5 * pow(1.0 - minf(1.0, age / 0.12), 2.0)
+		slide = (-1.0 if left else 1.0) * cell * 1.5 * pow(1.0 - minf(1.0, age / 0.12), 2.0)
 		alpha = minf(1.0, age / 0.08)
 	elif age > CALLOUT_TIME - out:
 		var k := (age - (CALLOUT_TIME - out)) / out
 		lift = -cell * k * (2.0 - k)
 		alpha = 1.0 - k
-	var centre := Vector2(f.x + width / 2.0 + slide, cy + lift) + shake
-	RenderingServer.canvas_item_add_set_transform(_over, Transform2D(deg_to_rad(-8.0), Vector2(scale, scale), 0.0, centre))
+	var anchor := Vector2(ax + slide, cy + lift) + shake
+	RenderingServer.canvas_item_add_set_transform(_over, Transform2D(deg_to_rad(-8.0), Vector2(scale, scale), 0.0, anchor))
+	var align := HORIZONTAL_ALIGNMENT_LEFT if left else HORIZONTAL_ALIGNMENT_RIGHT
 	var y := -height / 2.0
 	for i in entries.size():
 		var size: int = sizes[i]
 		var line := size * (1.05 if i == 0 else 1.15)
 		var font := Style.font(Style.DISPLAY, 700, Style.em(size, 0.06))
 		var base := y + line / 2.0 + Style.baseline(size, Style.DISPLAY, 700)
-		var pos := Vector2(-room / 2.0 - _u, base)
+		var pos := Vector2(0.0 if left else -fit, base)
 		var outline := maxi(2, int(size * 0.16))
-		font.draw_string_outline(_over, pos, entries[i][0], HORIZONTAL_ALIGNMENT_CENTER, room + 2.0 * _u, size, outline, Color(Style.INK, 0.85 * alpha))
-		font.draw_string(_over, pos, entries[i][0], HORIZONTAL_ALIGNMENT_CENTER, room + 2.0 * _u, size, Color(entries[i][1], alpha))
+		font.draw_string_outline(_over, pos, entries[i][0], align, fit, size, outline, Color(Style.INK, 0.85 * alpha))
+		font.draw_string(_over, pos, entries[i][0], align, fit, size, Color(entries[i][1], alpha))
 		y += line
 	RenderingServer.canvas_item_add_set_transform(_over, Transform2D.IDENTITY)
 
@@ -1781,7 +1794,7 @@ func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: 
 	_fx[who].place(field, shake)
 	var next: PackedByteArray = s.next
 	var bottom := _next_box(base + NEXT_COL, 1, SIDE, next.slice(0, 5) if opponent else next, next_left)
-	_callout(field, co, co_at, bot_callout_row if opponent else callout_row, shake)
+	_callout(field, co, co_at, bot_callout_row if opponent else callout_row, bot_callout_col if opponent else callout_col, shake)
 	draw_set_transform(Vector2.ZERO)
 	var pad := maxf(3.0, roundf(_u * 0.6))
 	_graphs(next_left + pad, next_right - next_left - 2.0 * pad, bottom + 2, hist, Style.YELLOW if opponent else Style.TEXT)
@@ -1934,7 +1947,7 @@ func _draw() -> void:
 		_field = pf
 		_board_marks(pf, stats, false)
 		_fx[0].place(pf, shake)
-		_callout(pf, callout, callout_at, callout_row, shake)
+		_callout(pf, callout, callout_at, callout_row, callout_col, shake)
 		draw_set_transform(Vector2.ZERO)
 		var prog: String = ("%d pts" % stats.score) if stats.blitz else (("%d/%d" % [stats.progress, stats.goal]) if stats.goal > 0 else "%dL" % stats.lines)
 		var clock := _fmt_time(stats.goal * 1000 - stats.time_ms) if stats.blitz else _fmt_time(stats.time_ms)

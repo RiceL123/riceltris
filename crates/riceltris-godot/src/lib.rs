@@ -135,10 +135,12 @@ fn history_array(h: &[riceltris_core::Sample]) -> PackedFloat32Array {
 }
 
 /// Converts events to dictionaries. A clear also carries `row`, the board row its callout sits just above: the
-/// top cleared row, or the locked piece's top row when nothing cleared.
+/// top cleared row, or the locked piece's top row when nothing cleared; and `col`, the mean column of the
+/// locked piece's cells, so the callout can sit on the other side of the board.
 fn events_array(events: impl Iterator<Item = GameEvent>) -> VarArray {
     let mut out = VarArray::new();
     let mut row = None;
+    let mut col = None;
     for ev in events {
         let mut d = event_dict(&ev);
         match &ev {
@@ -148,10 +150,15 @@ fn events_array(events: impl Iterator<Item = GameEvent>) -> VarArray {
                 } else {
                     i.cleared.iter().map(|r| r.0).min()
                 };
+                col = (!i.cells.is_empty())
+                    .then(|| i.cells.iter().map(|c| c.0 as f32).sum::<f32>() / i.cells.len() as f32);
             }
             GameEvent::Clear(_) => {
                 if let Some(r) = row.take() {
                     d.set("row", r as i64);
+                }
+                if let Some(c) = col.take() {
+                    d.set("col", c);
                 }
             }
             _ => {}
