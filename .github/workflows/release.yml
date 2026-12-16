@@ -16,7 +16,6 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: riceltris-linux-x86_64 }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: riceltris-linux-aarch64 }
-          - { os: macos-latest, target: aarch64-apple-darwin x86_64-apple-darwin, asset: riceltris-macos-aarch64 riceltris-macos-x86_64, name: riceltris-macos, toolchain: "aarch64-apple-darwin,x86_64-apple-darwin" }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: riceltris-windows-x86_64.exe }
     runs-on: ${{ matrix.os }}
     steps:
@@ -91,6 +90,11 @@ jobs:
             mkdir -p target/release
             lipo -create target/aarch64-apple-darwin/release/libriceltris_godot.dylib \
               target/x86_64-apple-darwin/release/libriceltris_godot.dylib -output target/release/libriceltris_godot.dylib
+            mkdir -p cli
+            for t in aarch64 x86_64; do
+              cargo build --release --locked -p riceltris-tui --target "$t-apple-darwin"
+              cp "target/$t-apple-darwin/release/riceltris" "cli/riceltris-macos-$t"
+            done
           else
             cargo build --release --locked -p riceltris-godot
           fi
@@ -138,8 +142,17 @@ jobs:
           name: ${{ matrix.asset }}
           path: dist/${{ matrix.asset }}
 
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: riceltris-macos
+          path: cli/*
+
+  # A missing macOS build (GitHub often has no free Apple Silicon runner) must not hold back the
+  # other downloads; release-retry.yml re-runs it and this job then adds its files to the release.
   publish:
     needs: [build, gui]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -148,9 +161,10 @@ jobs:
           merge-multiple: true
 
       - name: Checksums
-        run: cd dist && chmod +x riceltris-linux-* riceltris-macos-* && sha256sum riceltris-* > SHA256SUMS && cat SHA256SUMS
+        run: cd dist && chmod +x riceltris-linux-* riceltris-macos-* 2>/dev/null; sha256sum riceltris-* > SHA256SUMS && cat SHA256SUMS
 
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
           generate_release_notes: true
+          overwrite_files: true
