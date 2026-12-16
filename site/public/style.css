@@ -275,14 +275,29 @@ h2::after { content: ""; flex: 1; height: 1px; background: var(--hair); }
 .stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--ink); background: var(--paper-3); }
 .stepper button { width: 32px; font: 600 16px/1 var(--mono); text-align: center; }
 .stepper button:hover { background: var(--ink); color: var(--yellow); }
-.stepper output {
-  min-width: 11ch;
+.stepper .num {
+  width: 11ch;
   padding: 5px 8px 4px;
   text-align: center;
   font: 600 14px var(--mono);
+  border: 0;
   border-left: 1px solid var(--hair);
-  border-right: 1px solid var(--hair);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
 }
+.stepper .num:focus { outline: 0; background: var(--paper); box-shadow: inset 0 -2px var(--yellow); }
+.stepper .slide { -webkit-appearance: none; appearance: none; width: 150px; margin: 0 10px; background: transparent; cursor: pointer; align-self: center; height: 22px; }
+.stepper .slide::-webkit-slider-runnable-track { height: 4px; background: var(--hair); }
+.stepper .slide::-moz-range-track { height: 4px; background: var(--hair); }
+.stepper .slide::-moz-range-progress { height: 4px; background: var(--ink); }
+.stepper .slide::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 18px; margin-top: -7px; background: var(--ink); border: 0; border-radius: 0; }
+.stepper .slide::-moz-range-thumb { width: 12px; height: 18px; background: var(--ink); border: 0; border-radius: 0; }
+.stepper .slide:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.stepper .slide:focus-visible::-webkit-slider-thumb, .stepper .slide.pinned::-webkit-slider-thumb { background: var(--yellow); box-shadow: 0 0 0 1px var(--ink); }
+.stepper .slide.pinned::-moz-range-thumb { background: var(--yellow); box-shadow: 0 0 0 1px var(--ink); }
+.stepper > button:first-child { border-right: 1px solid var(--hair); }
+.stepper > button:last-child { border-left: 1px solid var(--hair); }
 .stepper:focus-visible { outline-offset: 1px; }
 
 input[type=text] {

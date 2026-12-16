@@ -72,32 +72,100 @@ export function Head(props) {
 
 export function Stepper(props) {
   const [value, setValue] = createSignal(() => props.value);
+  const [draft, setDraft] = createSignal(null);
   const fmt = (v) => (props.fmt ? props.fmt(v) : String(v));
-  const nudge = (d) => {
-    let v = value();
-    if (props.ladder) {
-      let i = 0;
-      props.ladder.forEach((x, j) => { if (x <= v + 1e-6) i = j; });
-      v = props.ladder[Math.max(0, Math.min(props.ladder.length - 1, i + d))];
-    } else {
-      const step = props.step ?? 1;
-      v = Math.max(props.lo, Math.min(props.hi, Math.round((v + d * step) / step) * step));
-      v = Number(v.toFixed(4));
-    }
+  const min = () => props.min ?? props.lo ?? props.ladder?.[0] ?? -Infinity;
+  const max = () => props.max ?? Infinity;
+  const step = () => props.step ?? 1;
+  const commit = (v) => {
+    v = Math.max(min(), Math.min(max(), v));
+    v = Number(v.toFixed(4));
     setValue(v);
-    props.onChange(v);
+    if (v !== props.value) props.onChange(v);
   };
+  const rung = (v) => {
+    let i = 0;
+    props.ladder.forEach((x, j) => { if (x <= v + 1e-6) i = j; });
+    return i;
+  };
+  const nudge = (d) => {
+    const v = value();
+    if (props.ladder) {
+      commit(props.ladder[Math.max(0, Math.min(props.ladder.length - 1, rung(v) + d))]);
+    } else {
+      const s = step();
+      commit(Math.max(Math.min(props.lo, v), Math.min(v >= props.hi ? max() : props.hi, Math.round((v + d * s) / s) * s)));
+    }
+  };
+  const parse = (text) => {
+    const t = text.trim().toLowerCase().replace(/,/g, "");
+    for (const [word, v] of Object.entries(props.words ?? {})) if (t === word) return v;
+    const m = t.match(/^([-+]?\d*\.?\d+)\s*(?:(k|m)(?![a-z]))?/);
+    if (!m) return null;
+    const n = parseFloat(m[1]) * (m[2] === "k" ? 1e3 : m[2] === "m" ? 1e6 : 1);
+    return Number.isFinite(n) ? n : null;
+  };
+  const sliderMax = () => (props.ladder ? props.ladder.length - 1 : props.hi);
+  const sliderValue = () => {
+    const v = value();
+    if (props.ladder) return rung(v);
+    return Math.max(props.lo, Math.min(props.hi, v));
+  };
+  let field;
+  let typed = null;
   return (
     <span
       class="stepper"
-      tabindex="0"
       onKeyDown={(e) => {
-        if (e.key === "ArrowLeft") { nudge(-1); e.preventDefault(); }
-        if (e.key === "ArrowRight") { nudge(1); e.preventDefault(); }
+        if (e.target === field) return;
+        if (e.key === "ArrowLeft" || e.key === "ArrowDown") { nudge(-1); e.preventDefault(); }
+        if (e.key === "ArrowRight" || e.key === "ArrowUp") { nudge(1); e.preventDefault(); }
       }}
     >
       <button tabindex="-1" onClick={() => nudge(-1)} aria-label="less">−</button>
-      <output>{fmt(value())}</output>
+      <input
+        type="range"
+        aria-label={props.label}
+        min={props.ladder ? 0 : props.lo}
+        max={sliderMax()}
+        step={props.ladder ? 1 : step()}
+        value={sliderValue()}
+        class={{ slide: true, pinned: !props.ladder && value() > props.hi }}
+        onInput={(e) => {
+          const n = Number(e.currentTarget.value);
+          commit(props.ladder ? props.ladder[n] : n);
+        }}
+      />
+      <input
+        ref={field}
+        type="text"
+        class="num"
+        inputmode="decimal"
+        spellcheck={false}
+        aria-label={props.label}
+        value={draft() ?? fmt(value())}
+        onFocus={(e) => { typed = null; setDraft(fmt(value())); e.currentTarget.select(); }}
+        onInput={(e) => { typed = e.currentTarget.value; setDraft(typed); }}
+        onBlur={() => {
+          const n = typed === null ? null : parse(typed);
+          typed = null;
+          setDraft(null);
+          if (n !== null) commit(n);
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") { typed = null; e.currentTarget.blur(); }
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            const n = typed === null ? null : parse(typed);
+            typed = null;
+            if (n !== null) commit(n);
+            nudge(e.key === "ArrowUp" ? 1 : -1);
+            setDraft(null);
+          }
+        }}
+      />
       <button tabindex="-1" onClick={() => nudge(1)} aria-label="more">+</button>
     </span>
   );

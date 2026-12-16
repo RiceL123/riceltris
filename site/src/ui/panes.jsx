@@ -27,13 +27,13 @@ export function Handling(props) {
     <>
       <Box title="Handling">
         <Row label="DAS" hint="delay before auto-shift">
-          <Stepper value={settings.das} lo={0} hi={500} fmt={(v) => `${v} ms`} onChange={(v) => app.set("das", v)} />
+          <Stepper label="DAS" value={settings.das} lo={0} hi={500} max={5000} fmt={(v) => `${v} ms`} onChange={(v) => app.set("das", v)} />
         </Row>
         <Row label="ARR" hint="time per column while shifting">
-          <Stepper value={settings.arr} lo={0} hi={100} fmt={(v) => (v ? `${v} ms` : "instant")} onChange={(v) => app.set("arr", v)} />
+          <Stepper label="ARR" value={settings.arr} lo={0} hi={100} max={5000} words={{ instant: 0, inf: 0 }} fmt={(v) => (v ? `${v} ms` : "instant")} onChange={(v) => app.set("arr", v)} />
         </Row>
         <Row label="SDF" hint="soft drop speed">
-          <Stepper value={settings.sdf} ladder={SDF_STEPS} fmt={(v) => (v >= SDF_INSTANT ? "instant" : `${v}×`)} onChange={(v) => app.set("sdf", v)} />
+          <Stepper label="SDF" value={settings.sdf} ladder={SDF_STEPS} min={1} max={SDF_INSTANT} words={{ instant: SDF_INSTANT, inf: SDF_INSTANT, "∞": SDF_INSTANT }} fmt={(v) => (v >= SDF_INSTANT ? "instant" : `${v}×`)} onChange={(v) => app.set("sdf", v)} />
         </Row>
       </Box>
       <Box title="Piece order">
@@ -160,7 +160,7 @@ export function Controls(props) {
 export function ColdClear(props) {
   const app = props.app;
   const [params, setParams] = createSignal(JSON.parse(app.session.bot_params()));
-  const fmtFor = (key, step) => (key === "node_limit" ? (v) => (v <= 0 ? "1M (max)" : `${Math.floor(v / 1000)}k`) : (v) => (step < 1 ? Number(v).toFixed(step < 0.1 ? 2 : 1) : String(v)));
+  const fmtFor = (key, step) => (key === "node_limit" ? (v) => (v <= 0 ? "1M (max)" : `${+(v / 1000).toFixed(1)}k`) : (v) => (step < 1 ? Number(v).toFixed(step < 0.1 ? 2 : 1) : String(v)));
   return (
     <>
       <Box title="Pace">
@@ -168,10 +168,10 @@ export function ColdClear(props) {
           <Seg labels={["Turn-based", "Real-time"]} current={settings.bot_turn_based ? 0 : 1} onPick={(i) => app.set("bot_turn_based", i === 0)} />
         </Row>
         <Row label="Speed" hint="when real-time">
-          <Stepper value={settings.bot_pps} lo={0.2} hi={10} step={0.1} fmt={(v) => `${v.toFixed(1)} pps`} onChange={(v) => app.set("bot_pps", v)} />
+          <Stepper label="Speed" value={settings.bot_pps} lo={0.2} hi={10} max={100} step={0.1} fmt={(v) => `${v.toFixed(1)} pps`} onChange={(v) => app.set("bot_pps", v)} />
         </Row>
         <Row label="Think" hint="pause before each move">
-          <Stepper value={settings.bot_think} lo={0} hi={5000} step={50} fmt={(v) => `${v} ms`} onChange={(v) => app.set("bot_think", v)} />
+          <Stepper label="Think" value={settings.bot_think} lo={0} hi={5000} max={60000} step={50} fmt={(v) => `${v} ms`} onChange={(v) => app.set("bot_think", v)} />
         </Row>
       </Box>
       <Box title="Engine weights">
@@ -179,7 +179,7 @@ export function ColdClear(props) {
           {([key, label, lo, hi, step, hint]) => (
             <Row label={label} hint={hint}>
               <Stepper
-                value={params()[key]} lo={lo} hi={hi} step={step} ladder={key === "node_limit" ? NODE_LADDER : null} fmt={fmtFor(key, step)}
+                label={label} value={params()[key]} lo={lo} hi={hi} step={step} min={lo < 0 ? -1000 : 0} max={key === "node_limit" ? 1000000 : 1000} words={key === "node_limit" ? { max: 0, "1m (max)": 0 } : undefined} ladder={key === "node_limit" ? NODE_LADDER : null} fmt={fmtFor(key, step)}
                 onChange={(v) => {
                   app.session.set_bot_param(key, v);
                   app.update((s) => { s.bot_params[key] = v; });
@@ -210,7 +210,7 @@ export function Sound(props) {
   return (
     <Box title="Sound">
       <Row label="Volume">
-        <Stepper value={settings.volume} lo={0} hi={100} step={5} fmt={(v) => (v ? `${v}%` : "muted")}
+        <Stepper label="Volume" value={settings.volume} lo={0} hi={100} max={100} step={5} words={{ muted: 0, mute: 0 }} fmt={(v) => (v ? `${v}%` : "muted")}
           onChange={(v) => { app.set("volume", v); app.audio.unlock(); app.audio.setVolume(v); app.audio.play("rotate"); }} />
       </Row>
       <Row label="Voice" hint="built-in synthesized sounds">

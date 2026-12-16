@@ -16,8 +16,7 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: riceltris-linux-x86_64 }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: riceltris-linux-aarch64 }
-          - { os: macos-latest, target: aarch64-apple-darwin, asset: riceltris-macos-aarch64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, asset: riceltris-macos-x86_64 }
+          - { os: macos-latest, target: aarch64-apple-darwin x86_64-apple-darwin, asset: riceltris-macos-aarch64 riceltris-macos-x86_64, name: riceltris-macos, toolchain: "aarch64-apple-darwin,x86_64-apple-darwin" }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: riceltris-windows-x86_64.exe }
     runs-on: ${{ matrix.os }}
     steps:
@@ -34,11 +33,11 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.toolchain || matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name || matrix.target }}
 
       - if: contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
@@ -46,15 +45,20 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          cargo build --release --locked -p riceltris-tui --target ${{ matrix.target }}
-          ext=""; [[ "${{ matrix.target }}" == *windows* ]] && ext=".exe"
+          read -ra targets <<< "${{ matrix.target }}"
+          read -ra assets <<< "${{ matrix.asset }}"
           mkdir dist
-          cp "target/${{ matrix.target }}/release/riceltris$ext" "dist/${{ matrix.asset }}"
+          for i in "${!targets[@]}"; do
+            t=${targets[$i]}
+            cargo build --release --locked -p riceltris-tui --target "$t"
+            ext=""; [[ "$t" == *windows* ]] && ext=".exe"
+            cp "target/$t/release/riceltris$ext" "dist/${assets[$i]}"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: dist/${{ matrix.asset }}
+          name: ${{ matrix.name || matrix.asset }}
+          path: dist/*
 
   gui:
     strategy:
