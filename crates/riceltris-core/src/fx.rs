@@ -218,7 +218,7 @@ impl Fx {
                 for _ in 0..n {
                     let px = x as f32 + self.rand();
                     let py = *row as f32 + self.rand();
-                    let rgba = if self.rand() < 0.18 { WHITE } else { piece };
+                    let rgba = self.tint(piece);
                     self.spark(px, py, rgba, if quad { 1.6 } else { 1.0 }, now);
                 }
             }
@@ -240,7 +240,7 @@ impl Fx {
             let v = if mini { 6.0 + self.rand() * 4.0 } else { 10.0 + self.rand() * 8.0 };
             let life = LIFE_MS * (0.7 + self.rand() * 0.5);
             let size = 0.22 + self.rand() * 0.14;
-            let rgba = if self.rand() < 0.25 { WHITE } else { piece };
+            let rgba = self.tint(piece);
             self.push(Quad {
                 vx: a.cos() * v,
                 vy: a.sin() * v - 3.0,
@@ -252,6 +252,14 @@ impl Fx {
             }, now);
         }
         self.ring(cx, cy, if mini { 2.2 } else { 3.6 }, piece, now);
+    }
+
+    /// A particle colour from the skin colour: as is, hue-shifted, saturation-shifted, or both.
+    fn tint(&mut self, rgba: u32) -> u32 {
+        let pick = self.rand();
+        let hue = if (0.4..0.6).contains(&pick) || pick >= 0.8 { (self.rand() * 2.0 - 1.0).signum() * (10.0 + self.rand() * 18.0) } else { 0.0 };
+        let sat = if (0.6..0.8).contains(&pick) || pick >= 0.8 { (self.rand() * 2.0 - 1.0) * 0.35 } else { 0.0 };
+        if hue == 0.0 && sat == 0.0 { rgba } else { shift(rgba, hue, sat) }
     }
 
     fn spark(&mut self, x: f32, y: f32, rgba: u32, power: f32, now: f64) {
@@ -326,6 +334,42 @@ fn mean(it: impl Iterator<Item = f32>) -> f32 {
     if n == 0 { 0.0 } else { sum / n as f32 }
 }
 
+/// Rotates hue by `hue` degrees and scales saturation by `1 + sat`, keeping lightness and alpha.
+pub fn shift(rgba: u32, hue: f32, sat: f32) -> u32 {
+    let [r, g, b, a] = rgba.to_be_bytes().map(|v| v as f32 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    let (mut h, mut s) = (0.0, 0.0);
+    if d > 0.0 {
+        s = d / (1.0 - (2.0 * l - 1.0).abs());
+        h = 60.0
+            * if max == r {
+                ((g - b) / d).rem_euclid(6.0)
+            } else if max == g {
+                (b - r) / d + 2.0
+            } else {
+                (r - g) / d + 4.0
+            };
+    }
+    let h = (h + hue).rem_euclid(360.0);
+    let s = (s * (1.0 + sat)).clamp(0.0, 1.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let q = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u32;
+    (q(r) << 24) | (q(g) << 16) | (q(b) << 8) | (a * 255.0).round() as u32
+}
+
 fn alpha(rgba: u32, a: f32) -> u32 {
     (rgba & !0xff) | ((a * 255.0) as u32 & 0xff)
 }
@@ -357,15 +401,33 @@ mod tests {
     }
 
     #[test]
-    fn clear_pixels_take_the_placed_piece_colour() {
-        let mut fx = Fx::new(512, 9);
-        fx.set_palette(&[0, 0x1111_11ff, 0x2222_22ff, 0x3333_33ff, 0x4444_44ff, 0x5555_55ff, 0x6666_66ff, 0x7777_77ff, 0x8888_88ff]);
-        fx.react(&[GameEvent::Impact(impact(&[21])), GameEvent::Clear(ClearInfo { piece: PieceKind::L, ..clear(1, Spin::None) })], 0.0);
+    fn hue_and_saturation_shifts() {
+        assert_eq!(shift(0xff00_00ff, 120.0, 0.0), 0x00ff_00ff);
+        assert_eq!(shift(0xff00_00ff, 0.0, 0.0), 0xff00_00ff);
+        assert_eq!(shift(0xbf40_40ff, 0.0, -1.0), 0x8080_80ff);
+    }
+
+    #[test]
+    fn clear_pixels_are_the_placed_piece_colour_and_its_shifts() {
+        let orange = 0xf5a0_3cff;
+        let mut fx = Fx::new(2048, 9);
+        fx.set_palette(&[0, 0x50dc_e6ff, 0x5a6e_f0ff, orange, 0xf0d7_46ff, 0x6ed7_5aff, 0xb95a_dcff, 0xeb50_5fff, 0x7878_82ff]);
+        fx.react(&[GameEvent::Impact(impact(&[18, 19, 20, 21])), GameEvent::Clear(ClearInfo { piece: PieceKind::L, ..clear(4, Spin::None) })], 0.0);
         let (_, end) = fx.take_dirty().unwrap();
-        let piece = (PieceKind::L as usize * 0x11) as f32 / 255.0;
+        let [r, g, b, _] = orange.to_be_bytes().map(|v| v as f32 / 255.0);
+        let (mut same, mut other) = (0, 0);
         for q in fx.data()[..end * STRIDE].chunks(STRIDE) {
-            assert!(q[RGBA] == 1.0 || q[RGBA] == piece, "{}", q[RGBA]);
+            if q[W0] >= 2.0 || q[RGBA..RGBA + 3] == [1.0, 1.0, 1.0] {
+                continue;
+            }
+            if (q[RGBA] - r).abs() < 1e-3 && (q[RGBA + 1] - g).abs() < 1e-3 && (q[RGBA + 2] - b).abs() < 1e-3 {
+                same += 1;
+            } else {
+                other += 1;
+                assert!(q[RGBA] > q[RGBA + 2], "still a warm orange family: {:?}", &q[RGBA..]);
+            }
         }
+        assert!(same > 20 && other > 20, "{same} plain, {other} shifted");
     }
 
     #[test]
