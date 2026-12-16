@@ -1,5 +1,5 @@
 use crate::board::{BUFFER_HEIGHT, Board, EXPORT_HEIGHT, EXPORT_TOP, LEEWAY_ROWS, WIDTH, cell};
-use crate::events::{ClearInfo, GameEvent, SoundEvent, Spin};
+use crate::events::{ClearInfo, GameEvent, Impact, SoundEvent, Spin};
 use crate::finesse;
 use crate::input::{ActionEvent, Edge, GameAction, InputState};
 use crate::piece::{ActivePiece, PieceKind, kicks};
@@ -649,6 +649,12 @@ impl Game {
         let locked_out = piece.cells().all(|(_, y)| y < (BUFFER_HEIGHT - LEEWAY_ROWS) as i32);
 
         let full = self.board.full_rows();
+        let shown = |y: i32| y.checked_sub(EXPORT_TOP as i32).filter(|&v| v >= 0).map(|v| v as u8);
+        self.events.push(GameEvent::Impact(Impact {
+            kind: piece.kind,
+            cells: piece.cells().filter_map(|(x, y)| Some((x as u8, shown(y)?))).collect(),
+            cleared: full.iter().filter_map(|&y| Some((shown(y as i32)?, *self.board.row(y)))).collect(),
+        }));
         let garbage_rows = full.iter().filter(|&&y| self.board.row(y).contains(&cell::GARBAGE)).count() as u32;
         let bombs = full.iter().filter(|&&y| self.board.bomb(y).is_some()).count() as u32;
         let cleared = self.board.clear_full_rows();

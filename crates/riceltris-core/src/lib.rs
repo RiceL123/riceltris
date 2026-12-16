@@ -2,6 +2,7 @@ pub mod about;
 pub mod board;
 pub mod events;
 pub mod finesse;
+pub mod fx;
 pub mod game;
 pub mod input;
 pub mod maps;

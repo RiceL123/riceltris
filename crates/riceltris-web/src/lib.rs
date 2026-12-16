@@ -64,7 +64,7 @@ fn event_json(ev: &GameEvent) -> Value {
         GameEvent::FinesseFault { extra } => d["extra"] = json!(extra),
         GameEvent::Countdown(n) => d["count"] = json!(n),
         GameEvent::GarbageReceived { lines } => d["lines"] = json!(lines),
-        GameEvent::Started | GameEvent::Restarted | GameEvent::Finished | GameEvent::TopOut => {}
+        GameEvent::Started | GameEvent::Restarted | GameEvent::Finished | GameEvent::TopOut | GameEvent::Impact(_) => {}
     }
     if let Some(cue) = sfx::cue(ev) {
         d["cue"] = json!(cue.name);

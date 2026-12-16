@@ -1,0 +1,398 @@
+//! Line-clear, spin and damage effects, shared by every frontend.
+//!
+//! Effects are a fixed pool of quads whose motion is a closed-form function of time, so a renderer
+//! uploads each quad once when it spawns and draws the whole pool in one instanced call; nothing is
+//! simulated or allocated per frame. Positions and sizes are in board cells, with (0, 0) at the
+//! top-left of the exported board; times are milliseconds on the pool's own clock.
+
+use crate::board::WIDTH;
+use crate::events::{ClearInfo, GameEvent, Impact, Spin};
+use crate::rng::Rng;
+
+/// Floats per quad: x0 y0 vx vy ay t0 life fade w0 h0 dw dh r g b a.
+pub const STRIDE: usize = 16;
+pub const X0: usize = 0;
+pub const Y0: usize = 1;
+pub const VX: usize = 2;
+pub const VY: usize = 3;
+pub const AY: usize = 4;
+pub const T0: usize = 5;
+pub const LIFE: usize = 6;
+pub const FADE: usize = 7;
+pub const W0: usize = 8;
+pub const H0: usize = 9;
+pub const DW: usize = 10;
+pub const DH: usize = 11;
+pub const RGBA: usize = 12;
+
+const GRAVITY: f32 = 38.0;
+const LIFE_MS: f32 = 650.0;
+const SHAKE_MS: f64 = 240.0;
+const KICK_MS: f64 = 90.0;
+/// Shake amplitudes are tuned in pixels at this cell size and reported in cells.
+const SHAKE_CELL_PX: f32 = 32.0;
+const WHITE: u32 = 0xffff_ffff;
+/// The clock restarts once it passes this while idle, keeping f32 start times precise.
+const EPOCH_SPAN_MS: f64 = 600_000.0;
+
+#[derive(Clone, Copy, Debug)]
+struct Shake {
+    at: f64,
+    amp: f32,
+    kick: f32,
+}
+
+/// A quad pool for one board.
+pub struct Fx {
+    data: Vec<f32>,
+    capacity: usize,
+    head: usize,
+    epoch: f64,
+    alive_until: f64,
+    dirty: Option<(usize, usize)>,
+    written: usize,
+    palette: [u32; 16],
+    shake: Shake,
+    rng: Rng,
+    pending: Option<Impact>,
+    pub shake_on: bool,
+    pub effects_on: bool,
+    pub reduced: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Quad {
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    ay: f32,
+    life: f32,
+    fade: f32,
+    w: f32,
+    h: f32,
+    dw: f32,
+    dh: f32,
+    rgba: u32,
+}
+
+impl Quad {
+    fn square(x: f32, y: f32, size: f32, life: f32, rgba: u32) -> Self {
+        Self { x, y, vx: 0.0, vy: 0.0, ay: 0.0, life, fade: 0.0, w: size, h: size, dw: 0.0, dh: 0.0, rgba }
+    }
+}
+
+impl Fx {
+    pub fn new(capacity: usize, seed: u64) -> Self {
+        let capacity = capacity.max(64);
+        Self {
+            data: vec![0.0; capacity * STRIDE],
+            capacity,
+            head: 0,
+            epoch: 0.0,
+            alive_until: f64::NEG_INFINITY,
+            dirty: None,
+            written: 0,
+            palette: [WHITE; 16],
+            shake: Shake { at: f64::NEG_INFINITY, amp: 0.0, kick: 0.0 },
+            rng: Rng::new(seed),
+            pending: None,
+            shake_on: true,
+            effects_on: true,
+            reduced: false,
+        }
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// The pool, `capacity * STRIDE` floats, laid out as described by the field constants.
+    pub fn data(&self) -> &[f32] {
+        &self.data
+    }
+
+    /// Colours as 0xRRGGBBAA indexed by board cell code (1..=7 pieces, 8 garbage).
+    pub fn set_palette(&mut self, colors: &[u32]) {
+        for (slot, &c) in self.palette.iter_mut().zip(colors) {
+            *slot = c;
+        }
+    }
+
+    /// The pool clock for `now_ms`, the value a renderer compares against each quad's start time.
+    pub fn clock(&self, now_ms: f64) -> f32 {
+        (now_ms - self.epoch) as f32
+    }
+
+    pub fn alive(&self, now_ms: f64) -> bool {
+        now_ms < self.alive_until
+    }
+
+    pub fn shaking(&self, now_ms: f64) -> bool {
+        now_ms - self.shake.at < SHAKE_MS
+    }
+
+    pub fn busy(&self, now_ms: f64) -> bool {
+        self.alive(now_ms) || self.shaking(now_ms)
+    }
+
+    /// The board's shake offset in cells.
+    pub fn shake_offset(&self, now_ms: f64) -> (f32, f32) {
+        let t = now_ms - self.shake.at;
+        if !(0.0..SHAKE_MS).contains(&t) || self.shake.amp == 0.0 {
+            return (0.0, 0.0);
+        }
+        let k = (1.0 - t / SHAKE_MS) as f32;
+        let d = self.shake.amp * k * k;
+        let kick = self.shake.kick * (1.0 - t / KICK_MS).max(0.0) as f32;
+        let t = t as f32;
+        ((t * 0.21).sin() * d / SHAKE_CELL_PX, ((t * 0.17).cos() * d * 0.6 + kick) / SHAKE_CELL_PX)
+    }
+
+    /// Quads written since the last call, as `(first, end)`. When `end <= first` the range wraps
+    /// past the end of the pool; `(0, capacity)` means everything.
+    pub fn take_dirty(&mut self) -> Option<(usize, usize)> {
+        let written = std::mem::take(&mut self.written);
+        self.dirty.take().map(|d| if written >= self.capacity { (0, self.capacity) } else { d })
+    }
+
+    pub fn clear(&mut self) {
+        self.alive_until = f64::NEG_INFINITY;
+        self.shake.at = f64::NEG_INFINITY;
+        self.pending = None;
+    }
+
+    /// Spawns effects for a batch of game events.
+    pub fn react(&mut self, events: &[GameEvent], now_ms: f64) {
+        for ev in events {
+            match ev {
+                GameEvent::Impact(i) => self.pending = Some(i.clone()),
+                GameEvent::Clear(c) => {
+                    let impact = self.pending.take();
+                    self.clear_burst(c, impact.as_ref(), now_ms);
+                }
+                GameEvent::GarbageReceived { lines } => self.hit(*lines, now_ms),
+                GameEvent::Started | GameEvent::Restarted => self.clear(),
+                _ => {}
+            }
+        }
+    }
+
+    fn hit(&mut self, lines: u32, now: f64) {
+        if !self.shake_on || self.reduced || lines == 0 {
+            return;
+        }
+        let amp = (1.5 + lines as f32 * 0.8).min(7.0);
+        if self.shaking(now) && now - self.shake.at < 120.0 && self.shake.amp >= amp {
+            return;
+        }
+        self.shake = Shake { at: now, amp, kick: -amp * 0.6 };
+    }
+
+    fn rand(&mut self) -> f32 {
+        (self.rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    fn clear_burst(&mut self, c: &ClearInfo, impact: Option<&Impact>, now: f64) {
+        let lines = c.lines as usize;
+        let spin = c.spin != Spin::None;
+        let mini = c.spin == Spin::Mini;
+        let quad = lines >= 4;
+        let amp = [0.0, 2.0, 3.0, 5.0, 8.0][lines.min(4)]
+            + if spin { if mini { 1.0 } else { 2.0 } } else { 0.0 }
+            + if c.all_clear { 4.0 } else { 0.0 }
+            + (c.combo.max(0) / 3).min(3) as f32;
+        if self.shake_on && !self.reduced && amp > 0.0 {
+            let kick = if quad || c.all_clear { amp * 0.8 } else { 0.0 };
+            self.shake = Shake { at: now, amp, kick };
+        }
+        if !self.effects_on {
+            return;
+        }
+        let density = if self.reduced { 0.35 } else { 1.0 };
+        let piece = self.palette[c.piece as usize & 15];
+        let Some(impact) = impact else { return };
+        for (row, cells) in &impact.cleared {
+            for (x, &cell) in cells.iter().enumerate() {
+                let color = match cell & 0x0f {
+                    0 => WHITE,
+                    k => self.palette[k as usize],
+                };
+                let n = ((if quad { 4.0 } else { 2.0 }) * density + self.rand()).round() as usize;
+                for _ in 0..n {
+                    let px = x as f32 + self.rand();
+                    let py = *row as f32 + self.rand();
+                    let rgba = if self.rand() < 0.18 { WHITE } else { color };
+                    self.spark(px, py, rgba, if quad { 1.6 } else { 1.0 }, now);
+                }
+            }
+            if quad {
+                self.band(*row as f32, piece, now);
+            }
+        }
+        if !spin {
+            return;
+        }
+        let (cx, cy) = match (impact.cells.is_empty(), impact.cleared.is_empty()) {
+            (true, true) => return,
+            (true, false) => (WIDTH as f32 / 2.0, mean(impact.cleared.iter().map(|r| r.0 as f32)) + 0.5),
+            (false, _) => (mean(impact.cells.iter().map(|c| c.0 as f32)) + 0.5, mean(impact.cells.iter().map(|c| c.1 as f32)) + 0.5),
+        };
+        let n = ((if mini { 14.0 } else { 30.0 }) * density) as usize;
+        for k in 0..n {
+            let a = k as f32 / n as f32 * std::f32::consts::TAU + self.rand() * 0.4;
+            let v = if mini { 6.0 + self.rand() * 4.0 } else { 10.0 + self.rand() * 8.0 };
+            let life = LIFE_MS * (0.7 + self.rand() * 0.5);
+            let size = 0.22 + self.rand() * 0.14;
+            let rgba = if self.rand() < 0.25 { WHITE } else { piece };
+            self.push(Quad {
+                vx: a.cos() * v,
+                vy: a.sin() * v - 3.0,
+                ay: GRAVITY * 0.35,
+                fade: 0.7,
+                dw: -size * 0.5 / (life / 1000.0),
+                dh: -size * 0.5 / (life / 1000.0),
+                ..Quad::square(cx, cy, size, life, rgba)
+            }, now);
+        }
+        self.ring(cx, cy, if mini { 2.2 } else { 3.6 }, piece, now);
+    }
+
+    fn spark(&mut self, x: f32, y: f32, rgba: u32, power: f32, now: f64) {
+        let side = if self.rand() < 0.5 { -1.0 } else { 1.0 };
+        let life = LIFE_MS * (0.6 + self.rand() * 0.6);
+        let size = 0.2 + self.rand() * 0.15;
+        let vx = side * (2.0 + self.rand() * 9.0) * power;
+        let vy = -(3.0 + self.rand() * 9.0) * power;
+        let shrink = -size * 0.5 / (life / 1000.0);
+        self.push(Quad { vx, vy, ay: GRAVITY, fade: 0.7, dw: shrink, dh: shrink, ..Quad::square(x, y, size, life, rgba) }, now);
+    }
+
+    fn band(&mut self, row: f32, color: u32, now: f64) {
+        let w = WIDTH as f32;
+        let cy = row + 0.5;
+        let (dw, dh) = (1.0 / 0.42, 0.5 / 0.42);
+        self.push(Quad { w, h: 1.0, dw, dh, ..Quad::square(w / 2.0, cy, 1.0, 105.0, alpha(WHITE, 0.85)) }, now);
+        self.push(Quad { w, h: 1.0, dw, dh, ..Quad::square(w / 2.0, cy, 1.0, 420.0, alpha(color, 0.85)) }, now);
+        let dir = if self.rand() < 0.5 { 1.0 } else { -1.0 };
+        let span = w * 1.4 + 2.5;
+        let start = if dir > 0.0 { -1.25 } else { w + 1.25 };
+        self.push(Quad { vx: dir * span / 0.42, w: 2.5, h: 0.18, ..Quad::square(start, row + 0.49, 1.0, 420.0, WHITE) }, now);
+    }
+
+    fn ring(&mut self, cx: f32, cy: f32, size: f32, color: u32, now: f64) {
+        let life = 520.0;
+        let secs = life / 1000.0;
+        let h0 = 0.6;
+        let hv = size / secs;
+        let lw = 0.2;
+        let dl = -lw / secs;
+        for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
+            let horizontal = dx == 0.0;
+            let (w, h, dw, dh) = if horizontal { (h0 * 2.0 + lw, lw, hv * 2.0, dl) } else { (lw, h0 * 2.0 + lw, dl, hv * 2.0) };
+            self.push(Quad { vx: dx * hv, vy: dy * hv, w, h, dw, dh, ..Quad::square(cx + dx * h0, cy + dy * h0, 1.0, life, color) }, now);
+        }
+        let s = 0.26;
+        for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            for j in 0..3 {
+                let q = h0 * 1.35 - j as f32 * s * 1.2;
+                let v = hv * 1.35;
+                self.push(Quad { vx: dx * v, vy: dy * v, ..Quad::square(cx + dx * q, cy + dy * q, s, life, WHITE) }, now);
+            }
+        }
+    }
+
+    fn push(&mut self, q: Quad, now: f64) {
+        if !self.alive(now) && now - self.epoch > EPOCH_SPAN_MS {
+            for q in self.data.chunks_exact_mut(STRIDE) {
+                q[LIFE] = 0.0;
+            }
+            self.epoch = now;
+            self.dirty = Some((0, self.capacity));
+            self.written = self.capacity;
+        }
+        let i = self.head;
+        self.head = (self.head + 1) % self.capacity;
+        let d = &mut self.data[i * STRIDE..(i + 1) * STRIDE];
+        let [r, g, b, a] = q.rgba.to_be_bytes().map(|v| v as f32 / 255.0);
+        d.copy_from_slice(&[q.x, q.y, q.vx, q.vy, q.ay, (now - self.epoch) as f32, q.life, q.fade, q.w, q.h, q.dw, q.dh, r, g, b, a]);
+        self.alive_until = self.alive_until.max(now + q.life as f64);
+        self.written += 1;
+        self.dirty = Some(match self.dirty {
+            None => (i, i + 1),
+            Some((first, _)) => (first, i + 1),
+        });
+    }
+}
+
+fn mean(it: impl Iterator<Item = f32>) -> f32 {
+    let (sum, n) = it.fold((0.0, 0), |(s, n), v| (s + v, n + 1));
+    if n == 0 { 0.0 } else { sum / n as f32 }
+}
+
+fn alpha(rgba: u32, a: f32) -> u32 {
+    (rgba & !0xff) | ((a * 255.0) as u32 & 0xff)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::piece::PieceKind;
+
+    fn clear(lines: u8, spin: Spin) -> ClearInfo {
+        ClearInfo { piece: PieceKind::T, lines, spin, b2b: 0, b2b_bonus: false, combo: 0, attack: 0, all_clear: false, bombs: 0 }
+    }
+
+    fn impact(rows: &[u8]) -> Impact {
+        Impact { kind: PieceKind::T, cells: vec![(4, 20), (5, 20), (6, 20), (5, 19)], cleared: rows.iter().map(|&r| (r, [1; WIDTH])).collect() }
+    }
+
+    #[test]
+    fn quad_bursts_shake_and_expire() {
+        let mut fx = Fx::new(2048, 1);
+        fx.react(&[GameEvent::Impact(impact(&[18, 19, 20, 21])), GameEvent::Clear(clear(4, Spin::None))], 1000.0);
+        let (first, end) = fx.take_dirty().unwrap();
+        assert_eq!(first, 0);
+        assert!(end > 150, "{end} quads");
+        assert!(fx.shaking(1100.0) && fx.shake_offset(1001.0) != (0.0, 0.0));
+        assert!(fx.alive(1400.0));
+        assert!(!fx.busy(3000.0));
+        assert_eq!(fx.shake_offset(3000.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn settings_switch_parts_off() {
+        let mut fx = Fx::new(256, 1);
+        fx.effects_on = false;
+        fx.react(&[GameEvent::Impact(impact(&[21])), GameEvent::Clear(clear(1, Spin::Full))], 0.0);
+        assert!(fx.take_dirty().is_none());
+        assert!(fx.shaking(10.0));
+        fx.shake_on = false;
+        fx.react(&[GameEvent::GarbageReceived { lines: 4 }], 1000.0);
+        assert!(!fx.shaking(1010.0));
+    }
+
+    #[test]
+    fn spins_without_lines_burst_at_the_piece() {
+        let mut fx = Fx::new(256, 3);
+        fx.react(&[GameEvent::Impact(impact(&[])), GameEvent::Clear(clear(0, Spin::Full))], 0.0);
+        let (_, end) = fx.take_dirty().unwrap();
+        assert!(end >= 30);
+        let d = fx.data();
+        assert_eq!((d[X0], d[Y0]), (5.5, 20.25));
+    }
+
+    #[test]
+    fn a_full_pool_overwrites_the_oldest() {
+        let mut fx = Fx::new(64, 1);
+        for k in 0..10 {
+            fx.react(&[GameEvent::Impact(impact(&[18, 19, 20, 21])), GameEvent::Clear(clear(4, Spin::None))], k as f64);
+        }
+        assert_eq!(fx.data().len(), 64 * STRIDE);
+        assert_eq!(fx.take_dirty(), Some((0, 64)));
+        fx.react(&[GameEvent::Impact(impact(&[])), GameEvent::Clear(clear(0, Spin::Mini))], 20.0);
+        let (first, end) = fx.take_dirty().unwrap();
+        assert_ne!(first, 0);
+        assert!(end < first || end - first < 64);
+    }
+}

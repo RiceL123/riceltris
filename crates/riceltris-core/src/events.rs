@@ -46,6 +46,15 @@ pub enum Spin {
     Full,
 }
 
+/// Where a piece locked and what the rows it filled looked like, for visual effects.
+/// Rows and cells use exported board coordinates; cells above the exported area are left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Impact {
+    pub kind: PieceKind,
+    pub cells: Vec<(u8, u8)>,
+    pub cleared: Vec<(u8, [u8; crate::board::WIDTH])>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClearInfo {
     pub piece: PieceKind,
@@ -91,6 +100,7 @@ pub enum GameEvent {
     PieceSpawned { kind: PieceKind },
     PieceLocked { kind: PieceKind },
     LinesCleared { rows: Vec<u8> },
+    Impact(Impact),
     Clear(ClearInfo),
     FinesseFault { extra: u32 },
     Countdown(u32),
@@ -108,6 +118,7 @@ impl GameEvent {
             GameEvent::PieceSpawned { .. } => "piece_spawned",
             GameEvent::PieceLocked { .. } => "piece_locked",
             GameEvent::LinesCleared { .. } => "lines_cleared",
+            GameEvent::Impact(_) => "impact",
             GameEvent::Clear(_) => "clear",
             GameEvent::FinesseFault { .. } => "finesse_fault",
             GameEvent::Countdown(_) => "countdown",

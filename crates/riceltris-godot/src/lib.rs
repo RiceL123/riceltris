@@ -159,7 +159,7 @@ fn event_dict(ev: &GameEvent) -> VarDictionary {
         GameEvent::FinesseFault { extra } => d.set("extra", *extra as i64),
         GameEvent::Countdown(n) => d.set("count", *n as i64),
         GameEvent::GarbageReceived { lines } => d.set("lines", *lines as i64),
-        GameEvent::Started | GameEvent::Restarted | GameEvent::Finished | GameEvent::TopOut => {}
+        GameEvent::Started | GameEvent::Restarted | GameEvent::Finished | GameEvent::TopOut | GameEvent::Impact(_) => {}
     }
     if let Some(cue) = riceltris_core::sfx::cue(ev) {
         d.set("cue", cue.name);
