@@ -203,6 +203,7 @@ export function Home(props) {
       const t = target();
       if (t.classList.contains("tile")) setViewing(Number(t.dataset.tile));
       else if (t !== frame) setViewing(null);
+      if (t.classList.contains("card") && t === hovered) select(Number(t.dataset.mode));
       const sr = stage.getBoundingClientRect();
       const k = root.classList.contains("fitted") ? sr.width / 1600 : 1;
       const r = t.getBoundingClientRect();

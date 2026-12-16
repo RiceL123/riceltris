@@ -1,3 +1,4 @@
+import { BoardFx } from "./fx.js";
 import { BOMB, drawBlock, drawBomb, drawPiece } from "./blocks.js";
 
 const C = {
@@ -10,10 +11,9 @@ const MONO = '"JetBrains Mono", monospace';
 const FLASH_MS = 150;
 const CALLOUT_MS = 1600;
 const IDLE_REDRAW_MS = 100;
-const SPARK = "▁▂▃▄▅▆▇█";
 const SIDE = 12;
-const BOARD_COL = SIDE + 1;
-const NEXT_COL = BOARD_COL + 23;
+const BOARD_COL = SIDE - 1;
+const NEXT_COL = BOARD_COL + 20.75;
 const PANEL = NEXT_COL + SIDE;
 const GAP = 3;
 const PIECE = 0.8;
@@ -33,20 +33,6 @@ export function fmtTime(ms) {
   return `${Math.floor(t / 60000)}:${String(Math.floor(t / 1000) % 60).padStart(2, "0")}.${String(t % 1000).padStart(3, "0")}`;
 }
 
-function spark(hist, idx, width, top) {
-  if (hist.length < 3) return " ".repeat(width);
-  const n = hist.length / 3;
-  let out = "";
-  let max = top;
-  for (let i = 0; i < n; i++) max = Math.max(max, hist[i * 3 + idx]);
-  for (let c = 0; c < width; c++) {
-    const i = Math.min(n - 1, Math.floor(((c + 1) * n) / width) - 1);
-    if (i < 0) { out += " "; continue; }
-    const v = hist[i * 3 + idx] / max;
-    out += SPARK[Math.max(0, Math.min(7, Math.round(v * 7)))];
-  }
-  return out;
-}
 
 export class GameScreen {
   constructor(app, canvas) {
@@ -56,6 +42,7 @@ export class GameScreen {
     this.dirty = true;
     this.drawnAt = 0;
     this.flashes = [];
+    this.fx = new BoardFx();
     this.callout = { lines: [], at: -1e9 };
     this.finesseAt = -1e9;
     this.goAt = -1e9;
@@ -103,16 +90,21 @@ export class GameScreen {
     const app = this.app;
     const feed = app.feed;
     const heard = new Set();
+    const fxOpts = { shake: app.settings.shake !== false, effects: app.settings.effects !== false };
+    const colors = app.skin.colors;
+    let cleared = [];
+    let clearEv = null;
     for (const ev of feed.events()) {
       if (ev.cue && !heard.has(ev.cue + ev.variant)) {
         heard.add(ev.cue + ev.variant);
         app.audio.play(ev.cue, ev.variant);
       }
       switch (ev.type) {
-        case "clear": this.callout = { lines: this.callouts(ev), at: now }; break;
+        case "clear": this.callout = { lines: this.callouts(ev), at: now }; clearEv = ev; break;
+        case "garbage_received": this.fx.hit(ev.lines, fxOpts, now); break;
         case "finesse_fault": this.finesseAt = now; break;
-        case "lines_cleared": this.flashes.push([ev.rows, now]); break;
-        case "started": this.callout = { lines: [], at: -1e9 }; this.goAt = now; break;
+        case "lines_cleared": this.flashes.push([ev.rows, now]); cleared = ev.rows; break;
+        case "started": this.callout = { lines: [], at: -1e9 }; this.goAt = now; this.fx = new BoardFx(); break;
         case "finished": case "top_out": app.roundOver(); break;
       }
       this.dirty = true;
@@ -121,13 +113,18 @@ export class GameScreen {
     const seen = new Set();
     for (const o of opps) {
       seen.add(o.id);
-      const st = (this.opp[o.id] ??= { board: new Uint8Array(), flashes: [], callout: { lines: [], at: -1e9 } });
+      const st = (this.opp[o.id] ??= { board: new Uint8Array(), flashes: [], callout: { lines: [], at: -1e9 }, fx: new BoardFx() });
+      let oRows = [];
+      let oClear = null;
       for (const ev of o.events()) {
-        if (ev.type === "clear") st.callout = { lines: this.callouts(ev), at: now };
-        if (ev.type === "lines_cleared") st.flashes.push([ev.rows, now]);
+        if (ev.type === "clear") { st.callout = { lines: this.callouts(ev), at: now }; oClear = ev; }
+        if (ev.type === "lines_cleared") { st.flashes.push([ev.rows, now]); oRows = ev.rows; }
+        if (ev.type === "garbage_received") st.fx.hit(ev.lines, fxOpts, now);
+        if (ev.type === "started") st.fx = new BoardFx();
         this.dirty = true;
       }
       const b = o.board();
+      if (oClear) st.fx.burst(oClear, oRows, st.board, b, this.W, colors, fxOpts, now);
       if (!sameBytes(b, st.board)) { st.board = b; this.dirty = true; }
       st.flashes = st.flashes.filter((f) => now - f[1] < FLASH_MS);
       st.info = o;
@@ -136,6 +133,7 @@ export class GameScreen {
     if (opps.length !== this.oppCount) { this.oppCount = opps.length; this.dirty = true; }
     this.opps = opps;
     const board = feed.board();
+    if (clearEv) this.fx.burst(clearEv, cleared, this.board, board, this.W, colors, fxOpts, now);
     if (!sameBytes(board, this.board)) { this.board = board; this.dirty = true; }
     this.flashes = this.flashes.filter((f) => now - f[1] < FLASH_MS);
     const due = now - this.drawnAt >= IDLE_REDRAW_MS;
@@ -147,7 +145,8 @@ export class GameScreen {
     this.wasDanger = this.stats.danger;
     const animating = this.flashes.length || opps.some((o) => this.opp[o.id].flashes.length || now - this.opp[o.id].callout.at < CALLOUT_MS)
       || now - this.callout.at < CALLOUT_MS || now - this.goAt < 600 || now - this.finesseAt < CALLOUT_MS
-      || this.stats.state === "countdown" || feed.inReplay() || app.touchHeld() || this.stats.danger;
+      || this.stats.state === "countdown" || feed.inReplay() || app.touchHeld() || this.stats.danger
+      || this.fx.busy || this.fx.shaking(now) || opps.some((o) => this.opp[o.id].fx.busy || this.opp[o.id].fx.shaking(now) || o.stats?.danger);
     if (this.dirty || animating) {
       this.history = feed.history();
       this.oppHistory = opps.length === 1 ? opps[0].history() : new Float32Array();
@@ -288,29 +287,40 @@ export class GameScreen {
   }
 
   player(base, s, view, now, o) {
+    const fx = o ? this.opp[o.id].fx : this.fx;
+    const [sx, sy] = fx.offset(now);
+    this.ctx.save();
+    this.ctx.translate(sx, sy);
     this.holdBox(base, 1, SIDE, s);
     this.calloutText(base, 6.5, SIDE, view.callout, now);
     const field = this.boardAt(base + BOARD_COL, 0, view.board, view.flashes, s, now, o?.name);
     if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
     if (!o) this.mine = field;
-    if (!o && s.danger) this.danger(field, now);
-    this.meter(base + BOARD_COL - 1, s.pending, field);
+    if (s.danger && s.state === "playing") this.danger(field, now);
+    this.meter(s.pending, field);
     const next = this.nextBox(base + NEXT_COL, 1, SIDE, o ? (s.next ?? []).slice(0, 5) : s.next);
-    this.graphs(base + NEXT_COL, next + 2, SIDE, view.history, o ? C.accent : C.text);
+    fx.draw(this.ctx, field, this.above, this.W, now);
+    this.ctx.restore();
+    this.graphs(base + NEXT_COL + 1, next + 2, SIDE - 1, view.history, o ? C.accent : C.text);
     this.statsBlock(base, o ? this.oppLines(s, o) : this.myLines(s), !o);
     return field;
   }
 
   renderPortrait(now, s) {
     const bcol = 9;
-    this.holdBox(0, 1, 9, s);
-    this.nextBox(31, 1, 9, s.next.slice(0, 4));
+    const [sx, sy] = this.fx.offset(now);
+    this.ctx.save();
+    this.ctx.translate(sx, sy);
+    this.holdBox(1, 1, 9, s);
+    this.nextBox(30.25, 1, 9, s.next.slice(0, 4));
     const field = this.boardAt(bcol, 0, this.board, this.flashes, s, now);
     this.mine = field;
     if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
     if (s.danger) this.danger(field, now);
-    this.meter(bcol - 1, s.pending, field);
-    this.calloutText(0, 6.5, 9, this.callout, now);
+    this.meter(s.pending, field);
+    this.fx.draw(this.ctx, field, this.above, this.W, now);
+    this.ctx.restore();
+    this.calloutText(1, 6.5, 9, this.callout, now);
     this.statsArea = { col: 0, row: 24, w: 40, h: 1.8, portrait: true };
     this.portraitLine(s);
     this.overlays(field, s, now, false);
@@ -410,6 +420,7 @@ export class GameScreen {
     const teamMark = o.team !== undefined && this.app.net.info?.mode?.kind === "teams" ? `T${o.team + 1} ` : "";
     this.tag(x0 - 2, y0 + above * cell - ch * 0.45, `${teamMark}${o.name}`.slice(0, W).toUpperCase(), dead ? C.bad : C.accent, C.ink);
     if (dead) this.text(col + 1 + W / 2, row + hRows / 2 + 0.5, "K.O.", C.bad, { align: "center", bold: true, display: true, scale: 1.4 });
+    else if (o.stats.danger) this.danger({ x: x0, y: y0 + above * cell, cell, h: H - above }, now, true);
     if (o.stats.pending) {
       const h = Math.min(o.stats.pending * cell, (H - above) * cell);
       ctx.fillStyle = C.bad;
@@ -417,12 +428,12 @@ export class GameScreen {
     }
   }
 
-  meter(col, pending, f) {
+  meter(pending, f) {
     if (!pending) return;
-    const { cw, ox } = this.L;
+    const { cw } = this.L;
     const h = Math.min(pending * f.cell, f.h * f.cell);
     this.ctx.fillStyle = C.bad;
-    this.ctx.fillRect(ox + col * cw + cw * 0.25, f.y + f.h * f.cell - h, cw * 0.5, h);
+    this.ctx.fillRect(f.x - 2 - cw * 0.4, f.y + f.h * f.cell - h, cw * 0.32, h);
   }
 
   calloutText(col, row, w, c, now) {
@@ -453,7 +464,7 @@ export class GameScreen {
     this.tag(f.x + w + this.L.cw * 0.6, y, `${left}`, C.accent, C.ink);
   }
 
-  danger(f, now) {
+  danger(f, now, small = false) {
     const ctx = this.ctx;
     const k = 0.5 + 0.5 * Math.sin(now / 110);
     const w = f.cell * this.W;
@@ -464,7 +475,7 @@ export class GameScreen {
     ctx.lineWidth = Math.max(2, this.L.cw * 0.35);
     ctx.strokeRect(f.x - ctx.lineWidth / 2, f.y - ctx.lineWidth / 2, w + ctx.lineWidth, h + ctx.lineWidth);
     ctx.lineWidth = 1;
-    this.tag(f.x + w / 2, f.y + f.cell * 1.2, "DANGER", C.bad, C.ink, "center");
+    if (!small) this.tag(f.x + w / 2, f.y + f.cell * 1.2, "DANGER", C.bad, C.ink, "center");
   }
 
   overlay(col, row, now, replayed) {
@@ -531,16 +542,66 @@ export class GameScreen {
     if (mine) this.statsArea = { col, row: r0, w: SIDE + 1, h: lines.length, portrait: false };
     lines.forEach(([k, v, color], i) => {
       this.text(col, r0 + i, k, C.dim, { display: true, scale: 0.85 });
-      this.text(col + SIDE, r0 + i, v, color, { align: "right", bold: true });
+      this.text(col + SIDE - 0.5, r0 + i, v, color, { align: "right", bold: true });
     });
   }
 
   graphs(col, row, w, hist, color) {
     const cur = (idx) => (hist.length >= 3 ? hist[hist.length - 3 + idx] : 0);
     this.text(col, row, `PPS ${cur(1).toFixed(2)}`, C.dim, { display: true, scale: 0.85 });
-    this.text(col, row + 1, spark(hist, 1, w, 1), color);
-    this.text(col, row + 2.5, `APM ${cur(2).toFixed(0)}`, C.dim, { display: true, scale: 0.85 });
-    this.text(col, row + 3.5, spark(hist, 2, w, 10), color);
+    this.chart(col, row + 0.55, w, 1.7, hist, 1, 1, color);
+    this.text(col, row + 2.75, `APM ${cur(2).toFixed(0)}`, C.dim, { display: true, scale: 0.85 });
+    this.chart(col, row + 3.3, w, 1.7, hist, 2, 10, color);
+  }
+
+  chart(col, row, w, h, hist, idx, floor, color) {
+    const { cw, ch, ox, oy } = this.L;
+    const ctx = this.ctx;
+    const x0 = Math.round(ox + col * cw);
+    const y0 = Math.round(oy + row * ch);
+    const W = Math.round((w - 0.5) * cw);
+    const H = Math.round(h * ch);
+    ctx.fillStyle = C.faint;
+    for (let k = 0; k <= 2; k++) ctx.fillRect(x0, Math.round(y0 + (H * k) / 2), W, 1);
+    const n = hist.length / 3;
+    if (n < 2) return;
+    let max = floor;
+    for (let i = 0; i < n; i++) max = Math.max(max, hist[i * 3 + idx]);
+    max *= 1.1;
+    const pts = [];
+    for (let px = 0; px <= W; px++) {
+      const lo = Math.max(0, Math.floor(((px - 0.5) / W) * (n - 1)));
+      const hi = Math.min(n - 1, Math.max(lo, Math.round(((px + 0.5) / W) * (n - 1))));
+      let v;
+      if (hi - lo > 1) {
+        let sum = 0;
+        for (let j = lo; j <= hi; j++) sum += hist[j * 3 + idx];
+        v = sum / (hi - lo + 1);
+      } else {
+        const f = (px / W) * (n - 1);
+        const i = Math.min(n - 2, Math.floor(f));
+        v = hist[i * 3 + idx] + (hist[(i + 1) * 3 + idx] - hist[i * 3 + idx]) * (f - i);
+      }
+      pts.push([x0 + px, y0 + H - (v / max) * H]);
+    }
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 + H);
+    for (const [x, y] of pts) ctx.lineTo(x, y);
+    ctx.lineTo(x0 + W, y0 + H);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    const [lx, ly] = pts[pts.length - 1];
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(lx) - 2, Math.round(ly) - 2, 4, 4);
   }
 
   center(f, row, s, color, scale = 1, mono = false) {

@@ -56,10 +56,10 @@ pub struct Sample {
     pub apm: f64,
 }
 
-pub const PPS_WINDOW_MS: f64 = 5_000.0;
-pub const APM_WINDOW_MS: f64 = 10_000.0;
-const SAMPLE_MS: f64 = 500.0;
-const MAX_SAMPLES: usize = 600;
+pub const PPS_WINDOW_MS: f64 = 3_000.0;
+pub const APM_WINDOW_MS: f64 = 6_000.0;
+const SAMPLE_MS: f64 = 200.0;
+const MAX_SAMPLES: usize = 1500;
 
 #[derive(Clone, Debug)]
 pub struct History {

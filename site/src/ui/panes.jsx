@@ -282,6 +282,15 @@ export function Skins(props) {
   onSettled(() => { load(); });
   let skinInput;
   return (
+    <>
+    <Box title="Effects">
+      <Row label="Board shake" hint="on clears, spins and incoming garbage">
+        <Seg labels={["Off", "On"]} current={settings.shake ? 1 : 0} onPick={(i) => app.set("shake", i === 1)} />
+      </Row>
+      <Row label="Clear effects" hint="pixel bursts on clears and spins">
+        <Seg labels={["Off", "On"]} current={settings.effects ? 1 : 0} onPick={(i) => app.set("effects", i === 1)} />
+      </Row>
+    </Box>
     <Box title="Skin">
       <div class="skins">
         <For each={choices()} keyed={(c) => c.id}>
@@ -301,6 +310,7 @@ export function Skins(props) {
         <span class="muted" style="font-size:13px">Jstris (9:1) or TETR.IO legacy (372×30) strips</span>
       </div>
     </Box>
+    </>
   );
 }
 
