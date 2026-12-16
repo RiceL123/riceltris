@@ -131,9 +131,9 @@ export class GameScreen {
         app.audio.play(ev.cue, ev.variant);
       }
       switch (ev.type) {
-        case "impact": this.impactTop = ev.top; break;
+        case "impact": this.impactTop = ev.top; this.impactCol = ev.col; break;
         case "clear":
-          this.callout = { lines: this.callouts(ev), at: now, row: this.impactTop ?? 12 };
+          this.callout = { lines: this.callouts(ev), at: now, row: this.impactTop ?? 12, col: this.impactCol };
           if (ev.attack > 0 && opps.length === 1) this.shoot("me", this.fx, `o${opps[0].id}`, this.oppState(opps[0].id), opps[0].stats?.pending ?? 0, ev, now);
           break;
         case "finesse_fault": this.finesseAt = now; break;
@@ -148,9 +148,9 @@ export class GameScreen {
       seen.add(o.id);
       const st = this.oppState(o.id);
       for (const ev of o.events(st.fx, now)) {
-        if (ev.type === "impact") st.impactTop = ev.top;
+        if (ev.type === "impact") { st.impactTop = ev.top; st.impactCol = ev.col; }
         if (ev.type === "clear") {
-          st.callout = { lines: this.callouts(ev), at: now, row: st.impactTop ?? 12 };
+          st.callout = { lines: this.callouts(ev), at: now, row: st.impactTop ?? 12, col: st.impactCol };
           if (ev.attack > 0 && opps.length === 1) this.shoot(`o${o.id}`, st.fx, "me", this, this.stats.pending ?? 0, ev, now);
         }
         if (ev.type === "lines_cleared") { st.flashes.push([ev.rows, now]); if (st.callout.at === now) st.callout.row = Math.min(...ev.rows); }
@@ -532,7 +532,6 @@ export class GameScreen {
     const w = f.cell * this.W;
     const ease = (t) => 1 - (1 - t) ** 3;
     const pop = age < 120 ? 0.6 + 0.52 * ease(age / 120) : age < 180 ? 1.12 - 0.12 * ((age - 120) / 60) : 1;
-    const slide = age < 160 ? -0.25 * w * (1 - ease(age / 160)) : 0;
     const out = Math.max(0, (age - 900) / (CALLOUT_MS - 900));
     const alpha = Math.min(1, age / 80) * (1 - out);
     const lines = [...c.lines.filter((l) => l[2]), ...c.lines.filter((l) => !l[2])];
@@ -544,17 +543,31 @@ export class GameScreen {
       offsets.push(span);
     });
     const height = span + sizes[0] / 2 + sizes[sizes.length - 1] / 2;
-    const slant = Math.abs(Math.sin(CALLOUT_TILT)) * w * 0.46;
-    const line = f.y + ((c.row ?? 12) - this.above) * f.cell - f.cell * 0.2;
+    const fit = w * 0.88;
+    let wide = 0;
+    lines.forEach(([t], i) => {
+      ctx.font = `700 ${sizes[i]}px ${DISPLAY}`;
+      ctx.letterSpacing = `${Math.round(sizes[i] * 0.06)}px`;
+      wide = Math.max(wide, Math.min(fit, ctx.measureText(t).width));
+    });
+    const rise = Math.abs(Math.sin(CALLOUT_TILT)) * wide * 1.12;
+    // Sit on the side of the board away from the piece that cleared, starting at the far wall.
+    const left = (c.col ?? this.W / 2) + 0.5 >= this.W / 2;
+    const edge = f.cell * 0.5;
+    const slide = age < 160 ? (left ? -0.25 : 0.25) * w * (1 - ease(age / 160)) : 0;
+    const ax = left ? f.x + edge : f.x + w - edge;
+    const line = f.y + ((c.row ?? 12) - this.above) * f.cell - f.cell * 1.7;
+    const extent = height + rise;
     let bottom = line;
-    if (line - height - slant < f.y) bottom = f.y - this.above * f.cell - f.cell * 0.1;
-    const y0 = bottom - slant / 2 - (height - sizes[0] / 2) - out * f.cell;
+    if (line - extent < f.y) bottom = f.y - this.above * f.cell - f.cell * 0.1;
+    const lowest = left ? 0 : rise;
+    const y0 = bottom - lowest - (height - sizes[0] / 2) - out * f.cell;
     ctx.save();
-    ctx.translate(f.x + w / 2 + slide, y0 + span / 2);
+    ctx.translate(ax + slide, y0 + span / 2);
     ctx.rotate(CALLOUT_TILT);
     ctx.scale(pop, pop);
     ctx.globalAlpha = alpha;
-    ctx.textAlign = "center";
+    ctx.textAlign = left ? "left" : "right";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
     lines.forEach(([t, color], i) => {
@@ -564,9 +577,9 @@ export class GameScreen {
       ctx.letterSpacing = `${Math.round(size * 0.06)}px`;
       ctx.lineWidth = Math.max(2, size * 0.16);
       ctx.strokeStyle = C.ink;
-      ctx.strokeText(t, 0, y, w * 0.92);
+      ctx.strokeText(t, 0, y, fit);
       ctx.fillStyle = color;
-      ctx.fillText(t, 0, y, w * 0.92);
+      ctx.fillText(t, 0, y, fit);
     });
     ctx.restore();
   }

@@ -72,6 +72,7 @@ fn event_json(ev: &GameEvent) -> Value {
             if !i.cells.is_empty() {
                 d["row"] = json!(i.cells.iter().map(|c| c.1 as f64).sum::<f64>() / i.cells.len() as f64);
                 d["top"] = json!(i.cells.iter().map(|c| c.1).min());
+                d["col"] = json!(i.cells.iter().map(|c| c.0 as f64).sum::<f64>() / i.cells.len().max(1) as f64);
             }
         }
     }
