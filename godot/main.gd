@@ -21,11 +21,13 @@ const SIDE := 12
 const BOARD_COL := SIDE + 1
 const NEXT_COL := BOARD_COL + 23
 const PANEL := NEXT_COL + SIDE
-const GAP := 3
+const GAP := 0
 const PIECE := 0.8
 const STATS_ROW := 15
 const ROWS := 25
 const REPLAY_ROWS := 2
+## Rows of head room above the boards, where a callout goes when the stack is too tall for it on the board.
+const HEAD := 4
 const BRUSHES := [8, 1, 2, 3, 4, 5, 6, 7, 0]
 const BRUSH_CELL := 34.0
 
@@ -1311,7 +1313,7 @@ func _process(delta: float) -> void:
 			"clear":
 				callout = _callout_for(ev)
 				callout_at = now
-				callout_row = ev.get("row", RiceltrisGame.BOARD_HEIGHT / 2.0)
+				callout_row = ev.get("row", RiceltrisGame.BOARD_HEIGHT)
 			"finesse_fault":
 				finesse_at = now
 			"lines_cleared":
@@ -1330,7 +1332,7 @@ func _process(delta: float) -> void:
 			"clear":
 				bot_callout = _callout_for(ev)
 				bot_callout_at = now
-				bot_callout_row = ev.get("row", RiceltrisGame.BOARD_HEIGHT / 2.0)
+				bot_callout_row = ev.get("row", RiceltrisGame.BOARD_HEIGHT)
 			"lines_cleared":
 				bot_flashes.append([ev.rows, now])
 	if pages.is_open():
@@ -1340,6 +1342,10 @@ func _process(delta: float) -> void:
 	var changed := new_board != board or new_bot != bot_board or input_changed
 	board = new_board
 	bot_board = new_bot
+	if callout_at == now:
+		callout_row = minf(callout_row, _stack_top(board))
+	if bot_callout_at == now and not bot_board.is_empty():
+		bot_callout_row = minf(bot_callout_row, _stack_top(bot_board))
 	input_changed = false
 	stats = game.get_stats()
 	if stats.versus:
@@ -1530,8 +1536,18 @@ func _meter(x0: float, pending: int, fy: float, fh: float) -> void:
 		draw_rect(Rect2(x0, fy + fh - hgt, mw, hgt), Style.BAD)
 
 
-## Draws a clear's callout on the board, above its effects, centred on `row` (exported board rows): it pops in
-## from the left, holds, then drifts up a row and fades.
+## The highest exported row holding a locked block, ignoring the falling piece and its ghost.
+func _stack_top(bytes: PackedByteArray) -> float:
+	var w := RiceltrisGame.BOARD_WIDTH
+	for i in range(RiceltrisGame.SHOWN_ABOVE * w, bytes.size()):
+		if bytes[i] != 0 and bytes[i] & 0xc0 == 0:
+			return float(i / w)
+	return float(RiceltrisGame.BOARD_HEIGHT)
+
+
+## Draws a clear's callout above its effects with its bottom just above `row` (exported board rows), so it never
+## covers the stack; when that would poke above the field it sits above the whole board instead, in the head room.
+## It pops in from the left, holds, then drifts up a row and fades.
 func _callout(f: Dictionary, entries: Array, at: float, row: float, shake: Vector2) -> void:
 	var age := Time.get_ticks_msec() / 1000.0 - at
 	if age >= CALLOUT_TIME or entries.is_empty():
@@ -1549,8 +1565,12 @@ func _callout(f: Dictionary, entries: Array, at: float, row: float, shake: Vecto
 		sizes.append(size)
 		height += size * (1.05 if i == 0 else 1.15)
 	var top: float = f.y - RiceltrisGame.SHOWN_ABOVE * cell
-	var edge := cell * 0.6 + height / 2.0
-	var cy := clampf(top + row * cell - sizes[0] * 0.5 + height / 2.0, f.y + edge, f.y + float(f.h) * cell - edge)
+	var slant := absf(sin(deg_to_rad(8.0))) * width * 0.5
+	var reach := (height + slant) * 1.12
+	var bottom := top + row * cell - cell * 0.2
+	if bottom - reach < f.y:
+		bottom = top - cell * 0.1
+	var cy := bottom - (height + slant) / 2.0
 	var pop := 0.18
 	var out := 0.5
 	var scale := 1.0
@@ -1720,9 +1740,10 @@ func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: 
 ## A hairline frame around one player's whole panel, from above the hold and next tags to below the name tag.
 func _panel_frame(left: float, right: float, board_rows: int) -> void:
 	var pad := roundf(_u * 0.75)
+	var side := roundf(_u * 0.5)
 	var top := _gy(1.5) - _c * 0.39 - pad
 	var bottom := _gy(board_rows) + _c * 1.01 + pad
-	Style.frame(self, Rect2(left - pad, top, right - left + 2.0 * pad, bottom - top), maxf(5.0, _u * 1.1))
+	Style.frame(self, Rect2(left - side, top, right - left + 2.0 * side, bottom - top), maxf(5.0, _u * 1.1))
 
 
 func _banner(f: Dictionary, row: float, label: String, bg: Color) -> void:
@@ -1839,13 +1860,13 @@ func _draw() -> void:
 	var portrait := not versus and play.size.y > play.size.x * 1.1
 	var cols := 40.0 if portrait else (2.0 * PANEL + GAP if versus else float(PANEL))
 	var top := float(REPLAY_ROWS) if game.in_replay() else 0.0
-	var rows := (27.0 if portrait else float(ROWS)) + top
+	var rows := (27.0 if portrait else float(ROWS)) + top + HEAD
 	_u = floorf(minf(play.size.x / cols, play.size.y / (rows * 2.0)))
 	if _u < 3:
 		return
 	_c = _u * 2.0
 	_ox = play.position.x + floorf((play.size.x - cols * _u) / 2.0)
-	_oy = play.position.y + floorf((play.size.y - rows * _c) / 2.0) + top * _c
+	_oy = play.position.y + floorf((play.size.y - rows * _c) / 2.0) + (top + HEAD) * _c
 	var now := Time.get_ticks_msec() / 1000.0
 	flashes = flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
 	bot_flashes = bot_flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
