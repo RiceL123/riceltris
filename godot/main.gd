@@ -998,7 +998,8 @@ func _input(event: InputEvent) -> void:
 		_touch_input(event)
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_TAB \
-			and pages.capture_action == "" and not pages.is_open() and not stats.is_empty():
+			and pages.capture_action == "" and not pages.is_open() and not stats.is_empty() \
+			and not get_viewport().gui_get_focus_owner() is LineEdit:
 		if pages.drawer_open:
 			close_drawer()
 		elif not _tab_bound():
