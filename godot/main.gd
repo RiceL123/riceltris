@@ -104,6 +104,9 @@ var source_ids := {}
 var input_held := {}
 var input_changed := false
 var drawn_at := -100.0
+## What the last drawing showed besides moving things, and whether something moved since.
+var _shown := []
+var _moved := false
 var input_at := {}
 var stick_held := {}
 var touch_on := false
@@ -154,11 +157,47 @@ var _peaks := [1.1, 11.0]
 var _fx: Array[FxLayer] = []
 var _fx_now := 0.0
 var _over := RID()
+## The game's picture, in the order it is painted: each part is only painted again when it changes.
+var _table := Node2D.new()
+var _brush_layer := DrawLayer.under(_table)
+var _seats: Array[Seat] = [Seat.new(_table), Seat.new(_table)]
+var _keys_layer := DrawLayer.under(_table)
+var _notes_layer := DrawLayer.under(_table)
 var _brush_rects: Array = []
 var _u := 10.0
 var _c := 20.0
 var _ox := 0.0
 var _oy := 0.0
+
+
+## One player's side of the table. `shaken` carries what moves when the board shakes.
+class Seat:
+	var panel: DrawLayer
+	var shaken := Node2D.new()
+	var hold: DrawLayer
+	var board: DrawLayer
+	var next: DrawLayer
+	var graphs: DrawLayer
+	var lines: Array[DrawLayer] = []
+	var _root := Node2D.new()
+
+	func _init(table: Node2D) -> void:
+		table.add_child(_root)
+		panel = DrawLayer.under(_root)
+		_root.add_child(shaken)
+		hold = DrawLayer.under(shaken)
+		board = DrawLayer.under(shaken)
+		next = DrawLayer.under(shaken)
+		graphs = DrawLayer.under(_root)
+
+	func line(i: int) -> DrawLayer:
+		while lines.size() <= i:
+			lines.append(DrawLayer.under(_root))
+		return lines[i]
+
+	func settle() -> void:
+		for l: DrawLayer in [panel, hold, board, next, graphs] + lines:
+			l.settle()
 
 
 func _ready() -> void:
@@ -179,6 +218,7 @@ func _ready() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		sfx_players.append(p)
+	add_child(_table)
 	game.fx_init(FxLayer.capacity())
 	for who in 2:
 		var layer := FxLayer.new(who, game.fx_capacity())
@@ -1283,7 +1323,7 @@ func _paint_at(p: Vector2) -> bool:
 	return true
 
 
-func _draw_brush() -> void:
+func _place_brush() -> void:
 	_brush_rects = []
 	if not stats.get("paint", false):
 		return
@@ -1291,26 +1331,30 @@ func _draw_brush() -> void:
 	var head := 18.0
 	var h := pad * 2 + head + BRUSHES.size() * (BRUSH_CELL + 4) - 4
 	var top := floorf((_stage().y - h) / 2.0)
-	var panel := Rect2(12, top, BRUSH_CELL + pad * 2, h)
-	draw_rect(panel, Color("121316"))
-	draw_rect(panel.grow(-0.5), Color("2c2f35"), false, 1.0)
-	Style.text(self, Vector2(panel.position.x, top + pad + 11), "PAINT", 11, Style.DIM, Style.DISPLAY, 700, 0.14,
-		HORIZONTAL_ALIGNMENT_CENTER, panel.size.x)
 	for i in BRUSHES.size():
-		var k: int = BRUSHES[i]
-		var r := Rect2(panel.position.x + pad, top + pad + head + i * (BRUSH_CELL + 4), BRUSH_CELL, BRUSH_CELL)
-		_brush_rects.append([k, r])
-		if k == brush:
-			draw_rect(r, Color("24262b"))
-			draw_rect(r.grow(-0.5), Style.YELLOW, false, 1.0)
+		_brush_rects.append([BRUSHES[i], Rect2(12 + pad, top + pad + head + i * (BRUSH_CELL + 4), BRUSH_CELL, BRUSH_CELL)])
+	_brush_layer.put(_draw_brush, [Rect2(12, top, BRUSH_CELL + pad * 2, h), _brush_rects, brush, _skin()])
+
+
+func _draw_brush(ci: CanvasItem, panel: Rect2, rects: Array, picked: int, _of: Array) -> void:
+	ci.draw_rect(panel, Color("121316"))
+	ci.draw_rect(panel.grow(-0.5), Color("2c2f35"), false, 1.0)
+	Style.text(ci, Vector2(panel.position.x, panel.position.y + 17), "PAINT", 11, Style.DIM, Style.DISPLAY, 700, 0.14,
+		HORIZONTAL_ALIGNMENT_CENTER, panel.size.x)
+	for b: Array in rects:
+		var k: int = b[0]
+		var r: Rect2 = b[1]
+		if k == picked:
+			ci.draw_rect(r, Color("24262b"))
+			ci.draw_rect(r.grow(-0.5), Style.YELLOW, false, 1.0)
 		var inner := r.grow(-r.size.x * 0.12)
 		if k > 0:
-			Blocks.draw(self, inner, k, skin_style, skin_colors, false, false, skin_tex, skin_src)
+			Blocks.draw(ci, inner, k, skin_style, skin_colors, false, false, skin_tex, skin_src)
 		else:
 			var e := inner.grow(-2)
-			draw_rect(e, Color("8b8e96"), false, 2.0)
-			draw_line(e.position + Vector2(3, 3), e.end - Vector2(3, 3), Color("8b8e96"), 2.0)
-			draw_line(Vector2(e.end.x - 3, e.position.y + 3), Vector2(e.position.x + 3, e.end.y - 3), Color("8b8e96"), 2.0)
+			ci.draw_rect(e, Color("8b8e96"), false, 2.0)
+			ci.draw_line(e.position + Vector2(3, 3), e.end - Vector2(3, 3), Color("8b8e96"), 2.0)
+			ci.draw_line(Vector2(e.end.x - 3, e.position.y + 3), Vector2(e.position.x + 3, e.end.y - 3), Color("8b8e96"), 2.0)
 
 
 func _push(action: String, pressed: bool, source: int) -> void:
@@ -1506,11 +1550,22 @@ func _process(delta: float) -> void:
 		or stats.state == "countdown" or not touch_held.is_empty() or game.in_replay() \
 		or stats.danger or board.has(RiceltrisGame.CELL_BOMB) or bot_board.has(RiceltrisGame.CELL_BOMB) \
 		or _fx_now < meter_hold.until + LAND_MS or _fx_now < bot_meter_hold.until + LAND_MS
-	if changed or animating or now - drawn_at >= IDLE_REDRAW:
+	_moved = _moved or animating
+	var due := changed or animating
+	if not due and now - drawn_at >= IDLE_REDRAW:
+		drawn_at = now
+		due = _moved or _looks() != _shown
+	if due:
 		history = game.get_history()
 		bot_history = game.get_bot_history() if stats.versus else PackedFloat32Array()
 		drawn_at = now
 		queue_redraw()
+
+
+## Everything on screen that can change without an event, to tell whether a still game needs drawing again.
+func _looks() -> Array:
+	return [stats, bot_stats, net, _stage(), cfg.input_hud, touch_on, pages.drawer_open, game_paused(), can_watch_last(),
+		_lit_keys(null), shortcut_parts("settings") if pages.drawer_open else null]
 
 
 func _callout_for(ev: Dictionary) -> Array:
@@ -1548,7 +1603,7 @@ func _gy(row: float) -> float:
 	return _oy + row * _c
 
 
-func _t(col: float, row: float, s: String, color: Color, display := false, bold := true, scale := 1.0,
+func _t(ci: CanvasItem, col: float, row: float, s: String, color: Color, display := false, bold := true, scale := 1.0,
 		align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
 	var size := int(_u / 0.6 * scale * (1.12 if display else 1.0))
 	if size < 4:
@@ -1565,129 +1620,151 @@ func _t(col: float, row: float, s: String, color: Color, display := false, bold 
 	elif align == HORIZONTAL_ALIGNMENT_RIGHT:
 		width = 60 * _u
 		x -= width
-	Style.text(self, Vector2(x, y), s, size, color, family, weight, tracking, align, width)
+	Style.text(ci, Vector2(x, y), s, size, color, family, weight, tracking, align, width)
 
 
-func _box(col: float, row: float, w: float, h: float, title: String, left := -1.0, right := -1.0) -> Rect2:
+## Where the parts of the table are, for painters to be called again when it moves.
+func _spot() -> Array:
+	return [_u, _ox, _oy]
+
+
+func _skin() -> Array:
+	return [skin_tex, skin_src, skin_style, skin_colors]
+
+
+func _box(ci: CanvasItem, col: float, row: float, w: float, h: float, title: String, left := -1.0, right := -1.0) -> Rect2:
 	var r := Rect2(_gx(col + 0.5), _gy(row + 0.5), (w - 1) * _u, (h - 1) * _c)
 	if left >= 0.0:
 		r = Rect2(left, r.position.y, r.end.x - left, r.size.y)
 	if right >= 0.0:
 		r.size.x = right - r.position.x
-	draw_rect(r, Style.PANEL)
-	Style.frame(self, r, maxf(5.0, _u * 1.1))
+	ci.draw_rect(r, Style.PANEL)
+	Style.frame(ci, r, maxf(5.0, _u * 1.1))
 	var size := int(_u / 0.6 * 0.95 * 1.12)
-	Style.tag(self, r.position.x - 1, r.position.y, title, size, Style.TEXT, Style.INK, false, Color(0, 0, 0, 0), _c * 0.78)
+	Style.tag(ci, r.position.x - 1, r.position.y, title, size, Style.TEXT, Style.INK, false, Color(0, 0, 0, 0), _c * 0.78)
 	return r
 
 
-func _piece_at(kind: int, origin: Vector2, size: float, dim := false) -> void:
-	Blocks.piece(self, kind, origin, size, skin_style, skin_colors, dim, skin_tex, skin_src)
+func _piece_at(ci: CanvasItem, kind: int, origin: Vector2, size: float, dim := false) -> void:
+	Blocks.piece(ci, kind, origin, size, skin_style, skin_colors, dim, skin_tex, skin_src)
 
 
-func _hold_box(col: float, row: float, w: float, s: Dictionary, right := -1.0) -> Rect2:
-	var r := _box(col, row, w, 4, "HOLD", -1.0, right)
-	if s.hold > 0:
+func _hold_box(ci: CanvasItem, col: float, row: float, w: float, kind: int, used: bool, right: float, _of: Array) -> void:
+	var r := _box(ci, col, row, w, 4, "HOLD", -1.0, right)
+	if kind > 0:
 		var size := _c * PIECE
-		_piece_at(s.hold, r.position + (r.size - Vector2(4 * size, 2 * size)) / 2.0, size, s.hold_used)
-	return r
+		_piece_at(ci, kind, r.position + (r.size - Vector2(4 * size, 2 * size)) / 2.0, size, used)
 
 
-func _next_box(col: float, row: float, w: float, next: PackedByteArray, left := -1.0) -> float:
-	var h := next.size() * 2 + 2
-	var r := _box(col, row, w, h, "NEXT", left)
+func _next_box(ci: CanvasItem, col: float, row: float, w: float, next: PackedByteArray, left: float, _of: Array) -> void:
+	var r := _box(ci, col, row, w, next.size() * 2 + 2, "NEXT", left)
 	var size := _c * PIECE
 	var x := r.position.x + (r.size.x - 4 * size) / 2.0
 	for i in next.size():
-		_piece_at(next[i], Vector2(x, _gy(row + 1 + i * 2) + (2 * _c - 2 * size) / 2.0), size)
-	return row + h
+		_piece_at(ci, next[i], Vector2(x, _gy(row + 1 + i * 2) + (2 * _c - 2 * size) / 2.0), size)
 
 
-func _board_at(col: float, row: float, bytes: PackedByteArray, fl: Array, s: Dictionary, label: String, opponent: bool) -> Dictionary:
-	var w := RiceltrisGame.BOARD_WIDTH
+func _field_at(col: float, row: float) -> Dictionary:
 	var h := RiceltrisGame.BOARD_HEIGHT
 	var above := RiceltrisGame.SHOWN_ABOVE
-	var x0 := _gx(col + 1)
-	var y0 := _gy(row)
+	return {"col": col, "row": row + above, "w": RiceltrisGame.BOARD_WIDTH * 2 + 2, "h": h - above, "x": _gx(col + 1),
+		"y": _gy(row) + above * _c, "cell": _c}
+
+
+## Has the board at `field` painted. While part of it moves (a flash, a bomb, the danger frame, a landing attack)
+## the time is one of the things it shows, so it is painted on every frame.
+func _put_board(layer: DrawLayer, field: Dictionary, bytes: PackedByteArray, fl: Array, s: Dictionary, label: String, opponent: bool) -> void:
+	var playing: bool = s.get("state", "") == "playing"
+	var danger: bool = playing and s.get("danger", false)
+	var left: int = s.goal - s.progress if playing and s.get("sprint", false) else 0
+	var hold: Dictionary = bot_meter_hold if opponent else meter_hold
+	var moving: bool = not fl.is_empty() or danger or bytes.has(RiceltrisGame.CELL_BOMB) or _fx_now < hold.until + LAND_MS
+	layer.put(_draw_board, [field, bytes, fl, int(s.pending), left, danger, label, opponent,
+		Time.get_ticks_usec() / 1000.0 if moving else 0.0, _spot(), _skin()])
+
+
+func _draw_board(ci: CanvasItem, f: Dictionary, bytes: PackedByteArray, fl: Array, pending: int, left: int, danger: bool, label: String,
+		opponent: bool, now_ms: float, _at: Array, _of: Array) -> void:
+	var w := RiceltrisGame.BOARD_WIDTH
+	var above := RiceltrisGame.SHOWN_ABOVE
 	var cell := _c
-	var fy := y0 + above * cell
-	var fh := (h - above) * cell
-	var now := Time.get_ticks_msec() / 1000.0
-	draw_rect(Rect2(x0, fy, w * cell, fh), Style.FIELD)
+	var x0: float = f.x
+	var fy: float = f.y
+	var y0 := fy - above * cell
+	var fh: float = f.h * cell
+	ci.draw_rect(Rect2(x0, fy, w * cell, fh), Style.FIELD)
 	var dot := maxf(1.0, roundf(_u * 0.18))
 	for i in range(above * w, bytes.size()):
 		if bytes[i] == 0:
-			draw_rect(Rect2(x0 + (i % w) * cell + cell / 2 - dot / 2, y0 + (i / w) * cell + cell / 2 - dot / 2, dot, dot), Style.FAINT)
+			ci.draw_rect(Rect2(x0 + (i % w) * cell + cell / 2 - dot / 2, y0 + (i / w) * cell + cell / 2 - dot / 2, dot, dot), Style.FAINT)
 	for i in bytes.size():
 		var c := bytes[i]
 		if c == RiceltrisGame.CELL_BOMB:
-			_bomb(Rect2(x0 + (i % w) * cell, y0 + (i / w) * cell, cell, cell), now)
+			_bomb(ci, Rect2(x0 + (i % w) * cell, y0 + (i / w) * cell, cell, cell), now_ms)
 		elif c != 0:
-			Blocks.draw(self, Rect2(x0 + (i % w) * cell, y0 + (i / w) * cell, cell, cell), c & 0x0f, skin_style, skin_colors,
+			Blocks.draw(ci, Rect2(x0 + (i % w) * cell, y0 + (i / w) * cell, cell, cell), c & 0x0f, skin_style, skin_colors,
 				c & GHOST != 0, false, skin_tex, skin_src)
-	for f in fl:
-		var t: float = now - f[1]
+	for flash: Array in fl:
+		var t: float = now_ms / 1000.0 - flash[1]
 		if t < FLASH_TIME:
 			var k: float = 1.0 - t / FLASH_TIME
-			for r in f[0]:
-				draw_rect(Rect2(x0, y0 + r * cell, w * cell, cell), Color(1, 1, 1, k * k))
-	draw_rect(Rect2(x0 - 2, fy, 2, fh + 2), Color("4a4d55"))
-	draw_rect(Rect2(x0 + w * cell, fy, 2, fh + 2), Color("4a4d55"))
-	draw_rect(Rect2(x0 - 2, fy + fh, w * cell + 4, 3), Style.YELLOW if opponent else Style.TEXT)
-	draw_rect(Rect2(x0 - 2, fy - 1, _u, 1), Style.TICK)
-	draw_rect(Rect2(x0 + w * cell + 2 - _u, fy - 1, _u, 1), Style.TICK)
+			for r: int in flash[0]:
+				ci.draw_rect(Rect2(x0, y0 + r * cell, w * cell, cell), Color(1, 1, 1, k * k))
+	ci.draw_rect(Rect2(x0 - 2, fy, 2, fh + 2), Color("4a4d55"))
+	ci.draw_rect(Rect2(x0 + w * cell, fy, 2, fh + 2), Color("4a4d55"))
+	ci.draw_rect(Rect2(x0 - 2, fy + fh, w * cell + 4, 3), Style.YELLOW if opponent else Style.TEXT)
+	ci.draw_rect(Rect2(x0 - 2, fy - 1, _u, 1), Style.TICK)
+	ci.draw_rect(Rect2(x0 + w * cell + 2 - _u, fy - 1, _u, 1), Style.TICK)
 	var size := int(_u / 0.6 * 0.95 * 1.12)
-	Style.tag(self, x0 + w * cell / 2.0, _gy(row + h) + _c * 0.62, label.to_upper(), size, Style.YELLOW if opponent else Style.TEXT,
+	Style.tag(ci, x0 + w * cell / 2.0, fy + fh + _c * 0.62, label.to_upper(), size, Style.YELLOW if opponent else Style.TEXT,
 		Style.INK, true, Color(0, 0, 0, 0), _c * 0.78)
-	_meter(x0, int(s.pending), fy, fh, bot_meter_hold if opponent else meter_hold)
-	return {"col": col, "row": row + above, "w": w * 2 + 2, "h": h - above, "x": x0, "y": fy, "cell": cell}
+	_meter(ci, x0, pending, fy, fh, bot_meter_hold if opponent else meter_hold)
+	_board_marks(ci, f, left, danger, now_ms)
 
 
-func _board_marks(f: Dictionary, s: Dictionary, opponent: bool) -> void:
+func _board_marks(ci: CanvasItem, f: Dictionary, left: int, danger: bool, now_ms: float) -> void:
 	var w: float = f.cell * RiceltrisGame.BOARD_WIDTH
 	var h: float = f.cell * f.h
-	if s.get("sprint", false) and s.state == "playing":
-		var left: int = s.goal - s.progress
-		if left > 0 and left <= f.h:
-			var y := roundf(f.y + (f.h - left) * f.cell)
-			var x := 0.0
-			while x < w:
-				draw_rect(Rect2(f.x + x, y - 1, f.cell / 4.0, 2), Style.YELLOW)
-				x += f.cell / 2.0
-			Style.tag(self, f.x + w + _u * 0.6, y, str(left), int(_u / 0.6 * 0.95 * 1.12), Style.YELLOW, Style.INK, false,
-				Color(0, 0, 0, 0), _c * 0.78)
-	if s.get("danger", false) and s.get("state", "") == "playing":
-		var k := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 110.0)
-		draw_rect(Rect2(f.x, f.y, w, h), Color(Style.BAD, 0.06 + 0.08 * k))
+	if left > 0 and left <= f.h:
+		var y := roundf(f.y + (f.h - left) * f.cell)
+		var x := 0.0
+		while x < w:
+			ci.draw_rect(Rect2(f.x + x, y - 1, f.cell / 4.0, 2), Style.YELLOW)
+			x += f.cell / 2.0
+		Style.tag(ci, f.x + w + _u * 0.6, y, str(left), int(_u / 0.6 * 0.95 * 1.12), Style.YELLOW, Style.INK, false,
+			Color(0, 0, 0, 0), _c * 0.78)
+	if danger:
+		var k := 0.5 + 0.5 * sin(now_ms / 110.0)
+		ci.draw_rect(Rect2(f.x, f.y, w, h), Color(Style.BAD, 0.06 + 0.08 * k))
 		var lw := maxf(2.0, _u * 0.35)
-		draw_rect(Rect2(f.x - lw / 2.0, f.y - lw / 2.0, w + lw, h + lw), Color(Style.BAD, 0.55 + 0.45 * k), false, lw)
-		Style.tag(self, f.x + w / 2.0, f.y + f.cell * 1.2, "DANGER", int(_u / 0.6 * 0.95 * 1.12), Style.BAD, Style.INK, true,
+		ci.draw_rect(Rect2(f.x - lw / 2.0, f.y - lw / 2.0, w + lw, h + lw), Color(Style.BAD, 0.55 + 0.45 * k), false, lw)
+		Style.tag(ci, f.x + w / 2.0, f.y + f.cell * 1.2, "DANGER", int(_u / 0.6 * 0.95 * 1.12), Style.BAD, Style.INK, true,
 			Color(0, 0, 0, 0), _c * 0.78)
 
 
-func _bomb(r: Rect2, now: float) -> void:
-	var pulse := 0.5 + 0.5 * sin(now * 1000.0 / 160.0)
-	draw_rect(r, Color("1a1b1f"))
+func _bomb(ci: CanvasItem, r: Rect2, now_ms: float) -> void:
+	var pulse := 0.5 + 0.5 * sin(now_ms / 160.0)
+	ci.draw_rect(r, Color("1a1b1f"))
 	var lw := maxf(1.0, r.size.x * 0.08)
-	draw_rect(r.grow(-lw / 2.0), Color("f5c518"), false, lw)
+	ci.draw_rect(r.grow(-lw / 2.0), Color("f5c518"), false, lw)
 	var c := r.get_center()
 	var k := r.size.x * (0.24 + 0.06 * pulse)
-	draw_colored_polygon(PackedVector2Array([c + Vector2(0, -k), c + Vector2(k, 0), c + Vector2(0, k), c + Vector2(-k, 0)]),
+	ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -k), c + Vector2(k, 0), c + Vector2(0, k), c + Vector2(-k, 0)]),
 		Color8(230 + int(25 * pulse), 60 + int(40 * pulse), 40))
 
 
-func _meter(x0: float, pending: int, fy: float, fh: float, hold: Dictionary) -> void:
+func _meter(ci: CanvasItem, x0: float, pending: int, fy: float, fh: float, hold: Dictionary) -> void:
 	var now := Time.get_ticks_usec() / 1000.0
 	var shown := mini(pending, hold.value) if now < hold.until else pending
 	var hgt := minf(shown * _c, fh)
 	var mw := _meter_width()
 	if shown > 0:
-		draw_rect(Rect2(x0, fy + fh - hgt, mw, hgt), Style.BAD)
+		ci.draw_rect(Rect2(x0, fy + fh - hgt, mw, hgt), Style.BAD)
 	var since: float = now - hold.until
 	if since >= 0.0 and since < LAND_MS and hgt > 0.0:
 		var k := 1.0 - since / LAND_MS
 		var grow := roundf(_u * 0.4 * k)
-		draw_rect(Rect2(x0 - grow / 2.0, fy + fh - hgt, mw + grow, hgt), Color(1, 1, 1, 0.85 * k))
+		ci.draw_rect(Rect2(x0 - grow / 2.0, fy + fh - hgt, mw + grow, hgt), Color(1, 1, 1, 0.85 * k))
 
 
 func _meter_width() -> float:
@@ -1790,18 +1867,30 @@ func _callout(f: Dictionary, entries: Array, at: float, row: float, col: float, 
 	RenderingServer.canvas_item_add_set_transform(_over, Transform2D.IDENTITY)
 
 
-func _overlay(col: float, row: float, now: float, replayed: Variant) -> void:
+## Which keys of the input display are lit, row by row.
+func _lit_keys(replayed: Variant) -> Array:
+	var now := Time.get_ticks_msec() / 1000.0
+	var lit := []
+	for row: Array in OVERLAY_LAYOUT:
+		for action: String in row:
+			lit.append((replayed as PackedStringArray).has(action) if replayed is PackedStringArray \
+				else input_held.get(action, false) or now - input_at.get(action, -10.0) < OVERLAY_FLASH)
+	return lit
+
+
+func _draw_keys(ci: CanvasItem, col: float, row: float, lit_keys: Array, _at: Array) -> void:
+	var n := 0
 	for r in OVERLAY_LAYOUT.size():
 		for i in OVERLAY_LAYOUT[r].size():
 			var action: String = OVERLAY_LAYOUT[r][i]
-			var lit: bool = (replayed as PackedStringArray).has(action) if replayed is PackedStringArray \
-				else input_held.get(action, false) or now - input_at.get(action, -10.0) < OVERLAY_FLASH
+			var lit: bool = lit_keys[n]
+			n += 1
 			var rect := Rect2(_gx(col + i * 3), _gy(row + r) + 1, _u * 2.6, _c - 2)
-			draw_rect(rect, InputDiagram.ACTION_COLORS[action] if lit else Style.PANEL)
+			ci.draw_rect(rect, InputDiagram.ACTION_COLORS[action] if lit else Style.PANEL)
 			if not lit:
-				draw_rect(Rect2(rect.position.x, rect.end.y - 2, rect.size.x, 2), Style.FAINT)
+				ci.draw_rect(Rect2(rect.position.x, rect.end.y - 2, rect.size.x, 2), Style.FAINT)
 			var g := minf(rect.size.x, rect.size.y) * 0.9
-			Icons.action(self, action, Rect2(rect.get_center() - Vector2(g, g) / 2.0, Vector2(g, g)), Style.BG if lit else Style.DIM)
+			Icons.action(ci, action, Rect2(rect.get_center() - Vector2(g, g) / 2.0, Vector2(g, g)), Style.BG if lit else Style.DIM)
 
 
 func _chains(lines: Array, s: Dictionary) -> Array:
@@ -1844,26 +1933,26 @@ func _opp_lines(s: Dictionary) -> Array:
 	return _chains(lines, s)
 
 
-func _stats_block(box: Rect2, lines: Array) -> void:
+func _put_stats(seat: Seat, box: Rect2, lines: Array) -> void:
 	var pad := maxf(3.0, roundf(_u * 0.6))
-	var left := box.position.x + pad
-	var right := box.end.x - pad
 	var step := roundf(_c * 0.8)
 	var r0 := mini(STATS_ROW, 24 - lines.size())
-	var label_size := int(_u / 0.6 * 0.72 * 1.12)
-	var value_size := int(_u / 0.6 * 0.8)
 	for i in lines.size():
-		var cy := _gy(r0) + i * step + step / 2.0
-		var lw := Style.text_width(lines[i][0], label_size, Style.DISPLAY, 600, 0.08)
-		var room := right - left - lw - pad
-		var vs := value_size
-		var vw := Style.text_width(lines[i][1], vs, Style.MONO, 700)
-		if vw > room:
-			vs = maxi(4, int(vs * room / vw))
-		Style.text(self, Vector2(left, cy + Style.baseline(label_size, Style.DISPLAY, 600)), lines[i][0], label_size, Style.DIM,
-			Style.DISPLAY, 600, 0.08)
-		Style.text(self, Vector2(right - 200.0, cy + Style.baseline(vs, Style.MONO, 700)), lines[i][1], vs, lines[i][2],
-			Style.MONO, 700, 0.0, HORIZONTAL_ALIGNMENT_RIGHT, 200.0)
+		seat.line(i).put(_draw_stat, [box.position.x + pad, box.end.x - pad, _gy(r0) + i * step + step / 2.0, pad, lines[i], _spot()])
+
+
+func _draw_stat(ci: CanvasItem, left: float, right: float, cy: float, pad: float, line: Array, _at: Array) -> void:
+	var label_size := int(_u / 0.6 * 0.72 * 1.12)
+	var lw := Style.text_width(line[0], label_size, Style.DISPLAY, 600, 0.08)
+	var room := right - left - lw - pad
+	var vs := int(_u / 0.6 * 0.8)
+	var vw := Style.text_width(line[1], vs, Style.MONO, 700)
+	if vw > room:
+		vs = maxi(4, int(vs * room / vw))
+	Style.text(ci, Vector2(left, cy + Style.baseline(label_size, Style.DISPLAY, 600)), line[0], label_size, Style.DIM,
+		Style.DISPLAY, 600, 0.08)
+	Style.text(ci, Vector2(right - 200.0, cy + Style.baseline(vs, Style.MONO, 700)), line[1], vs, line[2],
+		Style.MONO, 700, 0.0, HORIZONTAL_ALIGNMENT_RIGHT, 200.0)
 
 
 ## The PPS and APM chart tops every chart on screen shares, so players compare at a glance: the highest value in
@@ -1877,23 +1966,23 @@ func _shared_peaks(histories: Array) -> Array:
 	return [out[0] * 1.1, out[1] * 1.1]
 
 
-func _graphs(x: float, w: float, row: float, hist: PackedFloat32Array, color: Color) -> void:
+func _graphs(ci: CanvasItem, x: float, w: float, row: float, hist: PackedFloat32Array, peaks: Array, color: Color, _at: Array) -> void:
 	var n := hist.size() / 3
 	var size := int(_u / 0.6 * 0.72 * 1.12)
 	for g in [[1, "PPS %.2f", 0.0], [2, "APM %.0f", 2.5]]:
 		var idx: int = g[0]
 		var cur := hist[hist.size() - 3 + idx] if n > 0 else 0.0
 		var r: float = row + g[2]
-		Style.text(self, Vector2(x, _gy(r) + _c / 2.0 + Style.baseline(size, Style.DISPLAY, 600)), g[1] % cur, size, Style.DIM,
+		Style.text(ci, Vector2(x, _gy(r) + _c / 2.0 + Style.baseline(size, Style.DISPLAY, 600)), g[1] % cur, size, Style.DIM,
 			Style.DISPLAY, 600, 0.08)
 		var box := Rect2(x, _gy(r) + _c * 0.95, w, _c * 1.3).abs()
 		box = Rect2(box.position.round(), box.size.round())
 		for k in 4:
 			var gy := box.position.y + roundf(box.size.y * k / 3.0)
-			draw_rect(Rect2(box.position.x, gy, box.size.x, 1), Style.FAINT if k < 3 else Style.LINE)
+			ci.draw_rect(Rect2(box.position.x, gy, box.size.x, 1), Style.FAINT if k < 3 else Style.LINE)
 		if n < 2:
 			continue
-		var top: float = _peaks[idx - 1]
+		var top: float = peaks[idx - 1]
 		var line := PackedVector2Array()
 		var span := maxf(1.0, n - 1.0)
 		for i in n:
@@ -1903,66 +1992,70 @@ func _graphs(x: float, w: float, row: float, hist: PackedFloat32Array, color: Co
 		area.append(Vector2(box.end.x, box.end.y))
 		area.append(Vector2(box.position.x, box.end.y))
 		if Geometry2D.triangulate_polygon(area).size() > 0:
-			draw_colored_polygon(area, Color(color, 0.16))
-		draw_polyline(line, color, 1.0)
+			ci.draw_colored_polygon(area, Color(color, 0.16))
+		ci.draw_polyline(line, color, 1.0)
 		var last := line[line.size() - 1]
-		draw_rect(Rect2(last - Vector2(1.5, 1.5), Vector2(3, 3)), color)
+		ci.draw_rect(Rect2(last - Vector2(1.5, 1.5), Vector2(3, 3)), color)
 
 
 func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: Array, co_at: float, hist: PackedFloat32Array,
 		opponent: bool, label: String) -> Dictionary:
 	var who := 1 if opponent else 0
+	var seat := _seats[who]
 	var shake := _shake_offset(who)
 	var x0 := _gx(base + BOARD_COL + 1)
 	var next_left := x0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0
 	var next_right := _gx(base + NEXT_COL + 0.5) + (SIDE - 1) * _u
 	var hold := Rect2(Vector2(_gx(base + 0.5), _gy(1.5)), Vector2(x0 - 2.0 - _gx(base + 0.5), 3 * _c))
-	_panel_frame(hold.position.x, next_right, RiceltrisGame.BOARD_HEIGHT)
-	draw_set_transform(shake)
-	_hold_box(base, 1, SIDE, s, x0 - 2.0)
-	var field := _board_at(base + BOARD_COL, 0, bytes, fl, s, label, opponent)
-	_board_marks(field, s, opponent)
+	seat.panel.put(_panel_frame, [hold.position.x, next_right, RiceltrisGame.BOARD_HEIGHT, _spot()])
+	seat.shaken.position = shake
+	seat.hold.put(_hold_box, [base, 1.0, SIDE, int(s.hold), s.hold_used, x0 - 2.0, _spot() + _skin()])
+	var field := _field_at(base + BOARD_COL, 0)
+	_put_board(seat.board, field, bytes, fl, s, label, opponent)
 	_fx[who].place(field, shake)
 	var next: PackedByteArray = s.next
-	var bottom := _next_box(base + NEXT_COL, 1, SIDE, next.slice(0, 5) if opponent else next, next_left)
+	if opponent:
+		next = next.slice(0, 5)
+	seat.next.put(_next_box, [base + NEXT_COL, 1.0, SIDE, next, next_left, _spot() + _skin()])
+	var bottom := next.size() * 2 + 3
 	_callout(field, co, co_at, bot_callout_row if opponent else callout_row, bot_callout_col if opponent else callout_col, shake)
-	draw_set_transform(Vector2.ZERO)
 	var pad := maxf(3.0, roundf(_u * 0.6))
-	_graphs(next_left + pad, next_right - next_left - 2.0 * pad, bottom + 2, hist, Style.YELLOW if opponent else Style.TEXT)
-	_stats_block(hold, _opp_lines(s) if opponent else _my_lines(s))
+	seat.graphs.put(_graphs, [next_left + pad, next_right - next_left - 2.0 * pad, bottom + 2.0, hist, _peaks,
+		Style.YELLOW if opponent else Style.TEXT, _spot()])
+	_put_stats(seat, hold, _opp_lines(s) if opponent else _my_lines(s))
 	return field
 
 
 ## A hairline frame around one player's whole panel, from above the hold and next tags to below the name tag.
-func _panel_frame(left: float, right: float, board_rows: int) -> void:
+func _panel_frame(ci: CanvasItem, left: float, right: float, board_rows: int, _at: Array) -> void:
 	var pad := roundf(_u * 0.75)
 	var side := roundf(_u * 0.5)
 	var top := _gy(1.5) - _c * 0.39 - pad
 	var bottom := _gy(board_rows) + _c * 1.01 + pad
-	Style.frame(self, Rect2(left - side, top, right - left + 2.0 * side, bottom - top), maxf(5.0, _u * 1.1))
+	Style.frame(ci, Rect2(left - side, top, right - left + 2.0 * side, bottom - top), maxf(5.0, _u * 1.1))
 
 
-func _banner(f: Dictionary, row: float, label: String, bg: Color) -> void:
+func _banner(ci: CanvasItem, f: Dictionary, row: float, label: String, bg: Color) -> void:
 	var y := _gy(f.row + row)
 	var w: float = f.cell * RiceltrisGame.BOARD_WIDTH
-	draw_rect(Rect2(f.x, y - _c * 0.9, w, _c * 1.8), bg)
+	ci.draw_rect(Rect2(f.x, y - _c * 0.9, w, _c * 1.8), bg)
 	var x: float = f.x
 	while x < f.x + w:
-		draw_rect(Rect2(x, y + _c * 0.9 - 3, minf(_u * 0.6, f.x + w - x), 3), Color(Style.INK, 0.25))
+		ci.draw_rect(Rect2(x, y + _c * 0.9 - 3, minf(_u * 0.6, f.x + w - x), 3), Color(Style.INK, 0.25))
 		x += _u * 1.2
-	_t(f.col + f.w / 2.0, f.row + row - 0.5, label, Style.INK, true, true, 1.9, HORIZONTAL_ALIGNMENT_CENTER)
+	_t(ci, f.col + f.w / 2.0, f.row + row - 0.5, label, Style.INK, true, true, 1.9, HORIZONTAL_ALIGNMENT_CENTER)
 
 
-func _center(f: Dictionary, row: float, s: String, color: Color, scale := 1.0, mono := false) -> void:
+func _center(ci: CanvasItem, f: Dictionary, row: float, s: String, color: Color, scale := 1.0, mono := false) -> void:
 	var size := int(_u / 0.6 * scale * (1.0 if mono else 1.12))
 	var room: float = f.cell * RiceltrisGame.BOARD_WIDTH - 2.0 * _u
 	var tw := Style.text_width(s, size, Style.MONO if mono else Style.DISPLAY, 700, 0.0 if mono else 0.08)
 	if tw > room:
 		scale *= room / tw
-	_t(f.col + f.w / 2.0, f.row + row, s, color, not mono, true, scale, HORIZONTAL_ALIGNMENT_CENTER)
+	_t(ci, f.col + f.w / 2.0, f.row + row, s, color, not mono, true, scale, HORIZONTAL_ALIGNMENT_CENTER)
 
 
-func _overlays(f: Dictionary, s: Dictionary, now: float, opponent: bool, versus: bool) -> void:
+func _overlays(ci: CanvasItem, f: Dictionary, s: Dictionary, now: float, opponent: bool, versus: bool) -> void:
 	var mid := floorf(f.h / 2.0)
 	var retry := "TAP TO RETRY" if touch_on else ("R RETRY · W WATCH REPLAY" if can_watch_last() else "R TO RETRY")
 	var online: bool = net.get("active", false)
@@ -1971,37 +2064,37 @@ func _overlays(f: Dictionary, s: Dictionary, now: float, opponent: bool, versus:
 	if online:
 		retry = "WAITING FOR THE NEXT ROUND"
 	if not opponent and game_paused() and s.state in ["playing", "countdown"]:
-		_banner(f, mid, "PAUSED", Style.YELLOW)
+		_banner(ci, f, mid, "PAUSED", Style.YELLOW)
 		if pages.drawer_open:
 			var keys := "+".join(shortcut_parts("settings")).to_upper()
-			_center(f, mid + 2, ("%s OR ESC" % keys if keys != "" else "ESC") + " TO CLOSE SETTINGS", Style.DIM, 0.9)
+			_center(ci, f, mid + 2, ("%s OR ESC" % keys if keys != "" else "ESC") + " TO CLOSE SETTINGS", Style.DIM, 0.9)
 	elif s.state == "countdown":
-		_center(f, mid - 1, str(s.get("countdown", stats.countdown)), Style.TEXT, 5.0)
+		_center(ci, f, mid - 1, str(s.get("countdown", stats.countdown)), Style.TEXT, 5.0)
 	elif s.state == "playing" and now - go_at < 0.5:
-		_banner(f, mid, "GO", Style.YELLOW)
+		_banner(ci, f, mid, "GO", Style.YELLOW)
 	elif opponent:
 		if s.state == "top_out":
-			_banner(f, mid, "K.O.", Style.BAD)
+			_banner(ci, f, mid, "K.O.", Style.BAD)
 	elif s.state == "finished":
 		if versus:
-			_banner(f, mid - 1, "YOU WIN", Style.YELLOW)
+			_banner(ci, f, mid - 1, "YOU WIN", Style.YELLOW)
 		elif s.blitz:
-			_banner(f, mid - 2, "TIME UP", Style.YELLOW)
-			_center(f, mid, str(s.score), Style.TEXT, 1.6, true)
-			_center(f, mid + 1.5, "LEVEL %d · %d LINES" % [s.level, s.lines], Style.DIM)
+			_banner(ci, f, mid - 2, "TIME UP", Style.YELLOW)
+			_center(ci, f, mid, str(s.score), Style.TEXT, 1.6, true)
+			_center(ci, f, mid + 1.5, "LEVEL %d · %d LINES" % [s.level, s.lines], Style.DIM)
 		else:
-			_banner(f, mid - 2, "CLEAR", Style.GOOD)
-			_center(f, mid, _fmt_time(s.time_ms), Style.TEXT, 1.4, true)
+			_banner(ci, f, mid - 2, "CLEAR", Style.GOOD)
+			_center(ci, f, mid, _fmt_time(s.time_ms), Style.TEXT, 1.4, true)
 			if s.cheese:
-				_center(f, mid + 1.5, "%d BLOCKS" % s.pieces, Style.YELLOW)
-		_center(f, mid + 3, retry, Style.DIM)
+				_center(ci, f, mid + 1.5, "%d BLOCKS" % s.pieces, Style.YELLOW)
+		_center(ci, f, mid + 3, retry, Style.DIM)
 	elif s.state == "top_out":
-		_banner(f, mid - 1, "K.O." if versus else "TOP OUT", Style.BAD)
-		_center(f, mid + 1, retry, Style.DIM)
+		_banner(ci, f, mid - 1, "K.O." if versus else "TOP OUT", Style.BAD)
+		_center(ci, f, mid + 1, retry, Style.DIM)
 	if not opponent and net.get("phase", "") == "closed":
-		_banner(f, mid - 4, "DISCONNECTED", Style.BAD)
-		_center(f, mid - 2, str(net.reason), Style.DIM, 0.8)
-		_center(f, mid - 1, "ESC FOR THE MENU", Style.DIM, 0.8)
+		_banner(ci, f, mid - 4, "DISCONNECTED", Style.BAD)
+		_center(ci, f, mid - 2, str(net.reason), Style.DIM, 0.8)
+		_center(ci, f, mid - 1, "ESC FOR THE MENU", Style.DIM, 0.8)
 
 
 func _draw_touch() -> void:
@@ -2015,27 +2108,27 @@ func _draw_touch() -> void:
 		Icons.action(self, tb[0], Rect2(r.get_center() - Vector2(g, g) / 2.0, Vector2(g, g)), Style.INK if on else InputDiagram.ACTION_COLORS[tb[0]])
 
 
-func _draw_replay_bar(cols: float) -> void:
+func _draw_replay_bar(ci: CanvasItem, cols: float) -> void:
 	var info: Dictionary = game.replay_info()
 	if info.is_empty():
 		return
 	var state := "PAUSED" if info.paused else ("END" if info.finished else "REPLAY")
 	var y := -REPLAY_ROWS + 0.4
 	var size := int(_u / 0.6 * 0.95 * 1.12)
-	var tag_w := Style.tag(self, _gx(1), _gy(y) + _c / 2.0, state, size, Style.YELLOW, Style.INK, false, Color(0, 0, 0, 0), _c * 0.78)
+	var tag_w := Style.tag(ci, _gx(1), _gy(y) + _c / 2.0, state, size, Style.YELLOW, Style.INK, false, Color(0, 0, 0, 0), _c * 0.78)
 	var times := "%s / %s" % [_fmt_time(info.position_ms), _fmt_time(info.duration_ms)]
 	var speed := "%s×" % str(info.speed)
 	var left := 2.0 + tag_w / _u
-	_t(left, y, times, Style.TEXT)
+	_t(ci, left, y, times, Style.TEXT)
 	var bar_x := _gx(left + times.length() + 2)
 	var bar_r := _gx(cols - speed.length() - 2)
 	var bar_y := _gy(y) + _c * 0.4
 	var span := maxf(0.0, bar_r - bar_x)
-	draw_rect(Rect2(bar_x, bar_y, span, _c * 0.2), Style.PANEL)
-	draw_rect(Rect2(bar_x, bar_y, span * minf(1.0, info.position_ms / maxf(1.0, info.duration_ms)), _c * 0.2), Style.YELLOW)
-	_t(cols - 1, y, speed, Style.YELLOW, false, true, 1.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	ci.draw_rect(Rect2(bar_x, bar_y, span, _c * 0.2), Style.PANEL)
+	ci.draw_rect(Rect2(bar_x, bar_y, span * minf(1.0, info.position_ms / maxf(1.0, info.duration_ms)), _c * 0.2), Style.YELLOW)
+	_t(ci, cols - 1, y, speed, Style.YELLOW, false, true, 1.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	var keys := "← → SEEK · DROP PAUSE · CW / CCW SPEED" if touch_on else "SPACE PAUSE · ← → 5 S · ↑ ↓ SPEED · R RESTART · Z PRACTICE · ESC EXIT"
-	_t(cols / 2.0, y + 0.9, keys, Style.DIM, true, false, 0.8, HORIZONTAL_ALIGNMENT_CENTER)
+	_t(ci, cols / 2.0, y + 0.9, keys, Style.DIM, true, false, 0.8, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _exit_tree() -> void:
@@ -2046,14 +2139,25 @@ func _exit_tree() -> void:
 
 func _draw() -> void:
 	RenderingServer.canvas_item_clear(_over)
-	if stats.is_empty() or pages.is_open():
+	_shown = _looks()
+	_moved = false
+	_table.visible = not stats.is_empty() and not pages.is_open()
+	if not _table.visible:
 		return
 	var stage := _stage()
 	draw_rect(Rect2(Vector2.ZERO, stage), Style.BG)
 	var play := _touch_layout(stage)
 	if touch_on:
 		_draw_touch()
-	_draw_brush()
+	_place_brush()
+	_place_table(play)
+	for seat in _seats:
+		seat.settle()
+	for layer: DrawLayer in [_brush_layer, _keys_layer, _notes_layer]:
+		layer.settle()
+
+
+func _place_table(play: Rect2) -> void:
 	var versus: bool = stats.versus and not bot_stats.is_empty() and bot_board.size() == board.size()
 	var portrait := not versus and play.size.y > play.size.x * 1.1
 	var cols := 40.0 if portrait else (2.0 * PANEL + GAP if versus else float(PANEL))
@@ -2069,45 +2173,47 @@ func _draw() -> void:
 	flashes = flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
 	bot_flashes = bot_flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
 	var title: String = "LAN MATCH" if net.get("active", false) else stats.mode_name
+	_bot_field = {}
 	if portrait:
+		var seat := _seats[0]
 		var shake := _shake_offset(0)
-		draw_set_transform(shake)
+		seat.shaken.position = shake
 		var px0 := _gx(10)
-		_hold_box(0, 1, 9, stats, px0 - 2.0)
+		seat.hold.put(_hold_box, [0.0, 1.0, 9.0, int(stats.hold), stats.hold_used, px0 - 2.0, _spot() + _skin()])
+		_field = _field_at(9, 0)
+		_put_board(seat.board, _field, board, flashes, stats, title, false)
 		var next: PackedByteArray = stats.next
-		_next_box(31, 1, 9, next.slice(0, 4), px0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0)
-		var pf := _board_at(9, 0, board, flashes, stats, title, false)
-		_field = pf
-		_board_marks(pf, stats, false)
-		_fx[0].place(pf, shake)
-		_callout(pf, callout, callout_at, callout_row, callout_col, shake)
-		draw_set_transform(Vector2.ZERO)
+		seat.next.put(_next_box, [31.0, 1.0, 9.0, next.slice(0, 4), px0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0, _spot() + _skin()])
+		_fx[0].place(_field, shake)
+		_callout(_field, callout, callout_at, callout_row, callout_col, shake)
+	else:
+		_peaks = _shared_peaks([history, bot_history] if versus else [history])
+		_field = _player(0, stats, board, flashes, callout, callout_at, history, false, title)
+		if (not versus or game.in_replay()) and cfg.input_hud:
+			_keys_layer.put(_draw_keys, [0.0, 12.0, _lit_keys(stats.inputs if game.in_replay() else null), _spot()])
+		if versus:
+			_bot_field = _player(PANEL + GAP, bot_stats, bot_board, bot_flashes, bot_callout, bot_callout_at, bot_history, true,
+				str(bot_stats.get("name", "Cold Clear")))
+	_notes_layer.put(_draw_notes, [portrait, versus, cols, now])
+
+
+## The words over and around the boards.
+func _draw_notes(ci: CanvasItem, portrait: bool, versus: bool, cols: float, now: float) -> void:
+	if portrait:
 		var prog: String = ("%d pts" % stats.score) if stats.blitz else (("%d/%d" % [stats.progress, stats.goal]) if stats.goal > 0 else "%dL" % stats.lines)
 		var clock := _fmt_time(stats.goal * 1000 - stats.time_ms) if stats.blitz else _fmt_time(stats.time_ms)
-		_t(20, 24.4, "%s   %s   %.2f pps" % [prog, clock, stats.pps], Style.TEXT, false, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
-		_overlays(pf, stats, now, false, false)
-		_draw_replay_bar(cols)
-		return
-	_peaks = _shared_peaks([history, bot_history] if versus else [history])
-	_bot_field = {}
-	var field := _player(0, stats, board, flashes, callout, callout_at, history, false, title)
-	_field = field
-	if now - finesse_at < CALLOUT_TIME:
-		_t(SIDE / 2.0, 11, "FINESSE", Style.BAD, true, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
-	if (not versus or game.in_replay()) and cfg.input_hud:
-		_overlay(0, 12, now, stats.inputs if game.in_replay() else null)
-	_overlays(field, stats, now, false, versus)
+		_t(ci, 20, 24.4, "%s   %s   %.2f pps" % [prog, clock, stats.pps], Style.TEXT, false, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
+	elif now - finesse_at < CALLOUT_TIME:
+		_t(ci, SIDE / 2.0, 11, "FINESSE", Style.BAD, true, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
+	_overlays(ci, _field, stats, now, false, versus)
 	if versus:
-		var name := str(bot_stats.get("name", "Cold Clear"))
 		if net.get("active", false):
 			var line := "ROUND %d   %d - %d" % [net.round, net.score_you, net.score_them]
 			if net.rematch_them and not net.rematch_you:
 				line += "   REMATCH?"
-			_t(PANEL + GAP + BOARD_COL + 11, 23.6, line, Style.DIM, true, false, 0.9, HORIZONTAL_ALIGNMENT_CENTER)
-		var bf := _player(PANEL + GAP, bot_stats, bot_board, bot_flashes, bot_callout, bot_callout_at, bot_history, true, name)
-		_bot_field = bf
-		_overlays(bf, bot_stats, now, true, true)
-	_draw_replay_bar(cols)
+			_t(ci, PANEL + GAP + BOARD_COL + 11, 23.6, line, Style.DIM, true, false, 0.9, HORIZONTAL_ALIGNMENT_CENTER)
+		_overlays(ci, _bot_field, bot_stats, now, true, true)
+	_draw_replay_bar(ci, cols)
 
 
 func _shake_offset(who: int) -> Vector2:

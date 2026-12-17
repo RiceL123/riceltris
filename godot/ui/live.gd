@@ -10,8 +10,11 @@ var kind := "zen"
 var text := ""
 var bare := false
 var game := RiceltrisGame.new()
-var _sig := ""
+var _set: Array = []
+var _params := {}
+var _shown: Array = []
 var _stats := {}
+var _bytes := PackedByteArray()
 var _flashes: Array = []
 var _done_at := -1.0
 var _worker: JavaScriptObject
@@ -58,6 +61,11 @@ func restart() -> void:
 		_:
 			game.reset(start, RiceltrisGame.MODE_ZEN, 0)
 			_paint_stack()
+	_bytes = _read_board()
+
+
+func _read_board() -> PackedByteArray:
+	return game.get_bot_board_bytes() if kind == "bot" else game.get_board_bytes()
 
 
 func _paint_stack() -> void:
@@ -67,8 +75,9 @@ func _paint_stack() -> void:
 	var top := RiceltrisGame.BOARD_HEIGHT - Attract.H
 	for y in Attract.H:
 		for x in Attract.W:
-			if grid[y][x] != 0:
-				game.paint(x, top + y, grid[y][x])
+			var k := grid[y * Attract.W + x]
+			if k != 0:
+				game.paint(x, top + y, k)
 
 
 func _start_worker() -> void:
@@ -81,10 +90,11 @@ func _start_worker() -> void:
 
 func _sync_config() -> void:
 	var c: Dictionary = app.cfg
-	var sig := "%s|%s|%s|%s|%s|%s|%s|%s" % [c.das, c.arr, c.sdf, c.randomizer, c.bot_turn_based, c.bot_pps, c.bot_think, str(app.bot_params)]
-	if sig == _sig:
+	var now := [c.das, c.arr, c.sdf, c.randomizer, c.bot_turn_based, c.bot_pps, c.bot_think]
+	if now == _set and app.bot_params == _params:
 		return
-	_sig = sig
+	_set = now
+	_params = app.bot_params.duplicate()
 	game.set_handling(c.das, c.arr, c.sdf)
 	game.set_countdown(false)
 	game.set_randomizer(int(c.randomizer))
@@ -124,7 +134,13 @@ func _process(dt: float) -> void:
 			restart()
 	elif kind == "zen" and str(_stats.get("state", "")) in ["top_out", "finished"]:
 		restart()
-	queue_redraw()
+	_flashes = _flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
+	_bytes = _read_board()
+	var shown := [_bytes, _stats.get("hold", 0), _stats.get("next", null), caption(), now if not _flashes.is_empty() else 0.0,
+		app.skin_tex, app.skin_style, app.skin_colors]
+	if shown != _shown:
+		_shown = shown
+		queue_redraw()
 
 
 func _gui_input(e: InputEvent) -> void:
@@ -163,7 +179,6 @@ func _block(r: Rect2, k: int, ghost: bool) -> void:
 
 
 func _draw() -> void:
-	var bytes: PackedByteArray = game.get_bot_board_bytes() if kind == "bot" else game.get_board_bytes()
 	var w := RiceltrisGame.BOARD_WIDTH
 	var h := RiceltrisGame.BOARD_HEIGHT
 	var above := RiceltrisGame.SHOWN_ABOVE
@@ -177,11 +192,11 @@ func _draw() -> void:
 	if not bare:
 		draw_rect(panel, Style.FIELD)
 		draw_rect(Rect2(x0, y0, w * cell, above * cell), Color(1, 1, 1, 0.03))
-	for i in range(above * w, mini(bytes.size(), w * h)):
-		if bytes[i] == 0:
+	for i in range(above * w, mini(_bytes.size(), w * h)):
+		if _bytes[i] == 0:
 			draw_rect(Rect2(x0 + (i % w) * cell + cell / 2 - 1, y0 + floori(i / float(w)) * cell + cell / 2 - 1, 2, 2), Color(1, 1, 1, 0.07))
-	for i in bytes.size():
-		var c := bytes[i]
+	for i in _bytes.size():
+		var c := _bytes[i]
 		if c == 0:
 			continue
 		var r := Rect2(x0 + (i % w) * cell, y0 + floori(i / float(w)) * cell, cell, cell)

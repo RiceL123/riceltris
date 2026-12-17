@@ -19,6 +19,7 @@ const STROKE := 1.4
 const TILES := [["Handling", "settings", "settings:0"], ["Controls", "controls", "settings:1"], ["Skins", "skins", "settings:4"],
 	["Sound", "sound", "settings:3"], ["Replays", "replays", "replays"], ["Scoring", "scoring", "scoring"],
 	["LAN Room", "lan", "lan"], ["About", "about", "about"]]
+const TILT := preload("res://ui/tilt.gdshader")
 
 var app: Node
 var pages: Node
@@ -61,6 +62,13 @@ var _bv: SubViewport
 var _bart: Control
 var _deep: Control
 var _ftilt := Vector2.ZERO
+var _face: Control
+var _face_tilt := ShaderMaterial.new()
+var _deep_tilt := ShaderMaterial.new()
+## The lines of text on the frame: where each starts, and the node that carries it through the tilt.
+var _texts: Array[DrawLayer] = []
+var _text_at := PackedVector2Array()
+var _picked := false
 var _view := {}
 var _live: LiveBoard
 var _skins: Array = []
@@ -151,16 +159,25 @@ func _flat(b: Button) -> void:
 func _button(draw_fn: Callable, on_press: Callable) -> Button:
 	var b := Button.new()
 	_flat(b)
-	b.draw.connect(func() -> void: draw_fn.call(b))
+	# Drawn on a child: a Control redraws itself when it is scaled, and the tilt scales these on every frame.
+	var art := Control.new()
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.set_anchors_preset(Control.PRESET_FULL_RECT)
+	art.draw.connect(func() -> void: draw_fn.call(art, b))
+	b.add_child(art)
 	var spot := _hoverables.size()
 	for sig in [b.pressed, b.focus_entered]:
 		sig.connect(func() -> void: pages.home_spot = spot)
 	b.pressed.connect(on_press)
 	for sig in [b.mouse_entered, b.mouse_exited, b.focus_entered, b.focus_exited]:
-		sig.connect(b.queue_redraw)
+		sig.connect(art.queue_redraw)
 	_track_hover(b)
 	_stage.add_child(b)
 	return b
+
+
+func _repaint(b: Button) -> void:
+	(b.get_child(0) as Control).queue_redraw()
 
 
 func _fill(ci: CanvasItem, pts: PackedVector2Array, col: Color) -> void:
@@ -222,11 +239,11 @@ func _build_brand() -> void:
 		Style.text(_brand, Vector2(x, h / 2.0 + Style.baseline(11, Style.MONO, 500)), "v" + version, 11, DIM, Style.MONO, 500, 0.1))
 	for q in [["settings", "settings:0", "Settings"], ["replays", "replays", "Replays"], ["about", "about", "About"],
 			["search", "", "Search"]]:
-		var b := _button(func(btn: Button) -> void:
+		var b := _button(func(ci: Control, btn: Button) -> void:
 			var col := Style.YELLOW if _hot(btn) else Color("f2f2ee")
 			var k := btn.size.x * 34.0 / 52.0
-			Icons.line(btn, q[0], Rect2((btn.size - Vector2(k, k)) / 2.0, Vector2(k, k)), col, STROKE)
-			btn.draw_rect(Rect2(0, btn.size.y - 2, btn.size.x, 2), Style.YELLOW if _hot(btn) else Color(1, 1, 1, 0.35)),
+			Icons.line(ci, q[0], Rect2((btn.size - Vector2(k, k)) / 2.0, Vector2(k, k)), col, STROKE)
+			ci.draw_rect(Rect2(0, btn.size.y - 2, btn.size.x, 2), Style.YELLOW if _hot(btn) else Color(1, 1, 1, 0.35)),
 			func() -> void: app.open_search() if q[0] == "search" else _go(q[1]))
 		b.tooltip_text = q[2]
 		_quick.append(b)
@@ -339,20 +356,20 @@ func _build_notice() -> void:
 	var tag := "IN PROGRESS" if live else "LAN"
 	var title := "RESUME" if live else "PLAY A FRIEND"
 	var sub: String = app.resume_summary() if live else "One room code, no server"
-	_notice = _button(func(b: Button) -> void:
+	_notice = _button(func(ci: Control, b: Button) -> void:
 		var r := Rect2(Vector2.ZERO, b.size)
-		b.draw_rect(r, PANEL)
+		ci.draw_rect(r, PANEL)
 		var k := 0.0
 		while k < r.size.x + r.size.y:
-			b.draw_line(Vector2(maxf(0, k - r.size.y), minf(r.size.y, k)), Vector2(minf(r.size.x, k), maxf(0, k - r.size.x)), Color(1, 1, 1, 0.03), 2.0)
+			ci.draw_line(Vector2(maxf(0, k - r.size.y), minf(r.size.y, k)), Vector2(minf(r.size.x, k), maxf(0, k - r.size.x)), Color(1, 1, 1, 0.03), 2.0)
 			k += 9
 		var edge := Style.YELLOW if live or _hot(b) else Color("56595f")
-		b.draw_rect(r.grow(-1), edge, false, 2.0)
+		ci.draw_rect(r.grow(-1), edge, false, 2.0)
 		var tw := Style.text_width(tag, 11, Style.DISPLAY, 700, 0.14) + 20
-		b.draw_rect(Rect2(0, 0, tw, 19), Style.YELLOW if live else Color("c8202e"))
-		Style.text(b, Vector2(10, 9.5 + Style.baseline(11, Style.DISPLAY, 700)), tag, 11, Style.INK if live else Color.WHITE, Style.DISPLAY, 700, 0.14)
-		Style.text(b, Vector2(22, 42 + Style.baseline(24, Style.DISPLAY, 700)), title, 24, Color.WHITE, Style.DISPLAY, 700, 0.06)
-		Style.text(b, Vector2(22, 66 + Style.baseline(12, Style.MONO, 500)), sub, 12, DIM, Style.MONO, 500, 0.06),
+		ci.draw_rect(Rect2(0, 0, tw, 19), Style.YELLOW if live else Color("c8202e"))
+		Style.text(ci, Vector2(10, 9.5 + Style.baseline(11, Style.DISPLAY, 700)), tag, 11, Style.INK if live else Color.WHITE, Style.DISPLAY, 700, 0.14)
+		Style.text(ci, Vector2(22, 42 + Style.baseline(24, Style.DISPLAY, 700)), title, 24, Color.WHITE, Style.DISPLAY, 700, 0.06)
+		Style.text(ci, Vector2(22, 66 + Style.baseline(12, Style.MONO, 500)), sub, 12, DIM, Style.MONO, 500, 0.06),
 		func() -> void:
 			if live:
 				app.resume()
@@ -362,7 +379,7 @@ func _build_notice() -> void:
 
 func _build_cards() -> void:
 	for i in app.MODES.size():
-		var b := _button(func(btn: Button) -> void: _draw_card(btn, i), func() -> void:
+		var b := _button(func(ci: Control, btn: Button) -> void: _draw_card(ci, btn, i), func() -> void:
 			if selected == i:
 				app.start_mode(i)
 			else:
@@ -377,7 +394,7 @@ func _card_left(i: int) -> float:
 	return 70.0 - i * 34.0 + i * i * 9.0
 
 
-func _draw_card(b: Button, i: int) -> void:
+func _draw_card(ci: Control, b: Button, i: int) -> void:
 	var m: Dictionary = app.MODES[i]
 	var on := selected == i
 	var hot := _hot(b)
@@ -389,38 +406,42 @@ func _draw_card(b: Button, i: int) -> void:
 		var col := Color(1, 0.871, 0, 0.7) if on else Color(1, 1, 1, 0.3)
 		var y := h / 2.0 - 6
 		while y < h / 2.0 + 7:
-			b.draw_rect(Rect2(w - 22, y, cable, 1), col)
+			ci.draw_rect(Rect2(w - 22, y, cable, 1), col)
 			y += 4
 	var pts := PackedVector2Array([Vector2(w * 0.14, 0) + d, Vector2(w, 0) + d, Vector2(w * 0.86, h) + d, Vector2(0, h) + d])
-	_fill(b, pts, Style.YELLOW if on else (FACE_HI if hot else FACE))
+	_fill(ci, pts, Style.YELLOW if on else (FACE_HI if hot else FACE))
 	var y2 := 0.0
 	while y2 < h:
 		var t := y2 / h
-		b.draw_line(Vector2(w * 0.14 * (1 - t), y2) + d, Vector2(w - w * 0.14 * t, y2) + d, Color(0, 0, 0, 0.035), 1.0)
+		ci.draw_line(Vector2(w * 0.14 * (1 - t), y2) + d, Vector2(w - w * 0.14 * t, y2) + d, Color(0, 0, 0, 0.035), 1.0)
 		y2 += 4
 	var inset := 18.0
 	for ly in [8.0, h - 10.0]:
 		var t: float = ly / h
-		b.draw_rect(Rect2(Vector2(maxf(inset, w * 0.14 * (1 - t)), ly) + d, Vector2(minf(w - inset, w - w * 0.14 * t) - maxf(inset, w * 0.14 * (1 - t)), 2)),
+		ci.draw_rect(Rect2(Vector2(maxf(inset, w * 0.14 * (1 - t)), ly) + d, Vector2(minf(w - inset, w - w * 0.14 * t) - maxf(inset, w * 0.14 * (1 - t)), 2)),
 			Color(0.078, 0.086, 0.102, 0.14))
 	var compact := not fitted
 	var icon := 28.0 if compact else 46.0
 	var left := 28.0 if compact else 52.0
 	var ink := Style.INK if on else CARD_INK
-	Icons.line(b, m.icon, Rect2(Vector2(left, (h - icon) / 2.0) + d, Vector2(icon, icon)), ink, STROKE)
+	Icons.line(ci, m.icon, Rect2(Vector2(left, (h - icon) / 2.0) + d, Vector2(icon, icon)), ink, STROKE)
 	var fs := 19 if compact else 28
 	var name_x := left + (30.0 if compact else 54.0) + (10.0 if compact else 14.0)
 	var label := str(m.get("short", m.name)).to_upper()
-	Style.text(b, Vector2(name_x, h / 2.0 + Style.baseline(fs, Style.DISPLAY, 700)) + d, label, fs, ink, Style.DISPLAY, 700, 0.08)
+	Style.text(ci, Vector2(name_x, h / 2.0 + Style.baseline(fs, Style.DISPLAY, 700)) + d, label, fs, ink, Style.DISPLAY, 700, 0.08)
 	var key := str(i + 1)
 	var kx := w - (24.0 if compact else 44.0) - Style.text_width(key, 12, Style.MONO, 600)
 	if kx > name_x + Style.text_width(label, fs, Style.DISPLAY, 700, 0.08) + 8:
-		Style.text(b, Vector2(kx, h / 2.0 + Style.baseline(12, Style.MONO, 600)) + d, key, 12, Style.INK if on else Color("6d7077"), Style.MONO, 600)
+		Style.text(ci, Vector2(kx, h / 2.0 + Style.baseline(12, Style.MONO, 600)) + d, key, 12, Style.INK if on else Color("6d7077"), Style.MONO, 600)
 
 
 func _build_frame() -> void:
 	_frame = _button(_draw_frame, _activate_frame)
 	_frame.tooltip_text = "Start the selected mode"
+	_face_tilt.shader = TILT
+	_deep_tilt.shader = TILT
+	_face = _frame.get_child(0)
+	_face.material = _face_tilt
 	_bv = SubViewport.new()
 	_bv.transparent_bg = true
 	_bv.disable_3d = true
@@ -428,19 +449,23 @@ func _build_frame() -> void:
 	_bart = Control.new()
 	_bart.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bart.draw.connect(_draw_boards_art)
+	_bart.draw.connect(_refresh_boards)
 	_bv.add_child(_bart)
 	_deep = Control.new()
 	_deep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_deep.material = _deep_tilt
 	_deep.draw.connect(_draw_deep)
 	_deep.add_child(_bv)
 	_frame.add_child(_deep)
 	_fx = Control.new()
 	_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fx.material = _face_tilt
 	_fx.draw.connect(_draw_fx)
 	_frame.add_child(_fx)
 	visibility_changed.connect(_sync_boards_view)
 	for k in 2:
 		var a := Attract.new(app)
+		a.draw.connect(_refresh_boards)
 		_bart.add_child(a)
 		_boards.append(a)
 
@@ -472,49 +497,50 @@ func _board_rects() -> Array:
 	return [Rect2(x, cy - bh / 2.0, bw, bh), Rect2(x + bw + gap * 2 + vs_w, cy - bh / 2.0, bw, bh)]
 
 
-func _draw_frame(b: Button) -> void:
+func _draw_frame(ci: Control, b: Button) -> void:
+	_text_at.clear()
 	var hot := _hot(b)
 	var w := b.size.x
 	var h := b.size.y
-	_prect(b, Rect2(-11, -11, w + 22, h + 22), LINE, false, 2.0)
-	_prect(b, Rect2(w * 0.28, -16, w * 0.44, 6), LINE)
+	_prect(ci, Rect2(-11, -11, w + 22, h + 22), LINE, false, 2.0)
+	_prect(ci, Rect2(w * 0.28, -16, w * 0.44, 6), LINE)
 	var my := h / 2.0
-	_pfill(b, PackedVector2Array([Vector2(-34, my - 12), Vector2(-22, my), Vector2(-34, my + 12)]), Style.YELLOW)
-	_pfill(b, PackedVector2Array([Vector2(w + 34, my - 12), Vector2(w + 22, my), Vector2(w + 34, my + 12)]), Style.YELLOW)
-	_prect(b, Rect2(0, 0, w, h), Color("08090b"))
+	_fill(ci, PackedVector2Array([Vector2(-34, my - 12), Vector2(-22, my), Vector2(-34, my + 12)]), Style.YELLOW)
+	_fill(ci, PackedVector2Array([Vector2(w + 34, my - 12), Vector2(w + 22, my), Vector2(w + 34, my + 12)]), Style.YELLOW)
+	_prect(ci, Rect2(0, 0, w, h), Color("08090b"))
 	var y := 0.0
 	while y < h:
-		_prect(b, Rect2(0, y, w, 1), Color(1, 1, 1, 0.025))
+		_prect(ci, Rect2(0, y, w, 1), Color(1, 1, 1, 0.025))
 		y += 3
 	var x := 0.0
 	while x < w:
-		_prect(b, Rect2(x, 0, 1, h), Color(0.588, 0.824, 1, 0.05))
+		_prect(ci, Rect2(x, 0, 1, h), Color(0.588, 0.824, 1, 0.05))
 		x += 58
 	y = 0.0
 	while y < h:
-		_prect(b, Rect2(0, y, w, 1), Color(0.588, 0.824, 1, 0.05))
+		_prect(ci, Rect2(0, y, w, 1), Color(0.588, 0.824, 1, 0.05))
 		y += 58
-	_prect(b, Rect2(0.5, 0.5, w - 1, h - 1), Color("5a5d66") if hot else Color("2e3238"), false, 1.0)
+	_prect(ci, Rect2(0.5, 0.5, w - 1, h - 1), Color("5a5d66") if hot else Color("2e3238"), false, 1.0)
 	var m: Dictionary = app.MODES[selected]
 	var versus: bool = m.key == "versus"
 	var viewing := _viewing >= 0
 	if viewing:
-		_draw_view(b)
+		_draw_view(ci, b)
 	var nfs := 30 if fitted else 22
 	var hx := 22.0 if fitted else 14.0
 	var hy := (16.0 if fitted else 12.0) + nfs * 0.85
 	var nm := str(TILES[_viewing][0] if viewing else m.name).to_upper()
 	var desc: String = _view.desc if viewing else m.sub
-	_ptext(b, Vector2(hx, hy), nm, nfs, Color("eceef0"), Style.DISPLAY, 700, 0.08)
+	_ptext(Vector2(hx, hy), nm, nfs, Color("eceef0"), Style.DISPLAY, 700, 0.08)
 	if fitted and not _wide_frame():
 		var sy := hy + 4 + 11
 		for line in _wrap(desc, 11, w - hx * 2):
-			_ptext(b, Vector2(hx, sy), line, 11, DIM, Style.MONO, 500, 0.04)
+			_ptext(Vector2(hx, sy), line, 11, DIM, Style.MONO, 500, 0.04)
 			sy += 15
 	elif fitted:
 		var sx := hx + Style.text_width(nm, nfs, Style.DISPLAY, 700, 0.08) + 14
 		var sub := _fit(desc, 12, Style.MONO, 500, 0.04, w - 22 - sx)
-		_ptext(b, Vector2(sx, hy), sub, 12, DIM, Style.MONO, 500, 0.04)
+		_ptext(Vector2(sx, hy), sub, 12, DIM, Style.MONO, 500, 0.04)
 	var pfs := 12 if fitted else 10
 	var hint := "CLICK TO OPEN" if viewing else "CLICK THE BOARD TO PLAY"
 	var hw := Style.text_width(hint, pfs, Style.MONO, 600, 0.16)
@@ -523,44 +549,48 @@ func _draw_frame(b: Button) -> void:
 		px = (w - hw - 20) / 2.0 + 20
 	var py := h - (14.0 if fitted else 10.0) - 8
 	var hc := Style.YELLOW if hot else DIM
-	_ptext(b, Vector2(px, py + Style.baseline(pfs, Style.MONO, 600)), hint, pfs, hc, Style.MONO, 600, 0.16)
-	_pfill(b, PackedVector2Array([Vector2(px - 20, py - 6), Vector2(px - 10, py), Vector2(px - 20, py + 6)]), Style.YELLOW)
+	_ptext(Vector2(px, py + Style.baseline(pfs, Style.MONO, 600)), hint, pfs, hc, Style.MONO, 600, 0.16)
+	_fill(ci, PackedVector2Array([Vector2(px - 20, py - 6), Vector2(px - 10, py), Vector2(px - 20, py + 6)]), Style.YELLOW)
+	for t in _texts:
+		t.settle()
+	_place_tilt()
+
 
 func _build_under() -> void:
-	_start = _button(func(b: Button) -> void: _draw_go(b, "START", "ENTER", app.MODES[selected].icon, false),
+	_start = _button(func(ci: Control, b: Button) -> void: _draw_go(ci, b, "START", "ENTER", app.MODES[selected].icon, false),
 		func() -> void: app.start_mode(selected))
-	_lan = _button(func(b: Button) -> void: _draw_go(b, "LAN ROOM", "L", "lan", true), func() -> void: pages.show_page("lan"))
+	_lan = _button(func(ci: Control, b: Button) -> void: _draw_go(ci, b, "LAN ROOM", "L", "lan", true), func() -> void: pages.show_page("lan"))
 
 
-func _draw_go(b: Button, text: String, key: String, icon_name: String, alt: bool) -> void:
+func _draw_go(ci: Control, b: Button, text: String, key: String, icon_name: String, alt: bool) -> void:
 	var w := b.size.x
 	var h := b.size.y
 	var pts := PackedVector2Array([Vector2.ZERO, Vector2(w, 0), Vector2(w - 26, h), Vector2(0, h)]) if alt \
 		else PackedVector2Array([Vector2.ZERO, Vector2(w, 0), Vector2(w, h), Vector2(26, h)])
-	_fill(b, pts, Color("fff066") if _hot(b) else Style.YELLOW)
+	_fill(ci, pts, Color("fff066") if _hot(b) else Style.YELLOW)
 	var lip := PackedVector2Array([Vector2(0, h - 5), Vector2(w - 26 * 5.0 / h, h - 5), pts[2], pts[3]]) if alt \
 		else PackedVector2Array([Vector2(26 * (h - 5) / h, h - 5), Vector2(w, h - 5), pts[2], pts[3]])
-	_fill(b, lip, Color("b89f00"))
+	_fill(ci, lip, Color("b89f00"))
 	var compact := not fitted
 	var icon := 26.0 if compact else 34.0
 	var fs := 18 if compact else 26
 	var x := (16.0 if alt else 30.0) if compact else (30.0 if alt else 46.0)
 	var cy := (h - 5) / 2.0
-	Icons.line(b, icon_name, Rect2(Vector2(x, cy - icon / 2.0), Vector2(icon, icon)), Style.INK, STROKE)
+	Icons.line(ci, icon_name, Rect2(Vector2(x, cy - icon / 2.0), Vector2(icon, icon)), Style.INK, STROKE)
 	x += icon + (10.0 if compact else 14.0)
-	Style.text(b, Vector2(x, cy + Style.baseline(fs, Style.DISPLAY, 700)), text, fs, Style.INK, Style.DISPLAY, 700, 0.1)
+	Style.text(ci, Vector2(x, cy + Style.baseline(fs, Style.DISPLAY, 700)), text, fs, Style.INK, Style.DISPLAY, 700, 0.1)
 	if not compact:
 		var kw := Style.text_width(key, 11, Style.MONO, 600) + 12
 		var kx := w - (46.0 if alt else 30.0) - kw
-		b.draw_rect(Rect2(kx, cy - 9, kw, 18), Style.INK)
-		Style.text(b, Vector2(kx, cy + Style.baseline(11, Style.MONO, 600)), key, 11, Style.YELLOW, Style.MONO, 600, 0.0, HORIZONTAL_ALIGNMENT_CENTER, kw)
+		ci.draw_rect(Rect2(kx, cy - 9, kw, 18), Style.INK)
+		Style.text(ci, Vector2(kx, cy + Style.baseline(11, Style.MONO, 600)), key, 11, Style.YELLOW, Style.MONO, 600, 0.0, HORIZONTAL_ALIGNMENT_CENTER, kw)
 
 
 func _build_tiles() -> void:
 	_tiles = _child(Control.new())
 	for i in TILES.size():
 		var t: Array = TILES[i]
-		var b := _button(func(btn: Button) -> void: _draw_tile(btn, t), func() -> void: _go(t[2]))
+		var b := _button(func(ci: Control, btn: Button) -> void: _draw_tile(ci, btn, t), func() -> void: _go(t[2]))
 		_stage.remove_child(b)
 		_tiles.add_child(b)
 		_tile_nodes.append(b)
@@ -574,26 +604,26 @@ func _go(target: String) -> void:
 		pages.show_page(target)
 
 
-func _draw_tile(b: Button, t: Array) -> void:
+func _draw_tile(ci: Control, b: Button, t: Array) -> void:
 	var hot := _hot(b)
 	var dy := -4.0 if hot and not app.reduced_motion else 0.0
 	var w := b.size.x
 	var h := b.size.y
 	var c := 14.0
 	var pts := PackedVector2Array([Vector2(0, dy), Vector2(w - c, dy), Vector2(w, c + dy), Vector2(w, h + dy), Vector2(c, h + dy), Vector2(0, h - c + dy)])
-	_fill(b, pts, FACE_HI if hot else FACE)
+	_fill(ci, pts, FACE_HI if hot else FACE)
 	var y := 0.0
 	while y < h:
 		var x0 := c - y if y > h - c else 0.0
 		var x1 := w - (c - y if y < c else 0.0)
-		b.draw_line(Vector2(maxf(0, x0), y + dy), Vector2(x1, y + dy), Color(0, 0, 0, 0.03), 1.0)
+		ci.draw_line(Vector2(maxf(0, x0), y + dy), Vector2(x1, y + dy), Color(0, 0, 0, 0.03), 1.0)
 		y += 4
-	b.draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0.078, 0.086, 0.102, 0.1), 2.0)
+	ci.draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0.078, 0.086, 0.102, 0.1), 2.0)
 	var icon := 44.0
 	var fs := 15
 	var top := (h - icon - 10 - fs) / 2.0 + dy
-	Icons.line(b, t[1], Rect2(Vector2((w - icon) / 2.0, top), Vector2(icon, icon)), CARD_INK, STROKE)
-	Style.text(b, Vector2(0, top + icon + 10 + fs * 0.8), str(t[0]).to_upper(), fs, CARD_INK, Style.DISPLAY, 700, 0.1, HORIZONTAL_ALIGNMENT_CENTER, w)
+	Icons.line(ci, t[1], Rect2(Vector2((w - icon) / 2.0, top), Vector2(icon, icon)), CARD_INK, STROKE)
+	Style.text(ci, Vector2(0, top + icon + 10 + fs * 0.8), str(t[0]).to_upper(), fs, CARD_INK, Style.DISPLAY, 700, 0.1, HORIZONTAL_ALIGNMENT_CENTER, w)
 
 
 func _build_badge() -> void:
@@ -634,28 +664,25 @@ func _build_badge() -> void:
 		if t != "":
 			app.set_setting("name", t)
 		_name.text = app.player_name()
-		_frame.queue_redraw())
+		_face.queue_redraw())
 	_badge.add_child(_name)
 
 
 func _select(i: int) -> void:
-	var first: bool = _boards[0].get_meta("garbage", -1) == -1
+	var first := not _picked
+	_picked = true
 	var changed: bool = i != selected or first
 	var swept: bool = i != selected and not first
 	selected = i
 	pages.home_selected = i
 	for b in _cards:
-		b.queue_redraw()
-	_start.queue_redraw()
+		_repaint(b)
+	_repaint(_start)
 	_pills.queue_redraw()
 	if changed:
 		var m: Dictionary = app.MODES[i]
 		for k in 2:
-			_bart.remove_child(_boards[k])
-			_boards[k].queue_free()
-			_boards[k] = Attract.new(app, 7 if k == 0 and m.art == "cheese" else 0)
-			_boards[k].set_meta("garbage", 7 if k == 0 and m.art == "cheese" else 0)
-			_bart.add_child(_boards[k])
+			_boards[k].deal(7 if k == 0 and m.art == "cheese" else 0)
 	_resize_frame(not first)
 	if swept:
 		_sweep()
@@ -697,8 +724,8 @@ func _place_hug() -> void:
 	_start.size = Vector2(bw, 76)
 	_lan.position = Vector2(STAGE.x / 2.0 - uw / 2.0 + bw + 6.0, 734)
 	_lan.size = Vector2(bw, 76)
-	_start.queue_redraw()
-	_lan.queue_redraw()
+	_repaint(_start)
+	_repaint(_lan)
 
 
 func _sweep() -> void:
@@ -732,7 +759,7 @@ func _place_boards() -> void:
 	_sync_boards_view()
 	_bart.queue_redraw()
 	_deep.queue_redraw()
-	_frame.queue_redraw()
+	_face.queue_redraw()
 
 
 func _sync_boards_view() -> void:
@@ -740,7 +767,13 @@ func _sync_boards_view() -> void:
 		return
 	var on := is_visible_in_tree() and (_viewing < 0 or _view_has_board())
 	_bart.visible = on
-	_bv.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+	if on:
+		_refresh_boards()
+
+
+## Renders the boards behind the frame once more. Between changes the last picture is kept.
+func _refresh_boards() -> void:
+	_bv.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _persp(p: Vector2, c: Vector2, ay: float, ax: float, dist: float) -> Vector2:
@@ -758,35 +791,34 @@ func _fp(p: Vector2) -> Vector2:
 	return _persp(p, _frame.size / 2.0, _ftilt.x, _ftilt.y, 1600.0)
 
 
-func _quad(r: Rect2) -> PackedVector2Array:
-	return PackedVector2Array([_fp(r.position), _fp(Vector2(r.end.x, r.position.y)), _fp(r.end), _fp(Vector2(r.position.x, r.end.y))])
-
-
 func _prect(ci: CanvasItem, r: Rect2, col: Color, filled := true, width := 1.0) -> void:
-	var q := _quad(r)
 	if filled:
-		_fill(ci, q, col)
+		ci.draw_rect(r, col)
 	else:
-		ci.draw_polyline(q + PackedVector2Array([q[0]]), col, width)
+		ci.draw_polyline(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y), r.position]),
+			col, width)
 
 
-func _pfill(ci: CanvasItem, pts: PackedVector2Array, col: Color) -> void:
-	var out := PackedVector2Array()
-	for v in pts:
-		out.append(_fp(v))
-	_fill(ci, out, col)
+func _ptext(pos: Vector2, text: String, fs: int, col: Color, family: int, weight: int, tracking := 0.0) -> void:
+	if _text_at.size() == _texts.size():
+		_texts.append(DrawLayer.under(_face))
+	_texts[_text_at.size()].put(Style.text, [Vector2.ZERO, text, fs, col, family, weight, tracking])
+	_text_at.append(pos)
 
 
-func _at(ci: CanvasItem, pos: Vector2) -> void:
-	var q := _fp(pos)
-	ci.draw_set_transform_matrix(Transform2D(_fp(pos + Vector2(1, 0)) - q, _fp(pos + Vector2(0, 1)) - q, q))
-
-
-func _ptext(ci: CanvasItem, pos: Vector2, text: String, fs: int, col: Color, family: int, weight: int, tracking := 0.0,
-		align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0) -> void:
-	_at(ci, pos)
-	Style.text(ci, Vector2.ZERO, text, fs, col, family, weight, tracking, align, width)
-	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+## Turns the frame and everything on it to the current tilt, without drawing any of it again.
+func _place_tilt() -> void:
+	var centre := _frame.size / 2.0
+	for m: ShaderMaterial in [_face_tilt, _deep_tilt]:
+		m.set_shader_parameter("centre", centre)
+		m.set_shader_parameter("tilt", _ftilt)
+	_deep_tilt.set_shader_parameter("far_centre", _boards_box().get_center())
+	_deep_tilt.set_shader_parameter("far_tilt", Vector2(deg_to_rad(2.0 * _par.x), deg_to_rad(-1.4 * _par.y)))
+	_deep_tilt.set_shader_parameter("far_shift", Vector2(_par.x * -26, _par.y * -18))
+	for i in _text_at.size():
+		var p := _text_at[i]
+		var q := _fp(p)
+		_texts[i].transform = Transform2D(_fp(p + Vector2(1, 0)) - q, _fp(p + Vector2(0, 1)) - q, q)
 
 
 func _boards_box() -> Rect2:
@@ -825,20 +857,20 @@ func _draw_deep() -> void:
 	var s := _deep.size
 	if s.x <= 0 or s.y <= 0:
 		return
-	var c := _boards_box().get_center()
-	var shift := Vector2(_par.x * -26, _par.y * -18)
-	var ay := deg_to_rad(2.0 * _par.x)
-	var ax := deg_to_rad(-1.4 * _par.y)
 	var n := 6
-	var tex := _bv.get_texture()
-	var white := PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE])
-	for i in n:
-		for j in n:
-			var uv := PackedVector2Array([Vector2(i, j) / n, Vector2(i + 1, j) / n, Vector2(i + 1, j + 1) / n, Vector2(i, j + 1) / n])
-			var pts := PackedVector2Array()
-			for u in uv:
-				pts.append(_fp(_persp(u * s, c, ay, ax, 700.0) + shift))
-			_deep.draw_polygon(pts, white, uv, tex)
+	var uvs := PackedVector2Array()
+	var pts := PackedVector2Array()
+	var tris := PackedInt32Array()
+	for j in n + 1:
+		for i in n + 1:
+			uvs.append(Vector2(i, j) / n)
+			pts.append(uvs[-1] * s)
+			if i < n and j < n:
+				var a := j * (n + 1) + i
+				var b := a + n + 1
+				tris.append_array([b, a, a + 1, a + 1, b + 1, b])
+	RenderingServer.canvas_item_add_triangle_array(_deep.get_canvas_item(), tris, pts, PackedColorArray([Color.WHITE]), uvs,
+		PackedInt32Array(), PackedFloat32Array(), _bv.get_texture().get_rid())
 
 
 func focus_name() -> void:
@@ -1230,7 +1262,7 @@ func _fit(text: String, fs: int, family: int, weight: int, tracking: float, widt
 	return out
 
 
-func _draw_view(b: Button) -> void:
+func _draw_view(ci: Control, b: Button) -> void:
 	var w := b.size.x
 	var hx := 22.0 if fitted else 14.0
 	var rects := _board_rects()
@@ -1245,27 +1277,27 @@ func _draw_view(b: Button) -> void:
 			var on := i == _skin_i
 			var label := _fit(str(_skin_data[i].name).to_upper(), 14, Style.DISPLAY, 600, 0.12, x1 - x0 - 90)
 			if on:
-				_prect(b, Rect2(x0, y, 4, 20), Style.YELLOW)
-			_ptext(b, Vector2(x0 + 14, y + 15), label, 14, Style.YELLOW if on else Color("eceae4"), Style.DISPLAY, 600, 0.12)
+				_prect(ci, Rect2(x0, y, 4, 20), Style.YELLOW)
+			_ptext(Vector2(x0 + 14, y + 15), label, 14, Style.YELLOW if on else Color("eceae4"), Style.DISPLAY, 600, 0.12)
 			if str(_skins[i]) == str(app.cfg.skin):
 				var tw := Style.text_width("SAVED", 10, Style.MONO, 600, 0.14) + 14
-				_prect(b, Rect2(x1 - tw, y + 1, tw, 18), Color("2c2f35"))
-				_ptext(b, Vector2(x1 - tw + 7, y + 14), "SAVED", 10, Style.YELLOW, Style.MONO, 600, 0.14)
+				_prect(ci, Rect2(x1 - tw, y + 1, tw, 18), Color("2c2f35"))
+				_ptext(Vector2(x1 - tw + 7, y + 14), "SAVED", 10, Style.YELLOW, Style.MONO, 600, 0.14)
 			y += 28
 		return
 	if _view.has("note"):
 		for line in _wrap(str(_view.note), 12, x1 - x0):
-			_ptext(b, Vector2(x0, y + 14), line, 12, Style.YELLOW, Style.MONO, 600, 0.04)
+			_ptext(Vector2(x0, y + 14), line, 12, Style.YELLOW, Style.MONO, 600, 0.04)
 			y += 18
 		y += 12
 	for row in _view.rows:
 		if y + 22 > bottom:
 			break
 		var k := str(row[0]).to_upper()
-		_ptext(b, Vector2(x0, y + 14), k, 13, DIM, Style.DISPLAY, 600, 0.14)
+		_ptext(Vector2(x0, y + 14), k, 13, DIM, Style.DISPLAY, 600, 0.14)
 		var kw := Style.text_width(k, 13, Style.DISPLAY, 600, 0.14) + 18
 		var v := _fit(str(row[1]), 14, Style.MONO, 600, 0.0, x1 - x0 - kw)
-		_ptext(b, Vector2(x1 - Style.text_width(v, 14, Style.MONO, 600), y + 14), v, 14, Color("eceae4"), Style.MONO, 600)
+		_ptext(Vector2(x1 - Style.text_width(v, 14, Style.MONO, 600), y + 14), v, 14, Color("eceae4"), Style.MONO, 600)
 		y += 26
 
 
@@ -1285,7 +1317,7 @@ func _process(dt: float) -> void:
 			_boards[0].skin = _skin_data[_skin_i]
 			_boards[0].queue_redraw()
 			_bart.queue_redraw()
-			_frame.queue_redraw()
+			_face.queue_redraw()
 	var want := _aim() if fitted and not app.reduced_motion else Vector2.ZERO
 	if _par.distance_to(want) > 0.0005:
 		_par = _par.lerp(want, 1.0 - exp(-dt / 0.09))
@@ -1314,8 +1346,7 @@ func _apply_parallax() -> void:
 	_tilt(_cards)
 	_tilt(_tile_nodes)
 	_ftilt = Vector2(deg_to_rad(6.0 * _par.x), deg_to_rad(-4.0 * _par.y))
-	_frame.queue_redraw()
-	_deep.queue_redraw()
+	_place_tilt()
 
 
 func _tilt(items: Array[Button]) -> void:
@@ -1405,7 +1436,7 @@ func _draw_fx() -> void:
 		var stripe := xf * PackedVector2Array([Vector2(-w / 2.0, -s.y * 0.9), Vector2(w / 2.0, -s.y * 0.9),
 			Vector2(w / 2.0, s.y * 0.9), Vector2(-w / 2.0, s.y * 0.9)])
 		for piece in Geometry2D.intersect_polygons(stripe, clip):
-			_pfill(_fx, piece, col)
+			_fill(_fx, piece, col)
 	for k in 60:
 		var c := k % 12
 		var r := floori(k / 12.0)
@@ -1439,6 +1470,7 @@ func _enter_view() -> void:
 		_boards[0].skin = _skin_data[_skin_i]
 	elif _viewing == 4 and not _replays.is_empty():
 		_live = LiveBoard.new(app, "replay", _replays[0].text)
+		_live.draw.connect(_refresh_boards)
 		_bart.add_child(_live)
 	_boards[0].queue_redraw()
 
