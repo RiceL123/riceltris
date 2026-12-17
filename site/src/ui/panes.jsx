@@ -1,8 +1,8 @@
-import { createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, SDF_STEPS, SHORTCUT_LABELS, SHORTCUT_ORDER, files, resetKeys } from "../store.js";
 import { ACTION_COLORS } from "../game.js";
 import { drawBlock, drawPiece } from "../blocks.js";
-import { ACTION_GLYPHS, keyboardSVG, padSVG } from "../devices.js";
+import { ACTION_GLYPHS, highlight, keyboardSVG, padSVG } from "../devices.js";
 import { RANDOMIZERS } from "../modes.js";
 import { chordParts } from "../shortcuts.js";
 import { settings, capturing, setCapturing } from "../state.js";
@@ -78,8 +78,11 @@ export function Controls(props) {
   };
   const listening = (kind, a) => capturing()?.kind === kind && capturing()?.action === a;
   const caps = (list, label) => (list.length ? list.map((n) => <span class="keycap">{label(n)}</span>) : <span class="muted">—</span>);
-  const kb = <div>{keyboardSVG(settings.keys, focus(), ACTION_COLORS, keyLabel)}</div>;
-  const pad = <div>{padSVG(settings.pad, focus(), ACTION_COLORS)}</div>;
+  const keyboard = createMemo(() => keyboardSVG(settings.keys, ACTION_COLORS, keyLabel));
+  const controller = createMemo(() => padSVG(settings.pad, ACTION_COLORS));
+  createEffect(() => [keyboard(), controller(), focus()], ([k, p, action]) => { highlight(k, action); highlight(p, action); });
+  const kb = <div>{keyboard()}</div>;
+  const pad = <div>{controller()}</div>;
   const legend = (
     <div class="legend">
       <For each={ACTION_ORDER}>

@@ -58,6 +58,9 @@ export function Home(props) {
 
   let root, stage, frame, far, captions, ring, fx, left, right, pboard;
   let motion = null;
+  let raf = 0;
+  let follow = null;
+  const wake = () => { if (follow) raf ||= requestAnimationFrame(follow); };
   const cards = [];
   const tiles = [];
 
@@ -66,6 +69,7 @@ export function Home(props) {
     if (reduced() || performance.now() - swept < 80) return;
     swept = performance.now();
     motion?.sweep();
+    wake();
     app.audio.unlock();
     app.audio.play("menu");
   };
@@ -84,7 +88,12 @@ export function Home(props) {
     return () => demos.forEach((d) => d.stop());
   });
   createEffect(() => [viewing() !== null, selected(), skin()], ([hidden]) => demos.forEach((d) => { d.paused = hidden; }));
-  createEffect(() => [fitted(), zoom(), mode().key === "versus" || viewing() !== null], ([fit, z, wideFrame]) => motion?.layout(fit, z, wideFrame ? WIDE : NARROW));
+  createEffect(() => [fitted(), zoom(), mode().key === "versus" || viewing() !== null], ([fit, z, wideFrame]) => {
+    motion?.layout(fit, z, wideFrame ? WIDE : NARROW);
+    wake();
+  });
+  // The notice is swapped for another when there is a game to resume, which can take the target with it.
+  createEffect(resumable, () => wake());
 
   let shownView;
   createEffect(viewing, (v) => {
@@ -159,7 +168,7 @@ export function Home(props) {
     loadSkins().then((loaded) => {
       if (!live || !loaded.length) return;
       let i = Math.max(0, loaded.findIndex((c) => c.id === settings.skin));
-      setSkinList(loaded.map(({ id, name }) => ({ id, name })));
+      setSkinList(loaded);
       setShownSkin(i);
       demo.skin = loaded[i].skin;
       timer = setInterval(() => {
@@ -192,7 +201,6 @@ export function Home(props) {
     let hovered = null;
     let laneY = null;
     let back = null;
-    let raf = 0;
     const focused = () => (stage.contains(document.activeElement) && document.activeElement.matches("button, .frame") ? document.activeElement : null);
     const target = () => (hovered?.isConnected ? hovered : null) || focused() || frame;
     const onMove = (e) => {
@@ -201,21 +209,26 @@ export function Home(props) {
       if (over && stage.contains(over)) hovered = over;
       laneY = null;
       back = null;
+      wake();
     };
     stage.addEventListener("pointermove", onMove);
     motion = new MenuMotion({ stage, frame, far, captions, fx, ring, still: reduced });
     motion.layout(fitted(), zoom(), mode().key === "versus" || viewing() !== null ? WIDE : NARROW);
-    let last = performance.now();
-    const follow = (now) => {
-      raf = requestAnimationFrame(follow);
+    // Runs while something moves, and sleeps until the pointer, the focus or the layout gives it a new aim.
+    let last = null;
+    follow = (now) => {
+      raf = 0;
       const t = target();
       if (t.classList.contains("tile")) setViewing(Number(t.dataset.tile));
       else if (t !== frame) setViewing(null);
       if (t.classList.contains("card") && t === hovered) select(Number(t.dataset.mode));
-      motion.frameAt(Math.min(0.05, Math.max(0, (now - last) / 1000)), t, t === frame ? laneY : null);
-      last = now;
+      const settled = motion.frameAt(last === null ? 1 / 60 : Math.min(0.05, Math.max(0, (now - last) / 1000)), t, t === frame ? laneY : null);
+      last = settled ? null : now;
+      if (!settled) wake();
     };
-    raf = requestAnimationFrame(follow);
+    wake();
+    document.addEventListener("focusin", wake);
+    document.addEventListener("focusout", wake);
     const fit = () => {
       setFitted(wide());
       setZoom(scale());
@@ -227,6 +240,7 @@ export function Home(props) {
       const sel = selected();
       const cur = (hovered?.isConnected ? hovered : null) || focused() || cards[sel];
       hovered = null;
+      wake();
       if (dir[0] === 0 && cur.classList.contains("card")) {
         cards[(sel + (dir[1] > 0 ? 1 : MODES.length - 1)) % MODES.length].focus();
         return;
@@ -262,7 +276,7 @@ export function Home(props) {
         const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code];
         if (dir) { nav(dir); return true; }
         if (e.code === "Enter" && hovered?.isConnected && hovered !== document.activeElement) { hovered.click(); return true; }
-        if (e.code === "Tab") hovered = null;
+        if (e.code === "Tab") { hovered = null; wake(); }
         if (e.code === "Enter" && !(document.activeElement?.tagName === "BUTTON" && !document.activeElement.classList.contains("card"))) {
           app.start(selected());
           return true;
@@ -272,8 +286,11 @@ export function Home(props) {
       },
     };
     return () => {
+      follow = null;
       cancelAnimationFrame(raf);
       cancelAnimationFrame(fitRaf);
+      document.removeEventListener("focusin", wake);
+      document.removeEventListener("focusout", wake);
       removeEventListener("resize", fit);
       showcase?.stop();
       app.consoleApi = null;

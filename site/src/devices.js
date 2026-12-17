@@ -24,19 +24,30 @@ function svg(tag, attrs = {}, text) {
   return e;
 }
 
-function owners(map, name) {
-  return ACTION_ORDER.filter((a) => (map[a] || []).includes(name));
+// What each key or button does: a lookup from its name to its actions.
+function owners(map) {
+  const out = new Map();
+  for (const a of ACTION_ORDER) for (const name of new Set(map[a] || [])) out.set(name, [...(out.get(name) ?? []), a]);
+  return (name) => out.get(name) ?? [];
+}
+
+// A part that goes dim while some other action is pointed at; see highlight().
+function bound(acts) {
+  return svg("g", acts.length ? { "data-acts": acts.join(" ") } : {});
+}
+
+export function highlight(device, action) {
+  for (const g of device.querySelectorAll("[data-acts]")) g.setAttribute("opacity", action && !g.dataset.acts.split(" ").includes(action) ? 0.28 : 1);
 }
 
 const THEME = {
   plate: "#17181b", plateEdge: "#2c2f35", key: "#24262b", keyEdge: "#0d0e10", label: "#7e818a", ink: "#121316",
 };
 
-function keyShape(g, x, y, w, h, acts, focus, colors, label, sub) {
+function keyShape(g, x, y, w, h, acts, colors, label, sub) {
   const a = acts[0];
-  const dim = focus && !acts.includes(focus);
   const fill = a ? colors[a] : THEME.key;
-  const grp = svg("g", { opacity: a && dim ? 0.28 : 1 });
+  const grp = bound(acts);
   grp.append(svg("rect", { x, y: y + 3, width: w, height: h - 3, fill: a ? "#000" : THEME.keyEdge, opacity: a ? 0.35 : 1 }));
   grp.append(svg("rect", { x, y, width: w, height: h - 3, fill }));
   if (a) grp.append(svg("rect", { x, y, width: w, height: 3, fill: "#fff", opacity: 0.25 }));
@@ -49,7 +60,8 @@ function keyShape(g, x, y, w, h, acts, focus, colors, label, sub) {
   g.append(grp);
 }
 
-export function keyboardSVG(keys, focus, colors, label) {
+export function keyboardSVG(keys, colors, label) {
+  const does = owners(keys);
   const U = 40;
   const G = 4;
   const W = 18.25 * U + 28;
@@ -67,19 +79,20 @@ export function keyboardSVG(keys, focus, colors, label) {
       if (r === 0) { [x, code, text] = k; text ??= code; }
       else if (Array.isArray(k)) [code, text, w = 1] = k;
       else { code = k; text = label(code); }
-      const acts = owners(keys, code);
-      keyShape(g, x * U, y, w * U - G, U - G, acts, focus, colors, text, acts.length ? ACTION_GLYPHS[acts[0]] : "");
+      const acts = does(code);
+      keyShape(g, x * U, y, w * U - G, U - G, acts, colors, text, acts.length ? ACTION_GLYPHS[acts[0]] : "");
       if (r !== 0) x += w;
     }
   });
   for (const [code, text, x, r] of ARROWS) {
-    const acts = owners(keys, code);
-    keyShape(g, x * U, (r + 0.4) * U, U - G, U - G, acts, focus, colors, text, acts.length ? ACTION_GLYPHS[acts[0]] : "");
+    const acts = does(code);
+    keyShape(g, x * U, (r + 0.4) * U, U - G, U - G, acts, colors, text, acts.length ? ACTION_GLYPHS[acts[0]] : "");
   }
   return root;
 }
 
-export function padSVG(pad, focus, colors) {
+export function padSVG(pad, colors) {
+  const does = owners(pad);
   const M = 150;
   const W = 620 + 2 * M;
   const H = 340;
@@ -101,10 +114,9 @@ export function padSVG(pad, focus, colors) {
 
   const anchors = [];
   const part = (name, shape, label, lx, ly) => {
-    const acts = owners(pad, name);
+    const acts = does(name);
     const a = acts[0];
-    const dim = focus && !acts.includes(focus);
-    const g = svg("g", { opacity: a && dim ? 0.28 : 1 });
+    const g = bound(acts);
     const el = shape();
     el.setAttribute("fill", a ? colors[a] : "#2e3137");
     el.setAttribute("stroke", a ? "#0d0e10" : "#44474f");
@@ -114,7 +126,7 @@ export function padSVG(pad, focus, colors) {
       "font-family": "JetBrains Mono", "font-size": 14, "font-weight": 700 }, a ? ACTION_GLYPHS[a] : label));
     if (acts.length) {
       g.append(svg("title", {}, acts.map((x) => ACTION_LABELS[x]).join(", ")));
-      anchors.push({ x: lx, y: ly, acts, dim });
+      anchors.push({ x: lx, y: ly, acts });
     }
     add(g);
   };
@@ -179,7 +191,7 @@ export function padSVG(pad, focus, colors) {
       const px = M + p.x;
       const edge = side ? W - 12 : 12;
       const elbow = side ? W - M + 4 : M - 4;
-      const g = svg("g", { opacity: p.dim ? 0.28 : 1 });
+      const g = bound(p.acts);
       const color = colors[p.acts[0]];
       const len = Math.hypot(elbow - px, ty - p.y) || 1;
       const ex = px + ((elbow - px) / len) * 20;

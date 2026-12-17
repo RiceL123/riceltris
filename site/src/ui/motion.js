@@ -176,9 +176,14 @@ export class MenuMotion {
     this.sweepBox = null;
   }
 
+  // Moves everything on by `dt`; true once nothing is left to move until the target or the layout changes.
   frameAt(dt, target, lane) {
     if (this.sweepAt !== null) this.stepSweep(dt);
-    if (!this.fitted) return;
+    if (this.fitted) this.follow(dt, target, lane);
+    return !this.moving && this.sweepAt === null;
+  }
+
+  follow(dt, target, lane) {
     if (target !== this.target || lane !== this.lane) {
       this.target = target;
       this.lane = lane;

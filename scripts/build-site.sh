@@ -5,7 +5,7 @@ out=target/site
 rm -rf "$out"
 mkdir -p "$out"
 cargo build --release -p riceltris-web --target wasm32-unknown-unknown
-wasm-bindgen --target web --no-typescript --out-dir "$out/pkg" target/wasm32-unknown-unknown/release/riceltris_web.wasm
+wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out/pkg" target/wasm32-unknown-unknown/release/riceltris_web.wasm
 link() { printf -- "-C link-arg=%s " "$@"; }
 RUSTFLAGS="-C panic=abort $(link \
   -sMODULARIZE=1 -sEXPORT_NAME=createColdClear -sENVIRONMENT=worker \

@@ -10,6 +10,7 @@ function send(json) {
   cc._cc_send(ptr);
   cc._free(ptr);
   flush();
+  wake();
 }
 
 function flush() {
@@ -20,13 +21,19 @@ function flush() {
   }
 }
 
+// Searches until there is nothing left to search, which only another message can change.
 const immediate = new MessageChannel();
 immediate.port1.onmessage = loop;
+let busy = false;
+function wake() {
+  if (busy) return;
+  busy = true;
+  immediate.port2.postMessage(0);
+}
 function loop() {
-  const busy = cc._cc_work(8);
+  busy = !!cc._cc_work(8);
   flush();
   if (busy) immediate.port2.postMessage(0);
-  else setTimeout(loop, 10);
 }
 
 onmessage = (e) => {
@@ -38,5 +45,4 @@ createColdClear().then((module) => {
   cc = module;
   for (const json of pending) send(json);
   pending.length = 0;
-  loop();
 });

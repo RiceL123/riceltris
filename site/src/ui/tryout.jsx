@@ -59,7 +59,7 @@ export function Tryout(props) {
   onSettled(() => {
     let statsAt = 0;
     let danger = false;
-    const onFrame = (b) => {
+    const onFrame = (b, resting) => {
       if (b.kind === "zen") {
         const heard = new Set();
         for (const ev of JSON.parse(b.s.events())) {
@@ -70,7 +70,7 @@ export function Tryout(props) {
         }
       } else b.s.bot_events();
       const now = performance.now();
-      if (now - statsAt < STATS_MS) return;
+      if (now - statsAt < STATS_MS && !resting) return;
       statsAt = now;
       const st = b.stats();
       if (b.kind === "zen" && st.danger && !danger) app.audio.play("danger");
@@ -84,9 +84,12 @@ export function Tryout(props) {
     ro.observe(canvas);
     const release = () => board.releaseAll();
     addEventListener("blur", release);
+    const wake = () => board.wake();
+    document.fonts.addEventListener("loadingdone", wake);
     return () => {
       ro.disconnect();
       removeEventListener("blur", release);
+      document.fonts.removeEventListener("loadingdone", wake);
       board.stop();
       board = null;
       clearTimeout(noteTimer);
@@ -99,6 +102,8 @@ export function Tryout(props) {
   watch(() => settings.randomizer, (v) => `${RANDOMIZERS[v] ?? "Piece order"} applied, board reset`);
   watch(() => skin(), () => ["Skin", String(settings.skin || "").replace(/^file:/, ""), "applied"].filter(Boolean).join(" "));
   watch(() => (bot() ? JSON.stringify([settings.bot_pps, settings.bot_think, settings.bot_params]) : ""), () => "Cold Clear restarted with new settings");
+
+  createEffect(() => [focused(), skin()], () => { board?.wake(); });
 
   createEffect(() => [settings.das, settings.arr, settings.sdf], () => { board?.configure(); });
 

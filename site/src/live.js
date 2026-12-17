@@ -6,33 +6,56 @@ const GHOST = 0x40;
 const ZEN = 0;
 const VERSUS = 3;
 
+// One board is up at a time, so they share what they have drawn.
+const sprites = new BlockSprites();
+const grid = new GridCache();
+
+function same(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+// Runs while its game does, and draws when something on it changed. A paused one sleeps until wake().
 export class LiveBoard {
   constructor(app, canvas, kind, opts = {}) {
     this.app = app;
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
-    this.sprites = new BlockSprites(4);
-    this.grid = new GridCache();
+    this.sprites = sprites;
+    this.grid = grid;
     this.kind = kind;
     this.opts = opts;
     this.s = new app.session.constructor();
     this.W = app.wasm.board_width();
     this.above = app.wasm.shown_above();
     this.H = app.wasm.board_height();
-    this.last = performance.now();
+    this.last = null;
+    this.raf = 0;
     this.live = true;
+    this.shown = { board: [], queue: "", skin: null };
     this.worker = null;
     this.cells = [null];
     for (let k = 1; k <= 7; k++) this.cells.push(app.wasm.piece_cells(k));
     this.configure();
     this.restart();
-    this.raf = requestAnimationFrame((t) => this.frame(t));
+  }
+
+  // Draw the next frame whatever has changed, and run on from there if not paused.
+  wake() {
+    this.shown.skin = null;
+    this.next();
+  }
+
+  next() {
+    if (this.live) this.raf ||= requestAnimationFrame((t) => this.frame(t));
   }
 
   configure() {
     const st = this.app.settings;
     this.s.set_handling(st.das, st.arr, st.sdf, SDF_INSTANT);
     this.s.set_countdown(false);
+    this.wake();
     if (this.kind === "bot") {
       this.s.reset_bot_params();
       for (const [k, v] of Object.entries(st.bot_params)) this.s.set_bot_param(k, v);
@@ -52,7 +75,9 @@ export class LiveBoard {
         this.worker.onmessage = (e) => this.s.bot_deliver(e.data);
       }
     } else this.s.reset(seed, ZEN, 0, this.app.settings.randomizer);
+    this.read = null;
     this.opts.onRestart?.(this);
+    this.wake();
   }
 
   paint(rows) {
@@ -76,29 +101,53 @@ export class LiveBoard {
     this.s.release_all();
   }
 
+  // As of the last tick.
   stats() {
-    return JSON.parse(this.kind === "bot" ? this.s.bot_stats() : this.s.stats());
+    return (this.read ??= JSON.parse(this.kind === "bot" ? this.s.bot_stats() : this.s.stats()));
   }
 
   frame(t) {
+    this.raf = 0;
     if (!this.live) return;
-    this.raf = requestAnimationFrame((n) => this.frame(n));
     if (!this.canvas.isConnected) { this.stop(); return; }
-    const dt = Math.min(0.1, (t - this.last) / 1000);
-    this.last = t;
-    if (!this.opts.paused?.()) this.s.tick(dt);
+    const resting = !!this.opts.paused?.();
+    const dt = Math.min(0.1, (t - (this.last ?? t)) / 1000);
+    this.last = resting ? null : t;
+    if (!resting) this.s.tick(dt);
+    this.read = null;
     if (this.worker) for (const msg of JSON.parse(this.s.bot_take_messages())) this.worker.postMessage(msg);
     if (this.kind === "replay") {
       const info = JSON.parse(this.s.replay_info());
       if (info.finished) this.restart();
     } else if (["top_out", "finished"].includes(this.stats().state)) this.restart();
-    this.draw(t);
-    this.opts.onFrame?.(this);
+    if (this.changed()) this.draw(t);
+    this.opts.onFrame?.(this, resting);
+    if (!resting) this.next();
+  }
+
+  bytes() {
+    return this.kind === "bot" ? this.s.bot_board() : this.s.board();
+  }
+
+  changed() {
+    const board = this.bytes();
+    const { skin } = this.app;
+    const queue = this.opts.queue ? this.queueKey() : "";
+    const { shown } = this;
+    // Bombs pulse, so a board with one is never still.
+    if (shown.skin === skin && shown.queue === queue && !board.includes(BOMB) && same(shown.board, board)) return false;
+    this.shown = { board, queue, skin };
+    return true;
+  }
+
+  queueKey() {
+    const { hold, hold_used, next } = this.stats();
+    return `${hold} ${hold_used} ${next}`;
   }
 
   draw(now) {
     const { ctx, canvas, W, H, above } = this;
-    const bytes = this.kind === "bot" ? this.s.bot_board() : this.s.board();
+    const bytes = this.bytes();
     const column = this.opts.queue === "right";
     const side = this.opts.queue && !column ? 5 : 0;
     const framed = !!this.opts.spawn;
