@@ -4,8 +4,9 @@ import { drawBlock } from "../blocks.js";
 import { Attract, Showcase, modeRecords } from "../console.js";
 import { LiveBoard } from "../live.js";
 import { MODES } from "../modes.js";
-import { go, patch, route } from "../router.js";
+import { go, patchSoon, route } from "../router.js";
 import { settings, resumable, skin, replaysChanged } from "../state.js";
+import { MenuMotion } from "./motion.js";
 import { Icon, Seg, ago, keyLabel } from "./widgets.jsx";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -13,11 +14,8 @@ const wide = () => innerWidth >= 900 && innerWidth / innerHeight >= 1.15;
 const scale = () => Math.min(innerWidth / 1600, innerHeight / 900);
 
 const PLUSES = [[3, 4], [60, 7], [93, 46], [28, 93], [78, 95], [36, 15]];
-const SPARKS = Array.from({ length: 60 }, (_, k) => {
-  const c = k % 12;
-  const r = Math.floor(k / 12);
-  return `left:${5 + c * 8.2}%;top:${10 + r * 19}%;--d:${(Math.abs(c - 5.5) * 0.035 + r * 0.02).toFixed(3)}s`;
-});
+const WIDE = 740;
+const NARROW = 380;
 
 const SKIN_CYCLE_MS = 1500;
 
@@ -53,9 +51,9 @@ export function Home(props) {
   const [shownSkin, setShownSkin] = createSignal(0);
   const [fitted, setFitted] = createSignal(wide());
   const [zoom, setZoom] = createSignal(scale());
-  const [tilt, setTilt] = createSignal(null);
 
-  let root, stage, frame, ring, fx, left, right, pboard;
+  let root, stage, frame, far, ring, fx, left, right, pboard;
+  let motion = null;
   const cards = [];
   const tiles = [];
 
@@ -63,25 +61,26 @@ export function Home(props) {
   const sweep = () => {
     if (reduced() || performance.now() - swept < 80) return;
     swept = performance.now();
-    fx.classList.remove("run");
-    void fx.offsetWidth;
-    fx.classList.add("run");
+    motion?.sweep();
     app.audio.unlock();
     app.audio.play("menu");
   };
   const select = (i) => {
     if (i === selected()) return;
     setSelected(i);
-    patch({ select: MODES[i].key });
+    patchSoon({ select: MODES[i].key });
     sweep();
   };
 
+  let demos = [];
   createEffect(() => [selected(), skin()], ([i, sk]) => {
     const m = MODES[i];
-    const demos = [new Attract(left, sk, m.art === "cheese" ? 7 : 0)];
+    demos = [new Attract(left, sk, m.art === "cheese" ? 7 : 0)];
     if (m.key === "versus") demos.push(new Attract(right, sk, 0));
     return () => demos.forEach((d) => d.stop());
   });
+  createEffect(() => [viewing() !== null, selected(), skin()], ([hidden]) => demos.forEach((d) => { d.paused = hidden; }));
+  createEffect(() => [fitted(), zoom(), mode().key === "versus" || viewing() !== null], ([fit, z, wideFrame]) => motion?.layout(fit, z, wideFrame ? WIDE : NARROW));
 
   let shownView;
   createEffect(viewing, (v) => {
@@ -89,11 +88,11 @@ export function Home(props) {
     shownView = v;
   });
 
-  createEffect(() => [viewing(), replaysChanged()], ([v]) => {
-    if (v !== 4) return;
-    let live = true;
-    latestReplay(app).catch(() => null).then((r) => live && setLatest(r));
-    return () => { live = false; };
+  let latestFor = -1;
+  createEffect(() => [viewing(), replaysChanged()], ([v, version]) => {
+    if (v !== 4 || latestFor === version) return;
+    latestFor = version;
+    latestReplay(app).catch(() => null).then((r) => latestFor === version && setLatest(r));
   });
 
   const settingsTab = (tab) => () => go("settings", { tab });
@@ -134,22 +133,26 @@ export function Home(props) {
   const boardKind = createMemo(() => preview()?.board ?? null);
   const replayText = createMemo(() => preview()?.text ?? null);
 
+  let showcase = null;
+  let skinSet = null;
+  const loadSkins = () => (skinSet ??= app.skinChoices().then(async (choices) => {
+    const loaded = await Promise.all(choices.map((c) => c.load().catch(() => null)));
+    return choices.map((c, i) => ({ id: c.id, name: c.name, skin: loaded[i] })).filter((c) => c.skin);
+  }));
   createEffect(() => [boardKind(), replayText(), skin()], ([kind, text, sk]) => {
     if (!kind || kind === "wait") return;
     if (kind === "replay") {
       const lb = new LiveBoard(app, pboard, "replay", { text, queue: "right" });
       return () => lb.stop();
     }
-    const demo = new Showcase(pboard, sk);
-    if (kind !== "skins") return () => demo.stop();
+    const demo = (showcase ??= new Showcase(pboard, sk));
+    demo.skin = sk;
+    demo.paused = false;
+    demo.draw();
+    if (kind !== "skins") return () => { demo.paused = true; };
     let live = true;
     let timer = 0;
-    app.skinChoices().then(async (choices) => {
-      const loaded = [];
-      for (const c of choices) {
-        const k = await c.load().catch(() => null);
-        if (k) loaded.push({ id: c.id, name: c.name, skin: k });
-      }
+    loadSkins().then((loaded) => {
       if (!live || !loaded.length) return;
       let i = Math.max(0, loaded.findIndex((c) => c.id === settings.skin));
       setSkinList(loaded.map(({ id, name }) => ({ id, name })));
@@ -165,7 +168,7 @@ export function Home(props) {
     return () => {
       live = false;
       clearInterval(timer);
-      demo.stop();
+      demo.paused = true;
     };
   });
   const record = () => records()[mode().key] ?? { runs: 0, last: "" };
@@ -199,28 +202,17 @@ export function Home(props) {
       back = null;
     };
     stage.addEventListener("pointermove", onMove);
-    const follow = () => {
+    motion = new MenuMotion({ stage, frame, far, fx, ring, still: reduced });
+    motion.layout(fitted(), zoom(), mode().key === "versus" || viewing() !== null ? WIDE : NARROW);
+    let last = performance.now();
+    const follow = (now) => {
+      raf = requestAnimationFrame(follow);
       const t = target();
       if (t.classList.contains("tile")) setViewing(Number(t.dataset.tile));
       else if (t !== frame) setViewing(null);
       if (t.classList.contains("card") && t === hovered) select(Number(t.dataset.mode));
-      const sr = stage.getBoundingClientRect();
-      const k = root.classList.contains("fitted") ? sr.width / 1600 : 1;
-      const r = t.getBoundingClientRect();
-      const pad = t === frame ? 22 : 9;
-      ring.style.cssText = `left:${(r.left - sr.left) / k - pad}px;top:${(r.top - sr.top) / k - pad}px;width:${r.width / k + pad * 2}px;height:${r.height / k + pad * 2}px`;
-      if (!reduced()) {
-        // Aim from where the target sits at rest, not where the tilt has moved it, so the tilt has no feedback.
-        let x = t.offsetWidth / 2;
-        let y = t.offsetHeight / 2;
-        for (let n = t; n && n !== stage && stage.contains(n); n = n.offsetParent) {
-          x += n.offsetLeft;
-          y += n.offsetTop;
-        }
-        if (t === frame && laneY !== null) y = (laneY - sr.top) / k;
-        setTilt([(x / stage.offsetWidth - 0.5).toFixed(3), (y / stage.offsetHeight - 0.5).toFixed(3)]);
-      }
-      raf = requestAnimationFrame(follow);
+      motion.frameAt(Math.min(0.05, Math.max(0, (now - last) / 1000)), t, t === frame ? laneY : null);
+      last = now;
     };
     raf = requestAnimationFrame(follow);
     const fit = () => {
@@ -282,6 +274,7 @@ export function Home(props) {
       cancelAnimationFrame(raf);
       cancelAnimationFrame(fitRaf);
       removeEventListener("resize", fit);
+      showcase?.stop();
       app.consoleApi = null;
     };
   });
@@ -290,13 +283,14 @@ export function Home(props) {
     <section
       ref={root}
       class={{ console: true, solo: !versus() && viewing() === null, viewing: viewing() !== null, fitted: fitted() }}
-      style={tilt() ? { "--sx": tilt()[0], "--sy": tilt()[1] } : undefined}
     >
       <div class="stage" ref={stage} style={fitted() ? { transform: `scale(${zoom()})` } : undefined}>
         <div class="fring" aria-hidden="true" ref={ring}><i class="tl" /><i class="tr" /><i class="bl" /><i class="br" /></div>
-        <For each={PLUSES}>{([x, y]) => <i class="plus" style={`left:${x}%;top:${y}%`} />}</For>
-        <i class="sweep s1" /><i class="sweep s2" />
-        <header class="topl">
+        <div class="deco" aria-hidden="true" data-z="-1.2">
+          <For each={PLUSES}>{([x, y]) => <i class="plus" style={`left:${x}%;top:${y}%`} />}</For>
+          <i class="sweep s1" /><i class="sweep s2" />
+        </div>
+        <header class="topl" data-z="0.6">
           <div class="brand">
             <span class="logo"><i /><i /><i /><i /></span>
             <b>RICELTRIS</b>
@@ -308,17 +302,17 @@ export function Home(props) {
             <button title="About" onClick={() => go("about")}><Icon name="about" /></button>
           </nav>
         </header>
-        <div class="pills">
+        <div class="pills" data-z="0.6">
           <span class="pill"><small>Last</small><b>{record().last || "—"}</b></span>
           <span class="pill"><small>Runs</small><b>{runs()}</b></span>
           <span class="pill bag"><small>Bag</small><Seg labels={["7", "14", "Rnd"]} current={settings.randomizer} onPick={(i) => app.set("randomizer", i)} /></span>
         </div>
         <Show when={resumable()} fallback={
-          <button class="notice" onClick={() => go("lan")}><span class="ntag">LAN</span><b>Play a friend</b><span>One room code, no server</span></button>
+          <button class="notice" data-z="0.6" onClick={() => go("lan")}><span class="ntag">LAN</span><b>Play a friend</b><span>One room code, no server</span></button>
         }>
-          <button class="notice live" onClick={() => app.resume()}><span class="ntag">In progress</span><b>Resume</b><span>{resumable()}</span></button>
+          <button class="notice live" data-z="0.6" onClick={() => app.resume()}><span class="ntag">In progress</span><b>Resume</b><span>{resumable()}</span></button>
         </Show>
-        <nav class="cards">
+        <nav class="cards" data-z="1" data-hug="left">
           <For each={MODES}>
             {(m, i) => (
               <button
@@ -335,77 +329,76 @@ export function Home(props) {
             )}
           </For>
         </nav>
-        <div class="frame" role="button" tabindex="0" aria-label="start the selected mode" ref={frame}
+        <div class="frame" data-z="0.3" data-hug="frame" role="button" tabindex="0" aria-label="start the selected mode" ref={frame}
           onClick={activate}
           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { activate(); e.preventDefault(); e.stopPropagation(); } }}>
           <i class="corner tl" /><i class="corner tr" /><i class="corner bl" /><i class="corner br" />
           <i class="mark ml" /><i class="mark mr" />
           <div class="well">
-            <div class="fx" aria-hidden="true" ref={fx}>
-              <b class="s1" /><b class="s2" /><b class="s3" />
-              <For each={SPARKS}>{(s) => <i style={s} />}</For>
-            </div>
-            <div class={{ boards: true, solo: !versus() }}>
-              <div class="bslot"><canvas class="attract" width="200" height="400" ref={left} /><span class="btag">{settings.name || "YOU"}</span></div>
-              <span class="vs">VS</span>
-              <div class="bslot two"><canvas class="attract" width="200" height="400" ref={right} /><span class="btag cc">COLD CLEAR</span></div>
-            </div>
-            <div class="fhead">
-              <b class="fname">{viewing() === null ? mode().name : TILES[viewing()][0]}</b>
-              <span class="fsub">{preview() ? preview().sub : mode().sub}</span>
-            </div>
-            <div class={{ pview: true, bare: !boardKind() }}>
-              <div class="bslot rich">
-                <canvas class="attract" width="432" height="600" ref={pboard} />
-                <Show when={preview()?.tag}><span class={{ btag: true, cc: !!preview().cc }}>{preview().tag}</span></Show>
+            <div class="far" ref={far}>
+              <div class={{ boards: true, solo: !versus() }}>
+                <div class="bslot"><canvas class="attract" width="200" height="400" ref={left} /><span class="btag">{settings.name || "YOU"}</span></div>
+                <span class="vs">VS</span>
+                <div class="bslot two"><canvas class="attract" width="200" height="400" ref={right} /><span class="btag cc">COLD CLEAR</span></div>
               </div>
-              <div class="tview">
-                <Show when={preview()}>
-                  <Show when={preview().note}>
-                    <div class="pnote"><b>{preview().note[0]}</b><span>{preview().note[1]}</span></div>
-                  </Show>
-                  <Show when={preview().rows?.length}>
-                    <dl class={{ dense: !!preview().dense }}>
-                      <For each={preview().rows}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For>
-                    </dl>
-                  </Show>
-                  <Switch>
-                    <Match when={preview().list === "skins"}>
-                      <ul class="plist">
-                        <For each={skinList()}>
-                          {(c, i) => (
-                            <li class={{ on: shownSkin() === i(), saved: settings.skin === c.id }}>
-                              <span>{c.name}</span>
-                              <Show when={settings.skin === c.id}><small>In use</small></Show>
-                            </li>
-                          )}
-                        </For>
-                      </ul>
-                    </Match>
-                    <Match when={preview().list === "about"}>
-                      <div class="pabout">
-                        <p>A falling-block puzzle game for the browser, the desktop and the terminal. Rules, replays and netcode live in one Rust core compiled to WebAssembly, with no server behind it.</p>
-                        <dl>
-                          <dt>Opponent</dt><dd>{`${a.bot.name} · ${a.bot.author}`}</dd>
-                          <dt>Built with</dt><dd>{a.libraries.map((l) => l.name).join(", ")}</dd>
-                          <dt>Languages</dt><dd>{(a.languages || []).join(", ")}</dd>
-                          <dt>License</dt><dd>{a.license}</dd>
-                          <dt>Source</dt><dd>{a.repository.replace(/^https?:\/\//, "")}</dd>
-                        </dl>
-                      </div>
-                    </Match>
-                  </Switch>
-                </Show>
+              <div class="fhead">
+                <b class="fname">{viewing() === null ? mode().name : TILES[viewing()][0]}</b>
+                <span class="fsub">{preview() ? preview().sub : mode().sub}</span>
               </div>
+              <div class={{ pview: true, bare: !boardKind() }}>
+                <div class="bslot rich">
+                  <canvas class="attract" width="432" height="600" ref={pboard} />
+                  <Show when={preview()?.tag}><span class={{ btag: true, cc: !!preview().cc }}>{preview().tag}</span></Show>
+                </div>
+                <div class="tview">
+                  <Show when={preview()}>
+                    <Show when={preview().note}>
+                      <div class="pnote"><b>{preview().note[0]}</b><span>{preview().note[1]}</span></div>
+                    </Show>
+                    <Show when={preview().rows?.length}>
+                      <dl class={{ dense: !!preview().dense }}>
+                        <For each={preview().rows}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For>
+                      </dl>
+                    </Show>
+                    <Switch>
+                      <Match when={preview().list === "skins"}>
+                        <ul class="plist">
+                          <For each={skinList()}>
+                            {(c, i) => (
+                              <li class={{ on: shownSkin() === i(), saved: settings.skin === c.id }}>
+                                <span>{c.name}</span>
+                                <Show when={settings.skin === c.id}><small>In use</small></Show>
+                              </li>
+                            )}
+                          </For>
+                        </ul>
+                      </Match>
+                      <Match when={preview().list === "about"}>
+                        <div class="pabout">
+                          <p>A falling-block puzzle game for the browser, the desktop and the terminal. Rules, replays and netcode live in one Rust core compiled to WebAssembly, with no server behind it.</p>
+                          <dl>
+                            <dt>Opponent</dt><dd>{`${a.bot.name} · ${a.bot.author}`}</dd>
+                            <dt>Built with</dt><dd>{a.libraries.map((l) => l.name).join(", ")}</dd>
+                            <dt>Languages</dt><dd>{(a.languages || []).join(", ")}</dd>
+                            <dt>License</dt><dd>{a.license}</dd>
+                            <dt>Source</dt><dd>{a.repository.replace(/^https?:\/\//, "")}</dd>
+                          </dl>
+                        </div>
+                      </Match>
+                    </Switch>
+                  </Show>
+                </div>
+              </div>
+              <div class="fplay"><i />{viewing() === null ? "Click the board to play" : "Click to open"}</div>
             </div>
-            <div class="fplay"><i />{viewing() === null ? "Click the board to play" : "Click to open"}</div>
+            <canvas class="fx" aria-hidden="true" ref={fx} />
           </div>
         </div>
-        <div class="under">
+        <div class="under" data-z="-0.5" data-hug="under">
           <button class="go" onClick={() => app.start(selected())}><Icon name={mode().icon} /><span>Start</span><kbd>Enter</kbd></button>
           <button class="go alt" onClick={() => go("lan")}><Icon name="lan" /><span>LAN Room</span><kbd>L</kbd></button>
         </div>
-        <div class="tiles">
+        <div class="tiles" data-z="1" data-hug="right">
           <For each={TILES}>
             {([label, ic, open], i) => (
               <button ref={(el) => (tiles[i()] = el)} class="tile" style={{ "--r": i() >> 1, "--c": i() & 1 }} data-tile={i()} onClick={open}>
@@ -415,7 +408,7 @@ export function Home(props) {
             )}
           </For>
         </div>
-        <footer class="badge">
+        <footer class="badge" data-z="0.6">
           <div class="avatar"><canvas width="64" height="64" ref={avatar} /></div>
           <div class="who">
             <label>Player</label>
@@ -427,7 +420,7 @@ export function Home(props) {
             <i class="bar" />
           </div>
         </footer>
-        <div class="foot"><span><i class="dot" />P2P · no server</span><span>Rust core · WASM</span></div>
+        <div class="foot" data-z="0.6"><span><i class="dot" />P2P · no server</span><span>Rust core · WASM</span></div>
       </div>
     </section>
   );

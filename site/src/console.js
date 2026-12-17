@@ -126,7 +126,7 @@ export class Attract {
   }
 
   step() {
-    if (document.hidden || !this.canvas.isConnected) return;
+    if (this.paused || document.hidden || !this.canvas.isConnected) return;
     const p = this.piece;
     if (p.y < p.target) p.y++;
     else {
@@ -301,7 +301,7 @@ export class Showcase {
   }
 
   step() {
-    if (document.hidden || !this.canvas.isConnected) return;
+    if (this.paused || document.hidden || !this.canvas.isConnected) return;
     if (this.flash) {
       if (--this.flash.t <= 0) {
         this.grid = this.grid.filter((_, y) => !this.flash.rows.includes(y));

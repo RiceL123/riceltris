@@ -23,10 +23,12 @@ export function href(page, query = {}) {
 }
 
 export function current() {
+  settle();
   return read();
 }
 
 export function go(page, query = {}, replace = false) {
+  settle();
   const url = href(page, query);
   if (url !== location.pathname + location.search) history[replace ? "replaceState" : "pushState"](null, "", url);
   setRoute({ page, query: clean(query), known: true });
@@ -37,8 +39,30 @@ export function patch(changes) {
   go(r.page, { ...r.query, ...changes }, true);
 }
 
+const PATCH_MS = 200;
+let pending = null;
+let pendingTimer = 0;
+
+function settle() {
+  if (!pending) return;
+  const changes = pending;
+  pending = null;
+  clearTimeout(pendingTimer);
+  patch(changes);
+}
+
+// For state that changes many times a second: browsers slow down or refuse frequent history writes. Anything
+// that reads the route or navigates settles it first.
+export function patchSoon(changes) {
+  pending = { ...pending, ...changes };
+  clearTimeout(pendingTimer);
+  pendingTimer = setTimeout(settle, PATCH_MS);
+}
+
 export function onPop(fn) {
   addEventListener("popstate", () => {
+    pending = null;
+    clearTimeout(pendingTimer);
     const r = read();
     setRoute(r);
     fn(r);
