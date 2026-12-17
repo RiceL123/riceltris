@@ -1,4 +1,3 @@
-use enum_map::Enum;
 use enumset::{EnumSet, EnumSetType};
 use serde::{Deserialize, Serialize};
 
@@ -43,7 +42,7 @@ pub struct PlacementInfo {
 }
 
 #[allow(clippy::derive_hash_xor_eq)]
-#[derive(EnumSetType, Enum, Debug, Hash, Serialize, Deserialize)]
+#[derive(EnumSetType, Debug, Hash, Serialize, Deserialize)]
 pub enum Piece {
     I,
     O,
@@ -158,6 +157,7 @@ macro_rules! rotation_lut {
 }
 
 impl PieceLocation {
+    #[inline(always)]
     pub const fn cells(&self) -> [(i8, i8); 4] {
         const LUT: [[[(i8, i8); 4]; 4]; 7] =
             piece_lut!(piece => rotation_lut!(rotation => rotation.rotate_cells(piece.cells())));
@@ -195,6 +195,7 @@ impl PieceLocation {
             .all(|&(x, y)| y >= 64 - board.cols[x as usize].leading_zeros() as i8)
     }
 
+    #[inline(always)]
     pub fn canonical_form(&self) -> PieceLocation {
         match self.piece {
             Piece::T | Piece::J | Piece::L => *self,
@@ -248,6 +249,7 @@ impl PieceLocation {
 }
 
 impl Board {
+    #[inline(always)]
     pub const fn occupied(&self, (x, y): (i8, i8)) -> bool {
         if x < 0 || x >= 10 || y < 0 || y >= 40 {
             return true;
@@ -264,6 +266,7 @@ impl Board {
         (!self.cols[x as usize] << (64 - y)).leading_ones() as i8
     }
 
+    #[inline(always)]
     pub fn place(&mut self, piece: PieceLocation) {
         for &(x, y) in &piece.cells() {
             debug_assert!((0..10).contains(&x));
@@ -272,6 +275,7 @@ impl Board {
         }
     }
 
+    #[inline(always)]
     pub fn line_clears(&self) -> u64 {
         self.cols.iter().fold(!0, |a, b| a & b)
     }
@@ -284,6 +288,7 @@ impl Board {
 }
 
 impl GameState {
+    #[inline(always)]
     pub fn advance(&mut self, next: Piece, placement: Placement) -> PlacementInfo {
         self.bag.remove(next);
         if self.bag.is_empty() {
@@ -308,7 +313,7 @@ impl GameState {
             lines_cleared: cleared_mask.count_ones(),
             combo: self.combo as u32,
             back_to_back,
-            perfect_clear: self.board.cols.iter().all(|&c| c == 0),
+            perfect_clear: cleared_mask != 0 && self.board.cols.iter().all(|&c| c == 0),
         }
     }
 }

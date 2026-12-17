@@ -1,215 +1,196 @@
-use std::cmp::Ordering;
-use std::collections::BinaryHeap;
-
-use ahash::AHashMap;
-
 use crate::data::*;
 
+/// riceltris: finds the same placements and soft drop distances as upstream, but keeps positions as
+/// bits (one `u64` of heights per rotation and column) instead of in hash maps, and expands them
+/// cheapest first, so each is expanded once.
 pub fn find_moves(board: &Board, piece: Piece) -> Vec<(Placement, u32)> {
     puffin::profile_function!();
-    let mut queue = BinaryHeap::new();
-    let mut values = AHashMap::new();
-    let mut underground_locks = AHashMap::new();
     let mut locks = Vec::with_capacity(64);
-    let collision_map = CollisionMaps::new(board, piece);
+    let maps = CollisionMaps::new(board, piece);
 
     let fast_mode = board.cols.iter().all(|&c| c.leading_zeros() > 64 - 16);
+    let mut search;
     if fast_mode {
-        for &rotation in &[
-            Rotation::North,
-            Rotation::East,
-            Rotation::South,
-            Rotation::West,
-        ] {
+        // Everything above the stack is reachable without soft drops, so only the gaps under it need a search.
+        let open = maps.gaps();
+        let no_gaps = open.iter().flatten().all(|&c| c == 0);
+        search = Search::new(open);
+        for rotation in ROTATIONS {
             for x in 0..10 {
-                let mut location = PieceLocation {
-                    piece,
-                    rotation,
-                    x,
-                    y: 19,
-                };
-                if collision_map.obstructed(location) {
+                let mut location = PieceLocation { piece, rotation, x, y: 19 };
+                if maps.obstructed(location) {
                     continue;
                 }
-                let distance = location.drop_distance(board);
+                let distance = maps.drop_distance(location);
                 location.y -= distance;
-                let mv = Placement {
-                    location,
-                    spin: Spin::None,
-                };
-
-                let mut update_position =
-                    update_position(&mut queue, &mut values, fast_mode, board);
-
-                if let Some(mv) = shift(location, &collision_map, -1) {
-                    update_position(mv, distance as u32);
+                if !no_gaps {
+                    search.push_neighbours(location, distance as u32, &maps, board);
                 }
-                if let Some(mv) = shift(location, &collision_map, 1) {
-                    update_position(mv, distance as u32);
-                }
-                if let Some(mv) = rotate_cw(location, &collision_map, board) {
-                    update_position(mv, distance as u32);
-                }
-                if let Some(mv) = rotate_ccw(location, &collision_map, board) {
-                    update_position(mv, distance as u32);
-                }
-
                 if location.canonical_form() == location {
-                    locks.push((mv, 0));
+                    locks.push((Placement { location, spin: Spin::None }, 0));
                 }
             }
         }
+        if no_gaps {
+            return locks;
+        }
     } else {
-        let mut spawned = PieceLocation {
-            piece,
-            rotation: Rotation::North,
-            x: 4,
-            y: 19,
-        };
-        if collision_map.obstructed(spawned) {
+        let mut spawned = PieceLocation { piece, rotation: Rotation::North, x: 4, y: 19 };
+        if maps.obstructed(spawned) {
             spawned.y += 1;
-            if collision_map.obstructed(spawned) {
+            if maps.obstructed(spawned) {
                 return vec![];
             }
         }
-        let spawned = Placement {
-            location: spawned,
-            spin: Spin::None,
-        };
-        queue.push(Intermediate {
-            soft_drops: 0,
-            mv: spawned,
-        });
-        values.insert(spawned, 0);
+        search = Search::new([[!0; 10]; 4]);
+        search.push(Placement { location: spawned, spin: Spin::None }, 0);
     }
 
-    while let Some(expand) = queue.pop() {
-        if expand.soft_drops != values.get(&expand.mv).copied().unwrap_or(40) {
-            continue;
-        }
+    let mut locked = [[[0u64; 10]; 4]; 3];
+    for soft_drops in 0..MAX_SOFT_DROPS {
+        while let Some(mv) = search.pop(soft_drops, piece) {
+            let drop_dist = maps.drop_distance(mv.location);
+            let dropped = Placement {
+                location: PieceLocation { y: mv.location.y - drop_dist, ..mv.location },
+                spin: if drop_dist == 0 { mv.spin } else { Spin::None },
+            };
 
-        let drop_dist = expand.mv.location.drop_distance(board);
-        let dropped = Placement {
-            location: PieceLocation {
-                y: expand.mv.location.y - drop_dist,
-                ..expand.mv.location
-            },
-            spin: if drop_dist == 0 {
-                expand.mv.spin
-            } else {
-                Spin::None
-            },
-        };
-
-        let sds = underground_locks
-            .entry(Placement {
-                location: dropped.location.canonical_form(),
-                ..dropped
-            })
-            .or_insert(expand.soft_drops);
-        *sds = expand.soft_drops.min(*sds);
-
-        let mut update_position = update_position(&mut queue, &mut values, fast_mode, board);
-
-        update_position(dropped, expand.soft_drops + drop_dist as u32);
-
-        if let Some(mv) = shift(expand.mv.location, &collision_map, -1) {
-            update_position(mv, expand.soft_drops);
-        }
-        if let Some(mv) = shift(expand.mv.location, &collision_map, 1) {
-            update_position(mv, expand.soft_drops);
-        }
-        if let Some(mv) = rotate_cw(expand.mv.location, &collision_map, board) {
-            update_position(mv, expand.soft_drops);
-        }
-        if let Some(mv) = rotate_ccw(expand.mv.location, &collision_map, board) {
-            update_position(mv, expand.soft_drops);
+            // Cheapest first, so the first way to a lock is the one with the fewest soft drops.
+            let lock = Placement { location: dropped.location.canonical_form(), ..dropped };
+            if insert(&mut locked, lock) {
+                locks.push((lock, soft_drops));
+            }
+            if drop_dist != 0 {
+                search.push(dropped, soft_drops + drop_dist as u32);
+            }
+            search.push_neighbours(mv.location, soft_drops, &maps, board);
         }
     }
-
-    locks.extend(underground_locks.into_iter());
     locks
 }
 
-fn update_position<'a>(
-    queue: &'a mut BinaryHeap<Intermediate>,
-    values: &'a mut AHashMap<Placement, u32>,
-    fast_mode: bool,
-    board: &'a Board,
-) -> impl FnMut(Placement, u32) + 'a {
-    move |target: Placement, soft_drops: u32| {
-        if fast_mode && target.location.above_stack(board) {
+const ROTATIONS: [Rotation; 4] = [Rotation::North, Rotation::East, Rotation::South, Rotation::West];
+const SPINS: [Spin; 3] = [Spin::None, Spin::Mini, Spin::Full];
+const MAX_SOFT_DROPS: u32 = 40;
+const END: u32 = u32::MAX;
+
+/// One bit per spin, rotation, column and height.
+type Positions = [[[u64; 10]; 4]; 3];
+
+/// Adds a position to a set. False if it was there already.
+#[inline(always)]
+fn insert(set: &mut Positions, mv: Placement) -> bool {
+    let l = mv.location;
+    let column = &mut set[mv.spin as usize][l.rotation as usize][l.x as usize];
+    let new = *column & 1 << l.y == 0;
+    *column |= 1 << l.y;
+    new
+}
+
+/// Positions waiting to be expanded, in one list per number of soft drops.
+struct Search {
+    /// The positions worth visiting, per rotation and column.
+    open: [[u64; 10]; 4],
+    /// Expanded already, so reached with as few soft drops as possible.
+    done: Positions,
+    heads: [u32; MAX_SOFT_DROPS as usize],
+    /// A waiting position and the index of the next one in its list.
+    waiting: Vec<(u16, u32)>,
+    /// Waiting with the number of soft drops in `queued_at`.
+    queued: Positions,
+    queued_at: u32,
+}
+
+impl Search {
+    fn new(open: [[u64; 10]; 4]) -> Self {
+        Search {
+            open,
+            done: [[[0; 10]; 4]; 3],
+            heads: [END; MAX_SOFT_DROPS as usize],
+            waiting: Vec::new(),
+            queued: [[[0; 10]; 4]; 3],
+            queued_at: 0,
+        }
+    }
+
+    #[inline(always)]
+    fn push(&mut self, mv: Placement, soft_drops: u32) {
+        let l = mv.location;
+        let (spin, rotation, x) = (mv.spin as usize, l.rotation as usize, l.x as usize);
+        let bit = 1u64 << l.y;
+        if soft_drops >= MAX_SOFT_DROPS || self.open[rotation][x] & !self.done[spin][rotation][x] & bit == 0 {
             return;
         }
-        let prev_sds = values.entry(target).or_insert(40);
-        if soft_drops < *prev_sds {
-            *prev_sds = soft_drops;
-            queue.push(Intermediate {
-                soft_drops,
-                mv: target,
-            });
+        // Moves cost nothing, so most positions are found again from each of their neighbours.
+        if soft_drops == self.queued_at && !insert(&mut self.queued, mv) {
+            return;
+        }
+        let head = &mut self.heads[soft_drops as usize];
+        self.waiting.push(((spin << 12 | rotation << 10 | x << 6) as u16 | l.y as u16, *head));
+        *head = self.waiting.len() as u32 - 1;
+    }
+
+    /// Takes a position reached with `soft_drops`, which must not go down between calls.
+    #[inline(always)]
+    fn pop(&mut self, soft_drops: u32, piece: Piece) -> Option<Placement> {
+        if self.queued_at != soft_drops {
+            self.queued_at = soft_drops;
+            self.queued = self.done;
+        }
+        loop {
+            let head = self.heads[soft_drops as usize];
+            if head == END {
+                return None;
+            }
+            let (at, next) = self.waiting[head as usize];
+            self.heads[soft_drops as usize] = next;
+            let mv = Placement {
+                location: PieceLocation {
+                    piece,
+                    rotation: match at >> 10 & 3 {
+                        0 => Rotation::North,
+                        1 => Rotation::West,
+                        2 => Rotation::South,
+                        _ => Rotation::East,
+                    },
+                    x: (at >> 6 & 15) as i8,
+                    y: (at & 63) as i8,
+                },
+                spin: SPINS[(at >> 12) as usize],
+            };
+            if insert(&mut self.done, mv) {
+                return Some(mv);
+            }
+        }
+    }
+
+    /// Queues what a piece can reach from `from` without dropping.
+    #[inline(always)]
+    fn push_neighbours(&mut self, from: PieceLocation, soft_drops: u32, maps: &CollisionMaps, board: &Board) {
+        for dx in [-1, 1] {
+            let location = PieceLocation { x: from.x + dx, ..from };
+            if !maps.obstructed(location) {
+                self.push(Placement { location, spin: Spin::None }, soft_drops);
+            }
+        }
+        if from.piece == Piece::O {
+            return;
+        }
+        for (rotation, kicks) in [
+            (from.rotation.cw(), &CW_KICKS[from.piece as usize][from.rotation as usize]),
+            (from.rotation.ccw(), &CCW_KICKS[from.piece as usize][from.rotation as usize]),
+        ] {
+            if let Some(mv) = rotate(PieceLocation { rotation, ..from }, maps, board, kicks) {
+                self.push(mv, soft_drops);
+            }
         }
     }
 }
 
-fn shift(mut location: PieceLocation, collision_map: &CollisionMaps, dx: i8) -> Option<Placement> {
-    location.x += dx;
-    if collision_map.obstructed(location) {
-        return None;
-    }
-    Some(Placement {
-        location,
-        spin: Spin::None,
-    })
-}
-
-fn rotate_cw(
-    from: PieceLocation,
-    collision_map: &CollisionMaps,
-    board: &Board,
-) -> Option<Placement> {
-    if from.piece == Piece::O {
-        return None;
-    }
-    const KICKS: [[[(i8, i8); 5]; 4]; 7] =
-        piece_lut!(piece => rotation_lut!(rotation => kicks(piece, rotation, rotation.cw())));
-    let unkicked = PieceLocation {
-        rotation: from.rotation.cw(),
-        ..from
-    };
-    rotate(
-        unkicked,
-        collision_map,
-        board,
-        KICKS[from.piece as usize][from.rotation as usize]
-            .iter()
-            .copied(),
-    )
-}
-
-fn rotate_ccw(
-    from: PieceLocation,
-    collision_map: &CollisionMaps,
-    board: &Board,
-) -> Option<Placement> {
-    if from.piece == Piece::O {
-        return None;
-    }
-    const KICKS: [[[(i8, i8); 5]; 4]; 7] =
-        piece_lut!(piece => rotation_lut!(rotation => kicks(piece, rotation, rotation.ccw())));
-    let unkicked = PieceLocation {
-        rotation: from.rotation.ccw(),
-        ..from
-    };
-    rotate(
-        unkicked,
-        collision_map,
-        board,
-        KICKS[from.piece as usize][from.rotation as usize]
-            .iter()
-            .copied(),
-    )
-}
+const CW_KICKS: [[[(i8, i8); 5]; 4]; 7] =
+    piece_lut!(piece => rotation_lut!(rotation => kicks(piece, rotation, rotation.cw())));
+const CCW_KICKS: [[[(i8, i8); 5]; 4]; 7] =
+    piece_lut!(piece => rotation_lut!(rotation => kicks(piece, rotation, rotation.ccw())));
 
 const fn offsets(piece: Piece, rotation: Rotation) -> [(i8, i8); 5] {
     match piece {
@@ -246,111 +227,92 @@ const fn kicks(piece: Piece, from: Rotation, to: Rotation) -> [(i8, i8); 5] {
     kicks
 }
 
+#[inline(always)]
 fn rotate(
     unkicked: PieceLocation,
-    collision_map: &CollisionMaps,
+    maps: &CollisionMaps,
     board: &Board,
-    kicks: impl Iterator<Item = (i8, i8)>,
+    kicks: &[(i8, i8); 5],
 ) -> Option<Placement> {
-    for (i, (dx, dy)) in kicks.enumerate() {
-        let target = PieceLocation {
-            x: unkicked.x + dx,
-            y: unkicked.y + dy,
-            ..unkicked
-        };
-        if collision_map.obstructed(target) {
-            continue;
+    let (i, location) = kicks
+        .iter()
+        .map(|&(dx, dy)| PieceLocation { x: unkicked.x + dx, y: unkicked.y + dy, ..unkicked })
+        .enumerate()
+        .find(|&(_, target)| !maps.obstructed(target))?;
+
+    let mut spin = Spin::None;
+    if location.piece == Piece::T {
+        let occupied = |(cx, cy): (i8, i8)| board.occupied((cx + location.x, cy + location.y)) as u32;
+        let front = occupied(location.rotation.rotate_cell((-1, 1))) + occupied(location.rotation.rotate_cell((1, 1)));
+        let back = occupied(location.rotation.rotate_cell((-1, -1))) + occupied(location.rotation.rotate_cell((1, -1)));
+        if front + back >= 3 {
+            spin = if front == 2 || i == 4 { Spin::Full } else { Spin::Mini };
         }
-
-        let spin;
-        if target.piece != Piece::T {
-            spin = Spin::None;
-        } else {
-            let corners = [(-1, -1), (1, -1), (-1, 1), (1, 1)]
-                .iter()
-                .filter(|&&(cx, cy)| board.occupied((cx + target.x, cy + target.y)))
-                .count();
-            let mini_corners = [(-1, 1), (1, 1)]
-                .iter()
-                .map(|&c| target.rotation.rotate_cell(c))
-                .filter(|&(cx, cy)| board.occupied((cx + target.x, cy + target.y)))
-                .count();
-
-            if corners < 3 {
-                spin = Spin::None;
-            } else if mini_corners == 2 || i == 4 {
-                spin = Spin::Full;
-            } else {
-                spin = Spin::Mini;
-            }
-        }
-
-        return Some(Placement {
-            location: target,
-            spin,
-        });
     }
-
-    None
+    Some(Placement { location, spin })
 }
 
-#[derive(Clone, Copy, Debug, Eq)]
-struct Intermediate {
-    mv: Placement,
-    soft_drops: u32,
-}
+/// Columns are stored this far in, so a piece kicked past a wall reads a solid column.
+const MARGIN: i8 = 3;
 
-impl PartialEq for Intermediate {
-    fn eq(&self, other: &Intermediate) -> bool {
-        self.soft_drops == other.soft_drops
-    }
-}
-
-impl Ord for Intermediate {
-    fn cmp(&self, other: &Intermediate) -> Ordering {
-        self.soft_drops.cmp(&other.soft_drops)
-    }
-}
-
-impl PartialOrd for Intermediate {
-    fn partial_cmp(&self, other: &Intermediate) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
+/// The heights at which the piece overlaps something, per rotation and column.
 struct CollisionMaps {
-    boards: [[u64; 10]; 4],
+    boards: [[u64; 16]; 4],
 }
 
 impl CollisionMaps {
+    #[inline(always)]
     fn new(board: &Board, piece: Piece) -> Self {
-        let mut boards = [[0; 10]; 4];
-        for rot in [
-            Rotation::North,
-            Rotation::West,
-            Rotation::South,
-            Rotation::East,
-        ] {
-            for (dx, dy) in rot.rotate_cells(piece.cells()) {
-                for x in 0..10 {
-                    let c = board.cols.get((x + dx) as usize).copied().unwrap_or(!0);
-                    let c = match dy < 0 {
-                        true => !(!c << -dy),
-                        false => c >> dy,
-                    };
-                    boards[rot as usize][x as usize] |= c;
+        const CELLS: [[[(i8, i8); 4]; 4]; 7] =
+            piece_lut!(piece => rotation_lut!(rotation => rotation.rotate_cells(piece.cells())));
+        let mut cols = [!0u64; 16];
+        cols[MARGIN as usize..][..10].copy_from_slice(&board.cols);
+        let mut boards = [[!0; 16]; 4];
+        for (map, cells) in boards.iter_mut().zip(&CELLS[piece as usize]) {
+            let map: &mut [u64; 10] = (&mut map[MARGIN as usize..][..10]).try_into().unwrap();
+            *map = [0; 10];
+            for &(dx, dy) in cells {
+                let from: &[u64; 10] = cols[(MARGIN + dx) as usize..][..10].try_into().unwrap();
+                if dy < 0 {
+                    for (m, &c) in map.iter_mut().zip(from) {
+                        *m |= !(!c << -dy);
+                    }
+                } else {
+                    for (m, &c) in map.iter_mut().zip(from) {
+                        *m |= c >> dy;
+                    }
                 }
             }
         }
         CollisionMaps { boards }
     }
 
+    #[inline(always)]
+    fn column(&self, piece: PieceLocation) -> u64 {
+        self.boards[piece.rotation as usize][(piece.x + MARGIN) as usize & 15]
+    }
+
+    #[inline(always)]
     fn obstructed(&self, piece: PieceLocation) -> bool {
-        let v = piece.y < 0
-            || self.boards[piece.rotation as usize]
-                .get(piece.x as usize)
-                .map(|&c| c & 1 << piece.y != 0)
-                .unwrap_or(true);
-        v
+        piece.y < 0 || self.column(piece) & 1 << piece.y != 0
+    }
+
+    /// How far an unobstructed piece falls before it lands.
+    #[inline(always)]
+    fn drop_distance(&self, piece: PieceLocation) -> i8 {
+        let below = self.column(piece) & ((1 << piece.y) - 1);
+        piece.y - (64 - below.leading_zeros() as i8)
+    }
+
+    /// The unobstructed heights that have something above them in the piece's way.
+    #[inline(always)]
+    fn gaps(&self) -> [[u64; 10]; 4] {
+        let mut out = [[0; 10]; 4];
+        for (gaps, map) in out.iter_mut().zip(&self.boards) {
+            for (gap, &c) in gaps.iter_mut().zip(&map[MARGIN as usize..]) {
+                *gap = !c & (!0u64).checked_shr(c.leading_zeros()).unwrap_or(0);
+            }
+        }
+        out
     }
 }

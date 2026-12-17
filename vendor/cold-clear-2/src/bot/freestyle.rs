@@ -1,6 +1,5 @@
 use std::ops::Add;
 
-use enum_map::EnumMap;
 use enumset::EnumSet;
 use ordered_float::OrderedFloat;
 use serde::{Deserialize, Serialize};
@@ -12,12 +11,15 @@ use crate::movegen::find_moves;
 
 pub struct Freestyle {
     dag: Dag<Eval>,
+    /// What the node being expanded leads to.
+    children: Vec<ChildData<Eval>>,
 }
 
 impl Freestyle {
     pub fn new(_options: &BotOptions, root: GameState, queue: &[Piece]) -> Self {
         Freestyle {
             dag: Dag::new(root, queue),
+            children: Vec::new(),
         }
     }
 }
@@ -39,59 +41,52 @@ impl Mode for Freestyle {
         self.dag.suggest()
     }
 
-    fn do_work(&self, options: &BotOptions) -> Statistics {
+    fn do_work(&mut self, options: &BotOptions) -> Statistics {
         puffin::profile_function!();
-        let mut new_stats = Statistics::default();
-        new_stats.selections += 1;
-
-        if let Some(node) = self
-            .dag
-            .select(options.speculate, options.config.freestyle_exploitation)
+        // riceltris: counting bits takes one instruction on any recent CPU, but only where the compiler may assume it.
+        #[cfg(target_arch = "x86_64")]
+        if std::is_x86_feature_detected!("popcnt")
+            && std::is_x86_feature_detected!("lzcnt")
+            && std::is_x86_feature_detected!("bmi1")
+            && std::is_x86_feature_detected!("bmi2")
         {
-            let (state, next) = node.state();
-            let next_possibilities = next.map(EnumSet::only).unwrap_or(state.bag);
+            // SAFETY: the CPU has all of them.
+            return unsafe { self.search_with_bit_counts(options) };
+        }
+        self.search(options)
+    }
+}
 
-            let mut moves = EnumMap::default();
-            {
-                puffin::profile_scope!("movegen");
-                for piece in next_possibilities | state.reserve {
-                    moves[piece] = find_moves(&state.board, piece);
-                }
+impl Freestyle {
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "popcnt,lzcnt,bmi1,bmi2")]
+    unsafe fn search_with_bit_counts(&mut self, options: &BotOptions) -> Statistics {
+        self.search(options)
+    }
+
+    #[inline(always)]
+    fn search(&mut self, options: &BotOptions) -> Statistics {
+        let mut new_stats = Statistics { selections: 1, ..Default::default() };
+        let Some((state, next)) = self.dag.select(options.speculate, options.config.freestyle_exploitation) else {
+            return new_stats;
+        };
+        let weights = &options.config.freestyle_weights;
+
+        let reserve_moves = find_moves(&state.board, state.reserve);
+        self.children.clear();
+        for next in next.map(EnumSet::only).unwrap_or(state.bag) {
+            let next_moves = if next == state.reserve { Vec::new() } else { find_moves(&state.board, next) };
+            for &(mv, sd_distance) in next_moves.iter().chain(&reserve_moves) {
+                let mut resulting_state = state;
+                let info = resulting_state.advance(next, mv);
+                let reward = reward(weights, &info, sd_distance);
+                self.children.push(ChildData { resulting_state, next, mv, reward });
             }
-
-            let mut children: EnumMap<_, Vec<_>> = EnumMap::default();
-
-            {
-                puffin::profile_scope!("eval");
-                for next in next_possibilities {
-                    let moves = moves[next].iter().chain(if next == state.reserve {
-                        [].iter()
-                    } else {
-                        moves[state.reserve].iter()
-                    });
-                    for &(mv, sd_distance) in moves {
-                        let mut state = state;
-                        let info = state.advance(next, mv);
-
-                        let (eval, reward) =
-                            evaluate(&options.config.freestyle_weights, state, &info, sd_distance);
-
-                        children[next].push(ChildData {
-                            resulting_state: state,
-                            mv,
-                            eval,
-                            reward,
-                        });
-                    }
-
-                    new_stats.nodes += children[next].len() as u64;
-                }
-            }
-
-            new_stats.expansions += 1;
-            node.expand(children);
         }
 
+        new_stats.nodes = self.children.len() as u64;
+        new_stats.expansions = 1;
+        self.dag.expand(&self.children, weights);
         new_stats
     }
 }
@@ -121,13 +116,8 @@ pub struct Weights {
     pub perfect_clear_override: bool,
 }
 
-fn evaluate(
-    weights: &Weights,
-    mut state: GameState,
-    info: &PlacementInfo,
-    softdrop: u32,
-) -> (Eval, Reward) {
-    let mut eval = 0.0;
+#[inline(always)]
+fn reward(weights: &Weights, info: &PlacementInfo, softdrop: u32) -> Reward {
     let mut reward = 0.0;
 
     // line clear rewards
@@ -152,87 +142,72 @@ fn evaluate(
     {
         reward += weights.wasted_t;
     }
+    reward += weights.softdrop * softdrop as f32;
+
+    Reward { value: reward.into() }
+}
+
+#[inline(always)]
+fn evaluate(weights: &Weights, state: &GameState) -> Eval {
+    let mut eval = 0.0;
+    let mut board = state.board;
+    let mut heights = board.cols.map(height);
+
     if state.back_to_back {
         eval += weights.has_back_to_back;
     }
-    reward += weights.softdrop * softdrop as f32;
 
     // cutouts
     let cutout_count = state.bag.contains(Piece::T) as usize
         + (state.reserve == Piece::T) as usize
         + (state.bag.len() <= 3) as usize;
     for _ in 0..cutout_count {
-        let location =
-            well_known_tslot_left(&state.board).or_else(|| well_known_tslot_right(&state.board));
-        let location = match location {
-            Some(v) => v,
-            None => break,
-        };
-        let mut board = state.board;
-        board.place(location);
-        eval += weights.tslot[board.line_clears().count_ones() as usize];
-        if board.line_clears().count_ones() > 1 {
-            board.remove_lines(board.line_clears());
-            state.board = board;
+        let Some(location) = well_known_tslot(&board, &heights) else { break };
+        let mut filled = board;
+        filled.place(location);
+        let lines = filled.line_clears();
+        eval += weights.tslot[lines.count_ones() as usize];
+        if lines.count_ones() > 1 {
+            filled.remove_lines(lines);
+            board = filled;
+            heights = board.cols.map(height);
         }
     }
+    let cols = &board.cols;
 
     // holes
-    eval += weights.holes
-        * state
-            .board
-            .cols
-            .iter()
-            .map(|&c| {
-                let height = 64 - c.leading_zeros();
-                let underneath = (1 << height) - 1;
-                let holes = !c & underneath;
-                holes.count_ones()
-            })
-            .sum::<u32>() as f32;
+    let cells: u32 = cols.iter().map(|c| c.count_ones()).sum();
+    let holes = heights.iter().sum::<u32>() - cells;
+    eval += weights.holes * holes as f32;
 
     // cell coveredness
     let mut coveredness = 0;
-    for &c in &state.board.cols {
-        let height = 64 - c.leading_zeros();
-        let underneath = (1 << height) - 1;
-        let mut holes = !c & underneath;
-        while holes != 0 {
-            let y = holes.trailing_zeros();
-            coveredness += (height - y).min(weights.max_cell_covered_height);
-            holes &= !(1 << y);
+    if holes != 0 {
+        for (&c, &height) in cols.iter().zip(&heights) {
+            let mut holes = !c & ((1 << height) - 1);
+            while holes != 0 {
+                let y = holes.trailing_zeros();
+                coveredness += (height - y).min(weights.max_cell_covered_height);
+                holes &= holes - 1;
+            }
         }
     }
     eval += weights.cell_coveredness * coveredness as f32;
 
     // tetris well depth
-    let (tetris_well_column, tetris_well_height) = state
-        .board
-        .cols
-        .iter()
-        .enumerate()
-        .map(|(i, &c)| (i, 64 - c.leading_zeros()))
-        .min_by_key(|&(_, h)| h)
-        .unwrap();
-    let full_lines_except_well = state
-        .board
-        .cols
-        .iter()
-        .enumerate()
-        .filter(|&(i, _)| i != tetris_well_column)
-        .map(|(_, &c)| c)
-        .fold(!0, |a, b| a & b);
-    let tetris_well_depth = (full_lines_except_well >> tetris_well_height).trailing_ones();
+    let (mut well, mut highest_point) = (0, heights[0]);
+    for (i, &h) in heights.iter().enumerate().skip(1) {
+        if h < heights[well] {
+            well = i;
+        }
+        highest_point = highest_point.max(h);
+    }
+    let full_lines_except_well =
+        cols.iter().enumerate().fold(!0, |a, (i, &c)| if i == well { a } else { a & c });
+    let tetris_well_depth = (full_lines_except_well >> heights[well]).trailing_ones();
     eval += tetris_well_depth as f32 * weights.tetris_well_depth;
 
     // height
-    let highest_point = state
-        .board
-        .cols
-        .iter()
-        .map(|&c| 64 - c.leading_zeros())
-        .max()
-        .unwrap();
     eval += weights.height * highest_point as f32;
     if highest_point > 10 {
         eval += weights.height_upper_half * (highest_point - 10) as f32;
@@ -242,68 +217,38 @@ fn evaluate(
     }
 
     // row transitions
-    let mut row_transitions = 0;
-    row_transitions += (!0 ^ state.board.cols[0]).count_ones();
-    row_transitions += (!0 ^ state.board.cols[9]).count_ones();
-    for cs in state.board.cols.windows(2) {
+    let mut row_transitions = (!cols[0]).count_ones() + (!cols[9]).count_ones();
+    for cs in cols.windows(2) {
         row_transitions += (cs[0] ^ cs[1]).count_ones();
     }
     eval += row_transitions as f32 * weights.row_transitions;
 
-    (
-        Eval { value: eval.into() },
-        Reward {
-            value: reward.into(),
-        },
-    )
+    Eval { value: eval.into() }
 }
 
-fn well_known_tslot_left(board: &Board) -> Option<PieceLocation> {
-    for (x, cols) in board.cols.windows(3).enumerate() {
-        let y = 64 - cols[0].leading_zeros();
-        if 64 - cols[1].leading_zeros() >= y {
-            continue;
-        }
-        if !board.occupied((x as i8 + 2, y as i8 - 1)) {
-            continue;
-        }
-        if board.occupied((x as i8 + 2, y as i8)) {
-            continue;
-        }
-        if !board.occupied((x as i8 + 2, y as i8 + 1)) {
-            continue;
-        }
-        return Some(PieceLocation {
-            piece: Piece::T,
-            rotation: Rotation::South,
-            x: x as i8 + 1,
-            y: y as i8,
-        });
-    }
-    None
+#[inline(always)]
+fn height(col: u64) -> u32 {
+    64 - col.leading_zeros()
 }
 
-fn well_known_tslot_right(board: &Board) -> Option<PieceLocation> {
-    for (x, cols) in board.cols.windows(3).enumerate() {
-        let y = 64 - cols[2].leading_zeros();
-        if 64 - cols[1].leading_zeros() >= y {
-            continue;
+/// A T slot open from above: a dip between a column at the dip's rim and one with a one-cell overhang
+/// above it. Looks for one with the overhang on the right first, then on the left.
+#[inline(always)]
+fn well_known_tslot(board: &Board, heights: &[u32; 10]) -> Option<PieceLocation> {
+    for (rim, overhang) in [(0, 2), (2, 0)] {
+        for x in 0..8 {
+            let y = heights[x + rim];
+            // Above the field counts as filled.
+            let col = board.cols[x + overhang] | !0 << 40;
+            if heights[x + 1] < y && col >> (y - 1) & 0b111 == 0b101 {
+                return Some(PieceLocation {
+                    piece: Piece::T,
+                    rotation: Rotation::South,
+                    x: x as i8 + 1,
+                    y: y as i8,
+                });
+            }
         }
-        if !board.occupied((x as i8, y as i8 - 1)) {
-            continue;
-        }
-        if board.occupied((x as i8, y as i8)) {
-            continue;
-        }
-        if !board.occupied((x as i8, y as i8 + 1)) {
-            continue;
-        }
-        return Some(PieceLocation {
-            piece: Piece::T,
-            rotation: Rotation::South,
-            x: x as i8 + 1,
-            y: y as i8,
-        });
     }
     None
 }
@@ -320,6 +265,12 @@ struct Reward {
 
 impl Evaluation for Eval {
     type Reward = Reward;
+    type Weights = Weights;
+
+    #[inline(always)]
+    fn evaluate(weights: &Weights, state: &GameState) -> Self {
+        evaluate(weights, state)
+    }
 
     fn average(of: impl Iterator<Item = Option<Self>>) -> Self {
         let mut count = 0;

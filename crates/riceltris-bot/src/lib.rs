@@ -10,7 +10,7 @@ use riceltris_core::board::{TOTAL_HEIGHT, cell};
 use riceltris_core::piece::ActivePiece;
 use riceltris_core::{Game, GameEvent, GameState, PieceKind, WIDTH};
 
-pub use cold_clear_2::BotConfig;
+pub use cold_clear_2::{BotConfig, MAX_NODES_PER_MOVE};
 
 const PREVIEW_PIECES: usize = 5;
 const BAG_SIZE: usize = PieceKind::ALL.len();
@@ -411,6 +411,15 @@ impl BotPlayer {
         self.waiting = false;
     }
 
+    /// Drops the search, which can hold gigabytes, while the game is left for something else. The bot starts a new one
+    /// from where it stands at the next `update`.
+    pub fn rest(&mut self) {
+        self.engine.invalidate();
+        self.engine.send(FrontendMessage::Stop);
+        self.synced = false;
+        self.waiting = false;
+    }
+
     pub fn take_messages(&mut self) -> Vec<String> {
         match &mut self.engine.backend {
             Backend::External { outbox, .. } => std::mem::take(outbox),
@@ -522,6 +531,41 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(bot.game.stats().pieces >= before + 5);
+    }
+
+    #[test]
+    fn a_bot_with_no_moves_left_stops_searching() {
+        use cold_clear_2::InlineBot;
+        // Blocks up to the spawn rows: wherever the bot looks, the game is over.
+        let lost: Vec<Vec<Option<&str>>> = (0..40).map(|y| (0..10).map(|x| (y < 24 && (x + y) % 9 != 0).then_some("G")).collect()).collect();
+        let open = vec![vec![None::<&str>; 10]; 40];
+        let start = |board| serde_json::from_value(serde_json::json!({
+            "type": "start", "board": board, "queue": ["T", "I", "O", "S", "Z", "L"], "hold": null, "combo": 0, "back_to_back": false,
+            "randomizer": { "type": "seven_bag", "bag_state": ["J"] },
+        })).unwrap();
+        let mut bot = InlineBot::new(BotConfig { node_limit: 20_000, ..BotConfig::default() });
+        let rests = |bot: &mut InlineBot| (0..2_000).any(|_| !bot.work(std::time::Duration::from_millis(1)));
+        bot.handle(start(lost));
+        assert!(rests(&mut bot), "still searching a lost game");
+        bot.handle(start(open));
+        assert!(bot.work(std::time::Duration::ZERO), "a new game sets it going again");
+        assert!(rests(&mut bot));
+    }
+
+    #[test]
+    fn a_rested_bot_drops_its_search_and_plays_on() {
+        let cfg = Config { mode: GameMode::Versus, countdown_steps: 0, ..Config::default() };
+        let mut bot = BotPlayer::new_external(Game::new(cfg, 5), 20.0, BotConfig::default());
+        let sent = |bot: &mut BotPlayer| -> Vec<String> {
+            let kind = |m: String| serde_json::from_str::<serde_json::Value>(&m).unwrap()["type"].as_str().unwrap().to_string();
+            bot.take_messages().into_iter().map(kind).collect()
+        };
+        bot.update(0.01);
+        sent(&mut bot);
+        bot.rest();
+        assert_eq!(sent(&mut bot), ["stop"]);
+        bot.update(0.01);
+        assert_eq!(sent(&mut bot), ["stop", "start"]);
     }
 
     #[test]

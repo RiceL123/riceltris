@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use riceltris_bot::BotConfig;
+use riceltris_bot::{BotConfig, MAX_NODES_PER_MOVE};
 use riceltris_core::{Config, GameAction, GameMode, Randomizer};
 use serde::{Deserialize, Serialize};
 
@@ -159,7 +159,7 @@ pub const CC_FIELDS: [CcField; 11] = [
     CcField::PerfectClear,
 ];
 
-const NODE_LADDER: [u64; 11] = [0, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000];
+const NODE_LADDER: [u64; 11] = [1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 300_000, 500_000, 1_000_000, MAX_NODES_PER_MOVE];
 
 impl CcField {
     pub fn label(self) -> &'static str {
@@ -193,7 +193,7 @@ impl CcField {
         match self {
             CcField::ThinkMs => format!("{:.0} ms", cc.think_ms),
             CcField::NodeLimit => match cc.config.node_limit {
-                0 => "max (3M)".into(),
+                MAX_NODES_PER_MOVE.. => "max (3M)".into(),
                 n if n >= 1_000_000 => format!("{}M nodes", n / 1_000_000),
                 n => format!("{}k nodes", n as f64 / 1000.0),
             },
@@ -219,7 +219,7 @@ impl CcField {
                 return false;
             }
             CcField::NodeLimit => {
-                let i = NODE_LADDER.iter().position(|&n| n >= cc.config.node_limit).unwrap_or(0) as i32;
+                let i = NODE_LADDER.iter().position(|&n| n >= cc.config.node_limit).unwrap_or(NODE_LADDER.len() - 1) as i32;
                 let i = (i + dir).clamp(0, NODE_LADDER.len() as i32 - 1);
                 cc.config.node_limit = NODE_LADDER[i as usize];
             }
@@ -280,6 +280,10 @@ impl Settings {
         self.arr_ms = self.arr_ms.clamp(0.0, MAX_ARR_MS);
         self.sdf = migrate_legacy_sdf(self.sdf).clamp(1.0, SDF_INSTANT);
         self.bot_pps = self.bot_pps.clamp(MIN_BOT_PPS, MAX_BOT_PPS);
+        // No limit used to be the default, and was saved as 0 whether or not anyone had picked it.
+        if self.cold_clear.config.node_limit == 0 {
+            self.cold_clear.config.node_limit = BotConfig::default().node_limit;
+        }
         if !MODES.iter().any(|(id, _)| *id == self.mode) {
             self.mode = "sprint40".into();
         }
@@ -408,6 +412,22 @@ mod tests {
         assert_eq!(step_sdf(SDF_INSTANT, -1), 500.0);
         assert_eq!(step_sdf(40.0, 1), 60.0);
         assert_eq!(step_sdf(7.0, 1), 8.0);
+    }
+
+    #[test]
+    fn a_saved_search_without_a_limit_gets_the_default() {
+        let mut s = Settings::default();
+        assert_eq!(CcField::NodeLimit.value(&s.cold_clear), "300k nodes");
+        s.cold_clear.config.node_limit = 0;
+        let mut back: Settings = toml::from_str(&toml::to_string_pretty(&s).unwrap()).unwrap();
+        back.sanitize();
+        assert_eq!(back.cold_clear.config.node_limit, 300_000);
+        for _ in 0..NODE_LADDER.len() {
+            CcField::NodeLimit.adjust(&mut back.cold_clear, 1, false);
+        }
+        assert_eq!(CcField::NodeLimit.value(&back.cold_clear), "max (3M)");
+        back.sanitize();
+        assert_eq!(back.cold_clear.config.node_limit, MAX_NODES_PER_MOVE);
     }
 
     #[test]

@@ -16,13 +16,20 @@ pub struct Bot {
     current: GameState,
     queue: VecDeque<Piece>,
     mode: ModeEnum,
+    /// riceltris: steps that found nothing new, less `STEPS_PER_FIND` for each that did.
+    fruitless: u32,
 }
+
+/// riceltris: once this many more steps than it should take have found nothing, nearly every line of play ends in a loss.
+const FRUITLESS_STEPS: u32 = 10_000;
+const STEPS_PER_FIND: u32 = 8;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct BotConfig {
     pub freestyle_weights: freestyle::Weights,
     pub freestyle_exploitation: f64,
-    /// riceltris: max search nodes per move (0 = unlimited).
+    /// riceltris: max search nodes per move (0 = as many as `MAX_NODES_PER_MOVE`). The default plays about as well as
+    /// 1M nodes, for a third of the work.
     #[serde(default)]
     pub node_limit: u64,
 }
@@ -51,7 +58,7 @@ trait Mode {
     fn advance(&mut self, options: &BotOptions, mv: Placement) -> Option<ModeSwitch>;
     fn new_piece(&mut self, options: &BotOptions, piece: Piece);
     fn suggest(&self, options: &BotOptions) -> Vec<Placement>;
-    fn do_work(&self, options: &BotOptions) -> Statistics;
+    fn do_work(&mut self, options: &BotOptions) -> Statistics;
 }
 
 enum ModeSwitch {
@@ -65,11 +72,13 @@ impl Bot {
             queue: queue.iter().copied().collect(),
             mode: Freestyle::new(&options, root, queue).into(),
             options,
+            fruitless: 0,
         }
     }
 
     pub fn advance(&mut self, mv: Placement) {
         puffin::profile_function!();
+        self.fruitless = 0;
         self.current.advance(self.queue.pop_front().unwrap(), mv);
         if let Some(to) = self.mode.advance(&self.options, mv) {
             self.switch(to);
@@ -78,6 +87,7 @@ impl Bot {
 
     pub fn new_piece(&mut self, piece: Piece) {
         puffin::profile_function!();
+        self.fruitless = 0;
         self.queue.push_back(piece);
         self.mode.new_piece(&self.options, piece);
     }
@@ -87,9 +97,17 @@ impl Bot {
         self.mode.suggest(&self.options)
     }
 
-    pub fn do_work(&self) -> Statistics {
+    pub fn do_work(&mut self) -> Statistics {
         puffin::profile_function!();
-        self.mode.do_work(&self.options)
+        let stats = self.mode.do_work(&self.options);
+        self.fruitless = if stats.nodes == 0 { self.fruitless + 1 } else { self.fruitless.saturating_sub(STEPS_PER_FIND) };
+        stats
+    }
+
+    /// riceltris: whether there is next to nothing left to search until the game moves on. Without this, a bot that has
+    /// lost never reaches its node limit, and keeps a processor core busy for nothing.
+    pub fn is_stuck(&self) -> bool {
+        self.fruitless >= FRUITLESS_STEPS
     }
 
     fn switch(&mut self, to: ModeSwitch) {

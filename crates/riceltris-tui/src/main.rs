@@ -429,6 +429,7 @@ impl App {
         self.stop_replay();
         let pb = riceltris_core::replay::Playback::new(rep);
         let game = std::mem::replace(&mut self.game, pb.game.clone());
+        self.rest_bot();
         let bot = self.bot.take();
         self.replay = Some(ReplayView { pb, saved: Some((game, bot)), pending: 0.0 });
         self.callout = None;
@@ -751,7 +752,15 @@ impl App {
         self.bot_flashes.retain(|(_, t)| now - *t < ui::FLASH_TIME);
     }
 
+    /// Gives back the memory of the bot's search while its game is left for the menu or a replay.
+    fn rest_bot(&mut self) {
+        if let Some(bot) = &mut self.bot {
+            bot.rest();
+        }
+    }
+
     fn open_menu(&mut self) {
+        self.rest_bot();
         self.release_all();
         self.emu.clear();
         self.menu = Some(Menu { sel: 0, capture: None });

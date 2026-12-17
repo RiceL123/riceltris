@@ -18,7 +18,6 @@ mod dag;
 pub mod tbp;
 #[macro_use]
 pub mod data;
-mod map;
 pub mod movegen;
 mod sync;
 
@@ -31,6 +30,9 @@ mod sync;
 pub const MAX_NODES_PER_MOVE: u64 = 3_000_000;
 #[cfg(target_os = "emscripten")]
 pub const MAX_NODES_PER_MOVE: u64 = 1_000_000;
+
+/// riceltris: how many nodes are expanded between looks at the clock, or at the other threads.
+pub(crate) const STEPS_PER_CHECK: usize = 16;
 
 /// riceltris: the effective per-move node limit for a configured `node_limit`.
 pub fn effective_node_limit(node_limit: u64) -> u64 {
@@ -226,14 +228,17 @@ impl InlineBot {
         Vec::new()
     }
 
-    /// Searches for up to `budget`. Returns false when idle (no game, or the
-    /// per-move node limit is reached), so the caller can back off.
+    /// Searches for up to `budget`. Returns false when idle (no game, nothing left to
+    /// search, or the per-move node limit is reached), so the caller can back off.
     pub fn work(&mut self, budget: std::time::Duration) -> bool {
-        let Some(bot) = &self.bot else { return false };
+        let Some(bot) = &mut self.bot else { return false };
         let limit = effective_node_limit(self.config.node_limit);
         let t0 = std::time::Instant::now();
-        while self.nodes < limit {
-            self.nodes += bot.do_work().nodes;
+        while self.nodes < limit && !bot.is_stuck() {
+            // Asking for the time is slow in a browser next to one step of the search.
+            for _ in 0..STEPS_PER_CHECK {
+                self.nodes += bot.do_work().nodes;
+            }
             if t0.elapsed() >= budget {
                 return true;
             }
