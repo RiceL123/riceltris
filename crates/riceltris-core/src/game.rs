@@ -152,6 +152,21 @@ pub fn attack_table() -> Vec<(String, u32)> {
     rows
 }
 
+/// Takes whole steps out of a backlog of time, at most `limit` of them.
+pub(crate) fn take_steps(backlog_ms: &mut f64, step_ms: f64, limit: u64) -> u64 {
+    if step_ms == 1.0 {
+        let n = (*backlog_ms as u64).min(limit);
+        *backlog_ms -= n as f64;
+        return n;
+    }
+    let mut n = 0;
+    while *backlog_ms >= step_ms && n < limit {
+        *backlog_ms -= step_ms;
+        n += 1;
+    }
+    n
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameState {
     Countdown,
@@ -203,6 +218,7 @@ pub struct Game {
     outgoing: u32,
     steps: u64,
     log: Vec<Entry>,
+    recording: bool,
 }
 
 impl Game {
@@ -243,6 +259,7 @@ impl Game {
             outgoing: 0,
             steps: 0,
             log: Vec::new(),
+            recording: true,
         };
         let map = game.config.map.clone();
         game.board.load_bottom(&map);
@@ -269,6 +286,7 @@ impl Game {
         g.release_all();
         g.events.clear();
         g.log.clear();
+        g.recording = true;
         g.steps = 0;
         g.accumulator_ms = 0.0;
         g.pending_garbage.clear();
@@ -287,12 +305,21 @@ impl Game {
 
     pub fn restart(&mut self) {
         let seed = self.seed.wrapping_mul(RESTART_SEED_MULTIPLIER).wrapping_add(RESTART_SEED_INCREMENT);
+        let recording = self.recording;
         *self = Game::new(self.config.clone(), seed);
+        self.recording = recording;
         self.events.push(GameEvent::Restarted);
     }
 
     fn record(&mut self, op: Op) {
-        self.log.push(Entry { step: self.steps, op });
+        if self.recording {
+            self.log.push(Entry { step: self.steps, op });
+        }
+    }
+
+    /// For a game that is itself a replay, whose moves are on record already.
+    pub(crate) fn stop_recording(&mut self) {
+        self.recording = false;
     }
 
     pub fn log(&self) -> &[Entry] {
@@ -405,11 +432,79 @@ impl Game {
 
     pub fn tick(&mut self, dt_secs: f64) {
         self.accumulator_ms = (self.accumulator_ms + dt_secs * 1000.0).min(MAX_BACKLOG_MS);
-        while self.accumulator_ms >= self.config.step_ms {
-            self.accumulator_ms -= self.config.step_ms;
-            self.steps += 1;
-            self.step(self.config.step_ms);
+        let steps = take_steps(&mut self.accumulator_ms, self.config.step_ms, u64::MAX);
+        self.advance_steps(steps);
+    }
+
+    /// The same as `n` calls of `step_once`, but quick through the time when nothing moves.
+    pub(crate) fn advance_steps(&mut self, mut n: u64) {
+        while n > 0 {
+            let idle = self.skip_idle(n);
+            n -= idle;
+            if n > 0 {
+                self.step_once();
+                n -= 1;
+            }
         }
+    }
+
+    /// Jumps over up to `limit` steps that would only move clocks on, and returns how many. Stops
+    /// short of any step in which a clock runs out.
+    fn skip_idle(&mut self, limit: u64) -> u64 {
+        if matches!(self.state, GameState::Finished | GameState::TopOut) {
+            self.steps += limit;
+            return limit;
+        }
+        // Whole milliseconds add up to the same in one go as one by one; fractions might round differently.
+        if self.config.step_ms != 1.0 {
+            return 0;
+        }
+        let before = |clock: f64, end: f64| if clock.fract() == 0.0 { ((end - clock).ceil() - 1.0).max(0.0) as u64 } else { 0 };
+        let shifting = self.shift_dir != 0;
+        if self.state == GameState::Countdown {
+            let next_number = (self.countdown().unwrap_or(1) - 1) as f64 * self.config.countdown_step_ms;
+            let mut idle = before(-self.countdown_ms, -next_number).saturating_sub(1).min(limit);
+            if shifting {
+                idle = idle.min(before(self.das_held_ms, f64::INFINITY));
+                self.das_held_ms += idle as f64;
+            }
+            self.countdown_ms -= idle as f64;
+            self.steps += idle;
+            return idle;
+        }
+
+        let mut idle = limit.min(before(self.stats.elapsed_ms, self.history.next_ms()));
+        if let GameMode::Blitz { secs } = self.config.mode {
+            idle = idle.min(before(self.stats.elapsed_ms, secs as f64 * 1000.0));
+        }
+        if shifting {
+            idle = idle.min(before(self.das_held_ms, self.config.das_ms));
+        }
+        let falling = !self.held_in_place;
+        if falling && self.input.is_held(GameAction::SoftDrop) {
+            return 0;
+        }
+        if idle == 0 {
+            return 0;
+        }
+        if falling {
+            idle = idle.min(before(self.gravity_acc_ms, self.gravity_ms()));
+            let grounded = self.grounded();
+            if grounded {
+                idle = idle.min(before(self.lock_ms, self.config.lock_delay_ms));
+            }
+            if idle == 0 {
+                return 0;
+            }
+            self.gravity_acc_ms += idle as f64;
+            self.lock_ms = if grounded { self.lock_ms + idle as f64 } else { 0.0 };
+        }
+        if shifting {
+            self.das_held_ms += idle as f64;
+        }
+        self.stats.elapsed_ms += idle as f64;
+        self.steps += idle;
+        idle
     }
 
     fn step(&mut self, dt: f64) {

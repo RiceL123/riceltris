@@ -80,6 +80,11 @@ impl History {
         &self.samples
     }
 
+    /// When the next sample is due.
+    pub(crate) fn next_ms(&self) -> f64 {
+        self.next_ms
+    }
+
     pub fn record(&mut self, stats: &Stats) {
         let t = stats.elapsed_ms;
         if t < self.next_ms {

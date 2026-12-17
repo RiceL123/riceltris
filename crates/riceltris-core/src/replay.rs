@@ -1,4 +1,4 @@
-use crate::game::{Config, Game, GameMode, GameState, GarbageStyle};
+use crate::game::{Config, Game, GameMode, GameState, GarbageStyle, take_steps};
 use crate::maps;
 use crate::input::{ActionEvent, GameAction};
 use crate::piece::{ActivePiece, PieceKind};
@@ -60,7 +60,7 @@ pub struct Replay {
 }
 
 const MAGIC: &str = "riceltris-replay 1";
-const MAX_STEPS_PER_ADVANCE: u32 = 200_000;
+const MAX_STEPS_PER_ADVANCE: u64 = 200_000;
 
 enum Section {
     Header,
@@ -319,21 +319,57 @@ pub struct Playback {
     acc_ms: f64,
     pub speed: f64,
     pub paused: bool,
+    /// The games as they were every `spacing` steps, as far as they have been played, so seeking
+    /// back plays on from the nearest instead of from the start.
+    keyframes: Vec<Keyframe>,
+    spacing: u64,
 }
+
+struct Keyframe {
+    game: Game,
+    opponent: Option<Game>,
+    next: usize,
+    next_opp: usize,
+}
+
+const KEYFRAME_STEPS: u64 = 5_000;
+const MAX_KEYFRAMES: usize = 64;
 
 impl Playback {
     pub fn new(replay: Replay) -> Self {
-        let game = Game::new(replay.config.clone(), replay.seed);
-        let opponent = replay.opponent.as_ref().map(|_| Game::new(replay.config.clone(), replay.seed));
-        Self { replay, game, opponent, next: 0, next_opp: 0, acc_ms: 0.0, speed: 1.0, paused: false }
+        let mut game = Game::new(replay.config.clone(), replay.seed);
+        game.stop_recording();
+        let opponent = replay.opponent.as_ref().map(|_| game.clone());
+        let mut pb = Self {
+            replay,
+            game,
+            opponent,
+            next: 0,
+            next_opp: 0,
+            acc_ms: 0.0,
+            speed: 1.0,
+            paused: false,
+            keyframes: Vec::new(),
+            spacing: KEYFRAME_STEPS,
+        };
+        pb.keep_keyframe();
+        pb
+    }
+
+    fn position(&self) -> u64 {
+        self.game.steps().max(self.opponent.as_ref().map_or(0, |o| o.steps()))
+    }
+
+    fn end(&self) -> u64 {
+        self.replay.player_steps.max(self.replay.opponent.as_ref().map_or(0, |o| o.1))
     }
 
     pub fn position_ms(&self) -> f64 {
-        self.game.steps().max(self.opponent.as_ref().map_or(0, |o| o.steps())) as f64 * self.replay.config.step_ms
+        self.position() as f64 * self.replay.config.step_ms
     }
 
     pub fn finished(&self) -> bool {
-        self.position_ms() >= self.replay.duration_ms()
+        self.position() >= self.end()
     }
 
     pub fn advance(&mut self, dt_secs: f64) {
@@ -341,30 +377,60 @@ impl Playback {
             return;
         }
         self.acc_ms += dt_secs * 1000.0 * self.speed;
-        let step = self.replay.config.step_ms;
-        let mut steps = 0;
-        while self.acc_ms >= step && !self.finished() && steps < MAX_STEPS_PER_ADVANCE {
-            self.acc_ms -= step;
-            self.step();
-            steps += 1;
-        }
+        let limit = self.end().saturating_sub(self.position()).min(MAX_STEPS_PER_ADVANCE);
+        let steps = take_steps(&mut self.acc_ms, self.replay.config.step_ms, limit);
+        self.run_to(self.position() + steps, true);
         if self.finished() {
             self.acc_ms = 0.0;
             self.flush_final();
         }
     }
 
-    fn step(&mut self) {
-        let end = self.replay.player_steps;
-        if self.game.steps() < end {
-            run_ops(&mut self.game, &self.replay.player, &mut self.next);
-            self.game.step_once();
+    fn run_to(&mut self, target: u64, keep_events: bool) {
+        loop {
+            let keyframe = self.keyframes.len() as u64 * self.spacing;
+            // Nothing to keep when playing again through a part that has its keyframes.
+            let stop = if self.position() < keyframe { target.min(keyframe) } else { target };
+            run_track(&mut self.game, &self.replay.player, &mut self.next, stop.min(self.replay.player_steps));
+            if let (Some(opp), Some((ops, end))) = (&mut self.opponent, &self.replay.opponent) {
+                run_track(opp, ops, &mut self.next_opp, stop.min(*end));
+            }
+            if !keep_events {
+                self.drop_events();
+            }
+            if stop == keyframe && self.position() == keyframe {
+                self.keep_keyframe();
+            }
+            if stop >= target {
+                return;
+            }
         }
-        if let (Some(opp), Some((ops, end))) = (&mut self.opponent, &self.replay.opponent)
-            && opp.steps() < *end
-        {
-            run_ops(opp, ops, &mut self.next_opp);
-            opp.step_once();
+    }
+
+    fn keep_keyframe(&mut self) {
+        let mut kept = Keyframe {
+            game: self.game.clone(),
+            opponent: self.opponent.clone(),
+            next: self.next,
+            next_opp: self.next_opp,
+        };
+        for g in std::iter::once(&mut kept.game).chain(&mut kept.opponent) {
+            g.drain_events().for_each(drop);
+        }
+        self.keyframes.push(kept);
+        if self.keyframes.len() > MAX_KEYFRAMES {
+            let mut i = 0;
+            self.keyframes.retain(|_| {
+                i += 1;
+                i % 2 == 1
+            });
+            self.spacing *= 2;
+        }
+    }
+
+    fn drop_events(&mut self) {
+        for g in std::iter::once(&mut self.game).chain(&mut self.opponent) {
+            g.drain_events().for_each(drop);
         }
     }
 
@@ -377,24 +443,29 @@ impl Playback {
 
     pub fn seek(&mut self, ms: f64) {
         let target = ms.clamp(0.0, self.replay.duration_ms());
-        if target < self.position_ms() {
-            let (speed, paused) = (self.speed, self.paused);
-            *self = Playback::new(self.replay.clone());
-            self.speed = speed;
-            self.paused = paused;
+        let target = ((target / self.replay.config.step_ms - 0.5).ceil().max(0.0) as u64).min(self.end());
+        let at = self.position();
+        let nearest = ((target / self.spacing) as usize).min(self.keyframes.len() - 1);
+        if target < at || nearest as u64 * self.spacing > at {
+            let k = &self.keyframes[nearest];
+            (self.game, self.opponent) = (k.game.clone(), k.opponent.clone());
+            (self.next, self.next_opp) = (k.next, k.next_opp);
         }
-        let step = self.replay.config.step_ms;
-        while self.position_ms() + step / 2.0 < target && !self.finished() {
-            self.step();
-        }
+        self.run_to(target, false);
         if self.finished() {
             self.flush_final();
         }
         self.acc_ms = 0.0;
-        self.game.drain_events().for_each(drop);
-        if let Some(o) = &mut self.opponent {
-            o.drain_events().for_each(drop);
-        }
+        self.drop_events();
+    }
+}
+
+/// Plays a game's recorded moves up to a step, not including the moves made at it.
+fn run_track(g: &mut Game, ops: &[Entry], next: &mut usize, to: u64) {
+    while g.steps() < to {
+        run_ops(g, ops, next);
+        let stop = ops.get(*next).map_or(to, |e| e.step.min(to));
+        g.advance_steps(stop.saturating_sub(g.steps()));
     }
 }
 
@@ -508,6 +579,60 @@ mod tests {
         same(&live, &pb.game);
         pb.seek(rep.duration_ms() / 2.0);
         assert_eq!(pb.game.board_bytes(), mid);
+    }
+
+    #[test]
+    fn skipping_idle_time_matches_stepping_through_it() {
+        let modes = [GameMode::Zen, GameMode::SPRINT_40, GameMode::Cheese { rows: 100 }, GameMode::Versus, GameMode::BLITZ_2MIN];
+        let handling = [(100.0, 0.0, f64::INFINITY), (133.3, 16.7, 20.0), (50.5, 2.0, 6.5)];
+        for (i, mode) in modes.into_iter().enumerate() {
+            for (das_ms, arr_ms, sdf) in handling {
+                let cfg = Config { mode, das_ms, arr_ms, sdf, lock_delay_ms: 500.0 - i as f64 / 3.0, ..Config::default() };
+                let rep = Replay::record(&random_session(cfg, 40 + i as u64, 3000), None);
+                let mut slow = Playback::new(rep.clone()).game;
+                let mut next = 0;
+                while slow.steps() < rep.player_steps {
+                    run_ops(&mut slow, &rep.player, &mut next);
+                    slow.step_once();
+                }
+                run_ops(&mut slow, &rep.player, &mut next);
+                let mut pb = Playback::new(rep);
+                pb.advance(1e6);
+                while !pb.finished() {
+                    pb.advance(0.0);
+                }
+                assert_eq!(format!("{slow:?}"), format!("{:?}", pb.game), "{mode:?} {das_ms} {arr_ms} {sdf}");
+            }
+        }
+    }
+
+    #[test]
+    fn seeking_in_a_long_replay_matches_playing_from_the_start() {
+        // Long enough that keyframes are thinned out.
+        let mut live = Game::new(Config { mode: GameMode::Zen, ..Config::default() }, 21);
+        let mut r = Rng::new(8);
+        while live.steps() < 2 * MAX_KEYFRAMES as u64 * KEYFRAME_STEPS + 12_345 {
+            live.tick(0.05);
+            if r.below(20) == 0 {
+                let action = [GameAction::MoveLeft, GameAction::MoveRight, GameAction::RotateCw][r.below(3) as usize];
+                live.push_input(ActionEvent { action, pressed: r.below(2) == 0, source_id: 0 });
+            }
+        }
+        let rep = Replay::record(&live, None);
+        let mut pb = Playback::new(rep.clone());
+        for _ in 0..40 {
+            let ms = r.below(rep.duration_ms() as u32 + 1) as f64 + 0.25;
+            pb.seek(ms);
+            let mut fresh = Playback::new(rep.clone());
+            fresh.seek(ms);
+            assert_eq!(format!("{:?}", pb.game), format!("{:?}", fresh.game), "at {ms}");
+            assert_eq!(pb.position_ms(), ms.floor());
+            pb.advance(r.below(9_000) as f64 / 1000.0);
+            assert!(pb.keyframes.len() <= MAX_KEYFRAMES);
+        }
+        pb.seek(rep.duration_ms());
+        same(&live, &pb.game);
+        assert!(pb.spacing > KEYFRAME_STEPS);
     }
 
     #[test]
