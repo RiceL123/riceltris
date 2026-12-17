@@ -17,13 +17,17 @@ export class Steer {
   constructor() {
     this.way = null;
     this.at = 0;
+    this.ours = false;
     this.pressed = [];
     this.last = null;
     this.lastAt = 0;
   }
 
-  /** The direction to go in now, if any: { way, again }, `again` where it is one that is being held. */
-  poll(names, axes, now) {
+  /**
+   * The direction to go in now, if any: { way, again }, `again` where it is one that is being held. `open` is whether
+   * there is a menu to steer in. What was pressed without one, for a piece, does nothing in a menu that opens under it.
+   */
+  poll(names, axes, now, open) {
     const way = this.dpad(names) ?? this.stick(axes[0] ?? 0, axes[1] ?? 0, now);
     if (way !== this.way) {
       if (this.way) {
@@ -32,9 +36,11 @@ export class Steer {
       }
       this.way = way;
       this.at = now + DELAY_MS;
-      return way && { way, again: false };
+      this.ours = open;
+      return way && open ? { way, again: false } : null;
     }
-    if (!way || now < this.at) return null;
+    this.ours &&= open;
+    if (!way || !this.ours || now < this.at) return null;
     this.at = now + EVERY_MS;
     return { way, again: true };
   }

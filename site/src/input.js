@@ -93,10 +93,9 @@ export class Input {
       for (const n of prev) if (!now.has(n)) this.padEdge(pad.index, n, false, playing);
       this.padState.set(pad.index, now);
 
-      // Followed in a game too, so what is held as a menu opens does nothing there until it is pressed again.
       if (!this.steers.has(pad.index)) this.steers.set(pad.index, new Steer());
-      const go = this.steers.get(pad.index).poll(now, pad.axes, performance.now());
-      if (go && this.steering(playing)) this.navigate(go.way, go.again);
+      const go = this.steers.get(pad.index).poll(now, pad.axes, performance.now(), this.steering(playing));
+      if (go) this.navigate(go.way, go.again);
     }
   }
 
