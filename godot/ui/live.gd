@@ -1,5 +1,6 @@
 class_name LiveBoard
 extends Control
+## A board that runs on its own: one to play in the menu, the bot playing, or a replay.
 
 const GHOST := 0x40
 const FLASH_TIME := 0.18
@@ -8,8 +9,17 @@ const SIDE := 4.4
 var app: Node
 var kind := "zen"
 var text := ""
+## Only the board, without HOLD and NEXT beside it.
 var bare := false
 var game := RiceltrisGame.new()
+## Whether a "zen" board takes keys. It stands still until it does.
+var playing := false:
+	set(on):
+		playing = on
+		_held = {}
+		game.release_all()
+		queue_redraw()
+var _held := {}
 var _set: Array = []
 var _params := {}
 var _shown: Array = []
@@ -25,20 +35,9 @@ func _init(owner_app: Node, board_kind: String, replay_text := "") -> void:
 	app = owner_app
 	kind = board_kind
 	text = replay_text
-	bare = kind == "replay"
 	clip_contents = true
-	if kind == "zen":
-		focus_mode = Control.FOCUS_ALL
-		mouse_filter = Control.MOUSE_FILTER_STOP
-		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		tooltip_text = "Click to play"
-	else:
-		focus_mode = Control.FOCUS_NONE
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-	focus_entered.connect(queue_redraw)
-	focus_exited.connect(func() -> void:
-		game.release_all()
-		queue_redraw())
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	resized.connect(queue_redraw)
 	_sync_config()
 	restart()
 
@@ -93,11 +92,14 @@ func _sync_config() -> void:
 	var now := [c.das, c.arr, c.sdf, c.randomizer, c.bot_turn_based, c.bot_pps, c.bot_think]
 	if now == _set and app.bot_params == _params:
 		return
+	var redeal: bool = kind == "zen" and not _set.is_empty() and _set[3] != now[3]
 	_set = now
 	_params = app.bot_params.duplicate()
 	game.set_handling(c.das, c.arr, c.sdf)
 	game.set_countdown(false)
 	game.set_randomizer(int(c.randomizer))
+	if redeal:
+		restart()
 	if kind == "bot":
 		game.reset_bot_params()
 		for key in app.bot_params:
@@ -111,7 +113,8 @@ func _process(dt: float) -> void:
 	if not is_visible_in_tree():
 		return
 	_sync_config()
-	game.tick(minf(dt, 0.1))
+	if kind != "zen" or playing:
+		game.tick(minf(dt, 0.1))
 	if _worker:
 		for msg in game.bot_take_messages():
 			_worker.postMessage(msg)
@@ -120,7 +123,7 @@ func _process(dt: float) -> void:
 	var mine: Array = game.pop_bot_events() if kind == "bot" else game.pop_events()
 	var _drained: Array = game.pop_events() if kind == "bot" else game.pop_bot_events()
 	for ev in mine:
-		if kind == "zen" and has_focus() and ev.has("cue") and not heard.has(ev.cue + str(ev.variant)):
+		if playing and ev.has("cue") and not heard.has(ev.cue + str(ev.variant)):
 			heard[ev.cue + str(ev.variant)] = true
 			app.play_cue(ev.cue, ev.variant)
 		if ev.type == "lines_cleared":
@@ -136,42 +139,34 @@ func _process(dt: float) -> void:
 		restart()
 	_flashes = _flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
 	_bytes = _read_board()
-	var shown := [_bytes, _stats.get("hold", 0), _stats.get("next", null), caption(), now if not _flashes.is_empty() else 0.0,
+	var shown := [_bytes, _stats.get("can_hold", true), _stats.get("hold", 0), _stats.get("next", null), now if not _flashes.is_empty() else 0.0,
 		app.skin_tex, app.skin_style, app.skin_colors]
 	if shown != _shown:
 		_shown = shown
 		queue_redraw()
 
 
-func _gui_input(e: InputEvent) -> void:
-	if kind != "zen":
-		return
-	if e is InputEventMouseButton and e.pressed:
-		grab_focus()
-		accept_event()
-		return
-	if not has_focus():
-		return
-	for a in app.ACTION_ORDER:
-		if e.is_action(a):
-			if e.is_action_pressed(a):
-				if a == "restart":
-					restart()
-				else:
-					game.push_input(app.ACTION_IDS[a], true, 1)
-			elif e.is_action_released(a) and a != "restart":
-				game.push_input(app.ACTION_IDS[a], false, 1)
-			accept_event()
-			return
+## Plays one event, if it is one of the game's keys. A stick sends many for one push, and one for both its ends.
+func key(e: InputEvent) -> bool:
+	var ours := false
+	for a: String in app.ACTION_ORDER:
+		if not e.is_action(a):
+			continue
+		ours = true
+		var down := e.is_action_pressed(a)
+		if down == bool(_held.get(a, false)) or not (down or e.is_action_released(a)):
+			continue
+		_held[a] = down
+		if a != "restart":
+			game.push_input(app.ACTION_IDS[a], down, 1)
+		elif down:
+			restart()
+	return ours
 
 
-func caption() -> String:
-	match kind:
-		"zen":
-			return "PLAYING · R RESTART" if has_focus() else "CLICK OR TAB HERE TO PLAY"
-		"bot":
-			return "COLD CLEAR · %.2f PPS" % float(_stats.get("pps", 0.0))
-	return ""
+func tally() -> String:
+	var n := int(_stats.get("pieces", 0))
+	return "%.2f PPS · %s" % [float(_stats.get("pps", 0.0)), "1 PIECE" if n == 1 else "%d PIECES" % n]
 
 
 func _block(r: Rect2, k: int, ghost: bool) -> void:
@@ -182,11 +177,11 @@ func _draw() -> void:
 	var w := RiceltrisGame.BOARD_WIDTH
 	var h := RiceltrisGame.BOARD_HEIGHT
 	var above := RiceltrisGame.SHOWN_ABOVE
-	var foot := 0.0 if bare else 26.0
 	var sides := 0.0 if bare else SIDE * 2.0
-	var cell := minf(size.x / (w + sides), (size.y - foot) / h)
+	var rim := 0.0 if bare else 3.0
+	var cell := minf(size.x / (w + sides), (size.y - rim * 2.0) / h)
 	var x0 := floorf((size.x - cell * w) / 2.0)
-	var y0 := floorf(size.y - foot - h * cell) if bare else 0.0
+	var y0 := floorf(size.y - rim - h * cell)
 	var fy := y0 + above * cell
 	var panel := Rect2(x0, y0, w * cell, h * cell)
 	if not bare:
@@ -210,18 +205,16 @@ func _draw() -> void:
 				draw_rect(Rect2(x0, y0 + int(row) * cell, w * cell, cell), Color(1, 1, 1, k * k))
 	if bare:
 		return
-	var edge := Style.YELLOW if has_focus() else Color("4a4d55")
+	var edge := Style.YELLOW if playing else Color("4a4d55")
 	draw_rect(Rect2(x0, fy, w * cell, 1), Color(1, 1, 1, 0.12))
 	draw_rect(panel.grow(1.0), edge, false, 2.0)
-	draw_rect(Rect2(x0 - 2, panel.end.y, w * cell + 4, 3), Style.YELLOW if has_focus() or kind == "bot" else Style.TEXT)
+	draw_rect(Rect2(x0 - 2, panel.end.y, w * cell + 4, 3), Style.YELLOW if playing or kind == "bot" else Style.TEXT)
 	var m := cell * 0.62
-	_mini(Vector2(x0 - 8.0 - m * 4.0, fy), m, int(_stats.get("hold", 0)), "HOLD")
+	if _stats.get("can_hold", true):
+		_mini(Vector2(x0 - 8.0 - m * 4.0, fy), m, int(_stats.get("hold", 0)), "HOLD")
 	var next: PackedByteArray = _stats.get("next", PackedByteArray())
 	for i in mini(next.size(), 5):
 		_mini(Vector2(x0 + w * cell + 8.0, fy + i * m * 3.4), m, next[i], "NEXT" if i == 0 else "")
-	var cap := caption()
-	Style.text(self, Vector2(0, panel.end.y + 20), cap, 11, Style.YELLOW if has_focus() else Style.DIM, Style.MONO, 600, 0.14,
-		HORIZONTAL_ALIGNMENT_CENTER, size.x)
 
 
 func _mini(pos: Vector2, m: float, k: int, label: String) -> void:

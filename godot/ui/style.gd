@@ -11,7 +11,6 @@ const INK_LINE := Color("3a3d45")
 const MUTE := Color("6a6c71")
 const MUTE_ON_INK := Color("8d9098")
 const ON_INK := Color("f2f1ec")
-const LEDE := Color("3e4045")
 const YELLOW := Color("ffe100")
 const RED := Color("e5402f")
 const GREEN := Color("2f9e57")
@@ -28,6 +27,12 @@ const GOOD := Color("4fd27a")
 const BAD := Color("f0503c")
 const ORANGE := Color("ff9f3a")
 const PURPLE := Color("c06ae6")
+
+## The menu's big buttons: how far their outer ends are cut in, and the darker lip along the bottom.
+const CUT := 26.0
+const LIP := 5.0
+const YELLOW_HI := Color("fff066")
+const YELLOW_LIP := Color("b89f00")
 
 const DISPLAY := 0
 const SANS := 1
@@ -178,6 +183,38 @@ static func text(ci: CanvasItem, pos: Vector2, s: String, size: int, color: Colo
 
 static func text_width(s: String, size: int, family := SANS, weight := 500, tracking := 0.0) -> float:
 	return font(family, weight, em(size, tracking)).get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+
+
+## `s`, cut short with an ellipsis when it is wider than `width`.
+static func fit(s: String, size: int, width: float, family := SANS, weight := 500, tracking := 0.0) -> String:
+	var out := s
+	while out.length() > 1 and text_width(out, size, family, weight, tracking) > width:
+		out = out.left(out.length() - 2).strip_edges() + "…"
+	return out
+
+
+## `s` as lines no wider than `width`, broken between words.
+static func wrap(s: String, size: int, width: float, family := SANS, weight := 500, tracking := 0.0) -> Array[String]:
+	var out: Array[String] = [""]
+	for word in s.split(" "):
+		var joined: String = word if out[-1] == "" else out[-1] + " " + word
+		if out[-1] != "" and text_width(joined, size, family, weight, tracking) > width:
+			out.append(word)
+		else:
+			out[-1] = joined
+	return out
+
+
+## The face of one of the menu's big buttons, its lower corners cut in by `left` and `right`.
+static func slab(ci: CanvasItem, r: Rect2, left: float, right: float, face: Color, lip: Color) -> void:
+	if r.size.x <= left + right or r.size.y <= LIP:
+		return
+	var p := r.position
+	var e := r.end
+	var k := (r.size.y - LIP) / r.size.y
+	var low := PackedVector2Array([Vector2(e.x - right, e.y), Vector2(p.x + left, e.y)])
+	ci.draw_colored_polygon(PackedVector2Array([p, Vector2(e.x, p.y)]) + low, face)
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(p.x + left * k, e.y - LIP), Vector2(e.x - right * k, e.y - LIP)]) + low, lip)
 
 
 static func baseline(size: int, family := SANS, weight := 500) -> float:

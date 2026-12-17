@@ -619,7 +619,7 @@ func _chord(code: Key, ctrl: bool, alt := false, shift := false) -> InputEventKe
 
 ## A key press as a shortcut, or null for a modifier on its own. Ctrl also stands for Cmd.
 func chord_of(event: InputEvent) -> InputEventKey:
-	if not (event is InputEventKey and event.pressed):
+	if not (event is InputEventKey and event.pressed) or event.echo:
 		return null
 	var code: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
 	if code in MODIFIER_KEYS:
@@ -648,7 +648,7 @@ func shortcut_text(id: String) -> String:
 
 
 ## The shortcut an event triggers, or "".
-func _shortcut_for(event: InputEvent) -> String:
+func shortcut_for(event: InputEvent) -> String:
 	var chord := chord_of(event)
 	if chord == null:
 		return ""
@@ -683,6 +683,12 @@ func _run_shortcut(id: String) -> void:
 func bind_shortcut(id: String, chord: InputEventKey) -> void:
 	_release_key(chord)
 	shortcuts[id] = chord
+	save_settings()
+	_refresh_chips()
+
+
+func clear_shortcut(id: String) -> void:
+	shortcuts[id] = null
 	save_settings()
 	_refresh_chips()
 
@@ -1208,7 +1214,7 @@ func _input(event: InputEvent) -> void:
 		if not pages.search_open():
 			_touch_input(event)
 		return
-	var id := _shortcut_for(event) if pages.capture_action == "" else ""
+	var id := shortcut_for(event) if pages.capture_action == "" else ""
 	if id != "":
 		if not event.echo:
 			_run_shortcut(id)
@@ -1341,10 +1347,10 @@ func _place_brush() -> void:
 	var top := floorf((_stage().y - h) / 2.0)
 	for i in BRUSHES.size():
 		_brush_rects.append([BRUSHES[i], Rect2(12 + pad, top + pad + head + i * (BRUSH_CELL + 4), BRUSH_CELL, BRUSH_CELL)])
-	_brush_layer.put(_draw_brush, [Rect2(12, top, BRUSH_CELL + pad * 2, h), _brush_rects, brush, _skin()])
+	_brush_layer.put(draw_brushes, [Rect2(12, top, BRUSH_CELL + pad * 2, h), _brush_rects, brush, _skin()])
 
 
-func _draw_brush(ci: CanvasItem, panel: Rect2, rects: Array, picked: int, _of: Array) -> void:
+func draw_brushes(ci: CanvasItem, panel: Rect2, rects: Array, picked: int, _of: Array) -> void:
 	ci.draw_rect(panel, Color("121316"))
 	ci.draw_rect(panel.grow(-0.5), Color("2c2f35"), false, 1.0)
 	Style.text(ci, Vector2(panel.position.x, panel.position.y + 17), "PAINT", 11, Style.DIM, Style.DISPLAY, 700, 0.14,
@@ -1451,6 +1457,8 @@ func _touch_input(event: InputEvent) -> void:
 		return
 	var idx: int = event.index
 	var action := _touch_button_at(pos)
+	if action == "hold" and not stats.get("can_hold", true):
+		action = ""
 	var down: bool = event is InputEventScreenTouch and event.pressed
 	if game.in_replay():
 		var cmds := {"move_left": "back", "move_right": "forward", "hard_drop": "pause", "soft_drop": "pause",
@@ -2021,14 +2029,16 @@ func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: 
 	var hold := Rect2(Vector2(_gx(base + 0.5), _gy(1.5)), Vector2(x0 - 2.0 - _gx(base + 0.5), 3 * _c))
 	seat.panel.put(_panel_frame, [hold.position.x, next_right, RiceltrisGame.BOARD_HEIGHT, _spot()])
 	seat.shaken.position = shake
-	seat.hold.put(_hold_box, [base, 1.0, SIDE, int(s.hold), s.hold_used, x0 - 2.0, _spot() + _skin()])
+	if s.get("can_hold", true):
+		seat.hold.put(_hold_box, [base, 1.0, SIDE, int(s.hold), s.hold_used, x0 - 2.0, _spot() + _skin()])
 	var field := _field_at(base + BOARD_COL, 0)
 	_put_board(seat.board, field, bytes, fl, s, label, opponent)
 	_fx[who].place(field, shake)
 	var next: PackedByteArray = s.next
 	if opponent:
 		next = next.slice(0, 5)
-	seat.next.put(_next_box, [base + NEXT_COL, 1.0, SIDE, next, next_left, _spot() + _skin()])
+	if not next.is_empty():
+		seat.next.put(_next_box, [base + NEXT_COL, 1.0, SIDE, next, next_left, _spot() + _skin()])
 	var bottom := next.size() * 2 + 3
 	_callout(field, co, co_at, bot_callout_row if opponent else callout_row,
 		bot_callout_under if opponent else callout_under, bot_callout_col if opponent else callout_col, shake)
@@ -2200,11 +2210,13 @@ func _place_table(play: Rect2) -> void:
 		var shake := _shake_offset(0)
 		seat.shaken.position = shake
 		var px0 := _gx(10)
-		seat.hold.put(_hold_box, [0.0, 1.0, 9.0, int(stats.hold), stats.hold_used, px0 - 2.0, _spot() + _skin()])
+		if stats.get("can_hold", true):
+			seat.hold.put(_hold_box, [0.0, 1.0, 9.0, int(stats.hold), stats.hold_used, px0 - 2.0, _spot() + _skin()])
 		_field = _field_at(9, 0)
 		_put_board(seat.board, _field, board, flashes, stats, title, false)
 		var next: PackedByteArray = stats.next
-		seat.next.put(_next_box, [31.0, 1.0, 9.0, next.slice(0, 4), px0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0, _spot() + _skin()])
+		if not next.is_empty():
+			seat.next.put(_next_box, [31.0, 1.0, 9.0, next.slice(0, 4), px0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0, _spot() + _skin()])
 		_fx[0].place(_field, shake)
 		_callout(_field, callout, callout_at, callout_row, callout_under, callout_col, shake)
 	else:
