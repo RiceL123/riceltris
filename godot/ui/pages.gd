@@ -30,6 +30,9 @@ var _scroll: ScrollContainer
 var _page: VBoxContainer
 var _console: Console
 var home_selected := -1
+var home_spot := -1
+## The page a game was started from, and which of its controls had the focus.
+var _left := {}
 var _drawer: Control
 var _drawer_scroll: ScrollContainer
 var _drawer_body: VBoxContainer
@@ -247,9 +250,19 @@ func open(page := "") -> void:
 	close_drawer()
 	_root.visible = true
 	show_page(page if page != "" else current)
+	if _page and _left.get("page", "") == current:
+		_restore_left.call_deferred(_left)
+	_left = {}
+
+
+func _restore_left(left: Dictionary) -> void:
+	if _page and _stops(_page).size() == left.count:
+		_restore_focus(_page, left.index)
 
 
 func close() -> void:
+	if _page:
+		_left = {"page": current, "index": _focus_index(_page), "count": _stops(_page).size()}
 	_root.visible = false
 	if _console:
 		_console.get_parent().queue_free()
@@ -294,7 +307,7 @@ func handle_console_key(e: InputEventKey) -> bool:
 
 func _focus_first() -> void:
 	if _console:
-		_console.focus_selected()
+		_console.focus_spot()
 		return
 	if not _page:
 		return
@@ -309,29 +322,19 @@ func _surface() -> Control:
 	return _drawer_body if drawer_open and not is_open() else _page
 
 
+func _stops(scope: Control) -> Array:
+	return scope.find_children("*", "Control", true, false).filter(func(c: Control) -> bool:
+		return c.focus_mode != Control.FOCUS_NONE and c.is_inside_tree() and not c.is_queued_for_deletion())
+
+
 func _focus_index(scope: Control) -> int:
-	var f := get_viewport().gui_get_focus_owner()
-	if scope == null or f == null or not scope.is_ancestor_of(f):
-		return -1
-	var i := 0
-	for c in scope.find_children("*", "Control", true, false):
-		if (c as Control).focus_mode != Control.FOCUS_NONE and c.is_inside_tree() and not c.is_queued_for_deletion():
-			if c == f:
-				return i
-			i += 1
-	return -1
+	return _stops(scope).find(get_viewport().gui_get_focus_owner()) if scope else -1
 
 
 func _restore_focus(scope: Control, index: int) -> void:
-	if index < 0:
-		return
-	var i := 0
-	for c in scope.find_children("*", "Control", true, false):
-		if (c as Control).focus_mode != Control.FOCUS_NONE and c.is_inside_tree() and not c.is_queued_for_deletion():
-			if i == index:
-				(c as Control).grab_focus()
-				return
-			i += 1
+	var stops := _stops(scope)
+	if index >= 0 and index < stops.size():
+		stops[index].grab_focus()
 
 
 func rebuild() -> void:

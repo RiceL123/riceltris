@@ -539,7 +539,10 @@ export class App {
         return;
       }
       if (!this.playing) {
-        if (TEXT.includes(e.target.tagName)) return;
+        if (TEXT.includes(e.target.tagName)) {
+          if (e.code === "Escape") { e.target.blur(); e.preventDefault(); }
+          return;
+        }
         if (e.code === "Escape") { this.back(); e.preventDefault(); return; }
         const n = Number(e.key);
         const home = current().page === "";

@@ -152,6 +152,9 @@ func _button(draw_fn: Callable, on_press: Callable) -> Button:
 	var b := Button.new()
 	_flat(b)
 	b.draw.connect(func() -> void: draw_fn.call(b))
+	var spot := _hoverables.size()
+	for sig in [b.pressed, b.focus_entered]:
+		sig.connect(func() -> void: pages.home_spot = spot)
 	b.pressed.connect(on_press)
 	for sig in [b.mouse_entered, b.mouse_exited, b.focus_entered, b.focus_exited]:
 		sig.connect(b.queue_redraw)
@@ -843,7 +846,12 @@ func focus_name() -> void:
 	_name.select_all()
 
 
-func focus_selected() -> void:
+## Back to the button last used here, or the selected mode.
+func focus_spot() -> void:
+	var spot: int = pages.home_spot
+	if spot >= 0 and spot < _hoverables.size() and not (_hoverables[spot] in _cards) and _hoverables[spot].is_visible_in_tree():
+		_hoverables[spot].grab_focus()
+		return
 	_cards[selected].grab_focus()
 	var wrap := get_parent() as ScrollContainer
 	if wrap and not fitted:
@@ -1143,7 +1151,7 @@ func _stage_rect(t: Control) -> Rect2:
 
 func _activate_frame() -> void:
 	if _viewing >= 0:
-		_go(TILES[_viewing][2])
+		_tile_nodes[_viewing].pressed.emit()
 	else:
 		app.start_mode(selected)
 

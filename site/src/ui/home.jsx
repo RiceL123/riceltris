@@ -19,6 +19,10 @@ const NARROW = 380;
 
 const SKIN_CYCLE_MS = 1500;
 
+// Where the mouse last was, on any page: a menu that opens under a mouse at rest keeps the focus it was given.
+let pointerAt = "";
+addEventListener("pointermove", (e) => { pointerAt = `${e.screenX},${e.screenY}`; });
+
 async function latestReplay(app) {
   const keys = (await files.keys("replays")).sort().reverse();
   for (const key of keys) {
@@ -173,7 +177,7 @@ export function Home(props) {
   });
   const record = () => records()[mode().key] ?? { runs: 0, last: "" };
   const runs = () => String(Object.values(records()).reduce((n, x) => n + x.runs, 0));
-  const activate = () => (viewing() === null ? app.start(selected()) : TILES[viewing()][2]());
+  const activate = () => (viewing() === null ? app.start(selected()) : tiles[viewing()].click());
 
   let avatar;
   createEffect(() => skin(), (sk) => {
@@ -186,16 +190,13 @@ export function Home(props) {
   onSettled(() => {
     modeRecords().then(setRecords);
     let hovered = null;
-    let lastXY = "";
     let laneY = null;
     let back = null;
     let raf = 0;
     const focused = () => (stage.contains(document.activeElement) && document.activeElement.matches("button, .frame") ? document.activeElement : null);
     const target = () => (hovered?.isConnected ? hovered : null) || focused() || frame;
     const onMove = (e) => {
-      const xy = `${e.screenX},${e.screenY}`;
-      if (xy === lastXY || e.pointerType === "touch") return;
-      lastXY = xy;
+      if (`${e.screenX},${e.screenY}` === pointerAt || e.pointerType === "touch") return;
       const over = e.target.closest("button, .frame");
       if (over && stage.contains(over)) hovered = over;
       laneY = null;
