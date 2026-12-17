@@ -10,8 +10,10 @@ const TURN = [30, -20];
 const EYE = 1300;
 const FRAME_Z = 0.3;
 const FAR_Z = -1.2;
-// How much smaller the far face looks through the frame.
-const FAR_SCALE = 0.88;
+// The far face is drawn to just fit the frame when level, so any tilt slides its edges under the border.
+const FAR_SCALE = 1.14;
+// The title and the prompt hang between the two and stay whole at every tilt.
+const CAPTION_Z = -0.1;
 const SWING = { w: 13, z: 0.68 };
 const HUG = { w: 17, z: 0.9 };
 const RING_TAU = 0.045;
@@ -96,8 +98,8 @@ function drawSweep(ctx, w, h, t) {
 }
 
 export class MenuMotion {
-  constructor({ stage, frame, far, fx, ring, still }) {
-    Object.assign(this, { stage, frame, far, fx, still });
+  constructor({ stage, frame, far, captions, fx, ring, still }) {
+    Object.assign(this, { stage, frame, far, captions, fx, still });
     this.ctx = fx.getContext("2d");
     this.corners = [...ring.children];
     this.sx = new Spring();
@@ -141,7 +143,7 @@ export class MenuMotion {
   clear() {
     this.rest();
     for (const { el } of this.layers) el.style.transform = "";
-    this.far.style.transform = this.frame.style.width = "";
+    this.far.style.transform = this.captions.style.transform = this.frame.style.width = "";
     this.layers = [];
   }
 
@@ -209,9 +211,10 @@ export class MenuMotion {
       l.el.style.transform = `translate3d(${l.x.toFixed(2)}px,${l.y.toFixed(2)}px,0) ${turn}${l.hug === "under" ? stretch : ""}`;
     }
     this.frame.style.width = grow ? `${this.fw.x.toFixed(2)}px` : "";
-    // Seen through a parallel window, a plane behind it is only moved and shrunk, so the far face needs no turn of its own.
-    const away = FAR_Z - FRAME_Z;
-    this.far.style.transform = `translate3d(${(away * sx * SHIFT[0]).toFixed(2)}px,${(away * sy * SHIFT[1]).toFixed(2)}px,0) scale(${FAR_SCALE})`;
+    // Seen through a parallel window, a plane behind it is only moved and scaled, so neither needs a turn of its own.
+    const behind = (z) => `translate3d(${((z - FRAME_Z) * sx * SHIFT[0]).toFixed(2)}px,${((z - FRAME_Z) * sy * SHIFT[1]).toFixed(2)}px,0)`;
+    this.far.style.transform = `${behind(FAR_Z)} scale(${FAR_SCALE})`;
+    this.captions.style.transform = behind(CAPTION_Z);
   }
 
   // Where the target is drawn: its resting box through its layer's transform and the stage's perspective.

@@ -783,7 +783,8 @@ body.console-on { background: #101214; }
 
 /* mode cards */
 .console .cards { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
-.console.fitted .cards { position: absolute; left: calc(410px - var(--fw) / 2); top: 140px; width: 420px; height: 560px; display: block; }
+.console.fitted :is(.cards, .cables) { position: absolute; left: calc(410px - var(--fw) / 2); top: 140px; width: 420px; height: 560px; }
+.console.fitted .cards { display: block; }
 .console .card {
   position: relative; display: grid; grid-template-columns: 54px 1fr auto; align-items: center; gap: 14px;
   width: 290px; height: 100px; padding: 0 44px 0 52px; color: var(--c-ink); isolation: isolate;
@@ -808,14 +809,20 @@ body.console-on { background: #101214; }
 .console .card:hover::before, .console .card:focus-visible::before { background-color: var(--c-face-hi); }
 .console .card.on::before { background-color: var(--yellow); }
 .console .card.on kbd { color: var(--ink); }
-.console .card .cable { display: none; }
-.console.fitted .card .cable {
-  display: block; position: absolute; left: calc(100% - 22px); top: 50%; height: 13px; margin-top: -6px; z-index: -2;
+/* Cables run from the cards to the frame and pass behind it, so they are a layer of their own below both. */
+.console .cables { display: none; }
+.console.fitted .cables { display: block; pointer-events: none; }
+.console .cable {
+  position: absolute; left: calc(338px - var(--i) * 34px + var(--i) * var(--i) * 9px); top: calc(44px + var(--i) * 112px); height: 13px;
   width: calc(60px + var(--i) * 34px - var(--i) * var(--i) * 9px);
   background: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.3) 0 1px, transparent 1px 4px);
-  pointer-events: none;
 }
-.console.fitted .card.on .cable { background: repeating-linear-gradient(180deg, rgba(255, 222, 0, 0.7) 0 1px, transparent 1px 4px); }
+.console .cable.on { background: repeating-linear-gradient(180deg, rgba(255, 222, 0, 0.7) 0 1px, transparent 1px 4px); }
+/* Everything nearer than the frame is drawn over it. */
+.console.fitted :is(.topl, .pills, .notice, .cards, .tiles, .badge) { z-index: 1; }
+/* The gaps between them still belong to the frame. */
+.console.fitted :is(.cards, .tiles) { pointer-events: none; }
+.console.fitted :is(.card, .tile) { pointer-events: auto; }
 
 /* center frame */
 .console .frame { position: relative; width: min(100%, 740px); aspect-ratio: 740 / 600; cursor: pointer; outline: none; }
@@ -840,8 +847,9 @@ body.console-on { background: #101214; }
 }
 /* The far face of the cube, seen through the frame. Its wall reaches past the frame on every side, so the
    frame stays covered however far the face swings. */
-.console .far { position: absolute; inset: 0; }
-.console.fitted .far { left: 50%; right: auto; width: var(--fw); margin-left: calc(var(--fw) / -2); }
+.console :is(.far, .captions) { position: absolute; inset: 0; }
+.console .captions { pointer-events: none; }
+.console.fitted :is(.far, .captions) { left: 50%; right: auto; width: var(--fw); margin-left: calc(var(--fw) / -2); }
 .console .far::before {
   content: ""; position: absolute; left: 50%; top: -144px; bottom: -144px; width: 1160px; margin-left: -580px; pointer-events: none;
   background-image: linear-gradient(rgba(150, 210, 255, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(150, 210, 255, 0.05) 1px, transparent 1px);
@@ -857,10 +865,22 @@ body.console-on { background: #101214; }
 .console .boards.solo .vs, .console .boards.solo .two { display: none; }
 .console .boards.solo .btag { display: none; }
 .console .fhead { position: absolute; left: 22px; top: 16px; right: 22px; display: flex; align-items: baseline; gap: 14px; }
-.console.fitted :is(.fhead, .pview) { left: 34px; right: 34px; }
+.console.fitted .fhead { left: 26px; top: 20px; right: 26px; }
+.console.fitted.viewing .fhead { left: 50px; }
+.console.fitted .fplay { right: 40px; bottom: 20px; }
+/* What slides up or down under the title and the prompt fades out behind them. */
+.console.fitted .captions::before {
+  content: ""; position: absolute; inset: -40px -60px;
+  background: linear-gradient(rgba(8, 9, 11, 0.96) 70px, transparent 112px calc(100% - 86px), rgba(8, 9, 11, 0.9) calc(100% - 70px));
+}
+.console.fitted .boards { top: 93px; bottom: 102px; gap: 70px; }
+.console.fitted .pview { left: 70px; right: 64px; top: 93px; bottom: 102px; }
+.console.fitted .pview.bare { left: 124px; top: 124px; }
+.console.fitted .pview .bslot.rich .btag { left: 44px; }
 .console.solo.fitted .fhead { flex-direction: column; align-items: center; gap: 4px; }
 .console.solo.fitted .fsub { white-space: normal; font-size: 11px; max-width: 270px; text-align: center; }
-.console.solo.fitted .boards { top: 92px; }
+.console.solo.fitted .captions::before { background: linear-gradient(rgba(8, 9, 11, 0.96) 98px, transparent 136px calc(100% - 86px), rgba(8, 9, 11, 0.9) calc(100% - 70px)); }
+.console.solo.fitted .boards { top: 84px; bottom: 44px; }
 .console.solo.fitted .fplay { right: 50%; transform: translateX(50%); white-space: nowrap; }
 .console .fname { font: 700 30px/1 var(--display); letter-spacing: 0.08em; text-transform: uppercase; }
 .console .fsub { font: 500 12px var(--mono); color: var(--c-dim); letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -951,11 +971,11 @@ body.console-on { background: #101214; }
 .console.fitted .frame { animation: frame-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 .console.fitted .card { animation: card-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(0.18s + var(--i) * 0.05s); }
 .console.fitted .tile { animation: tile-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(0.22s + var(--r) * 0.06s); }
-.console.fitted .under, .console.fitted .pills, .console.fitted .notice, .console.fitted .badge { animation: fade-in 0.4s 0.3s backwards; }
+.console.fitted .cables, .console.fitted .under, .console.fitted .pills, .console.fitted .notice, .console.fitted .badge { animation: fade-in 0.4s 0.3s backwards; }
 /* parallax: ui/motion.js turns the layers marked data-z */
 .console.fitted .stage { perspective: 1300px; }
 .console .deco { position: absolute; inset: 0; pointer-events: none; }
-.console.fitted .stage.moving :is([data-z], .far, .fring i) { will-change: transform; }
+.console.fitted .stage.moving :is([data-z], .far, .captions, .fring i) { will-change: transform; }
 .console.fitted .frame { contain: layout style; }
 
 /* focus ring */

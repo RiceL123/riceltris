@@ -145,7 +145,8 @@ export class Attract {
     const s = canvas.height / this.H;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "rgba(255,255,255,0.07)";
-    for (let y = 0; y < this.H; y++) for (let x = 0; x < this.W; x++) ctx.fillRect(x * s + s / 2 - 1, y * s + s / 2 - 1, 2, 2);
+    const dot = Math.max(2, Math.round(s / 15));
+    for (let y = 0; y < this.H; y++) for (let x = 0; x < this.W; x++) ctx.fillRect(x * s + (s - dot) / 2, y * s + (s - dot) / 2, dot, dot);
     for (let y = 0; y < this.H; y++) for (let x = 0; x < this.W; x++) if (this.grid[y][x]) drawBlock(ctx, x * s, y * s, s, s, this.grid[y][x], this.skin);
     const p = this.piece;
     for (const [cx, cy] of p.cells) if (p.y + cy >= 0) drawBlock(ctx, (p.x + cx) * s, (p.y + cy) * s, s, s, p.k, this.skin);
@@ -344,7 +345,8 @@ export class Showcase {
     ctx.lineWidth = 1;
     ctx.strokeRect(0.5, y0 + 0.5, bw - 1, bh - 1);
     ctx.fillStyle = "rgba(255,255,255,0.07)";
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) ctx.fillRect(x * s + s / 2 - 1, y0 + y * s + s / 2 - 1, 2, 2);
+    const dot = Math.max(2, Math.round(s / 15));
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) ctx.fillRect(x * s + (s - dot) / 2, y0 + y * s + (s - dot) / 2, dot, dot);
     for (let y = 0; y < H; y++) {
       const lit = this.flash?.rows.includes(y);
       for (let x = 0; x < W; x++) if (this.grid[y][x]) drawBlock(ctx, x * s, y0 + y * s, s, s, this.grid[y][x], this.skin);

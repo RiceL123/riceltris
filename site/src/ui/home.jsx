@@ -56,7 +56,7 @@ export function Home(props) {
   const [fitted, setFitted] = createSignal(wide());
   const [zoom, setZoom] = createSignal(scale());
 
-  let root, stage, frame, far, ring, fx, left, right, pboard;
+  let root, stage, frame, far, captions, ring, fx, left, right, pboard;
   let motion = null;
   const cards = [];
   const tiles = [];
@@ -203,7 +203,7 @@ export function Home(props) {
       back = null;
     };
     stage.addEventListener("pointermove", onMove);
-    motion = new MenuMotion({ stage, frame, far, fx, ring, still: reduced });
+    motion = new MenuMotion({ stage, frame, far, captions, fx, ring, still: reduced });
     motion.layout(fitted(), zoom(), mode().key === "versus" || viewing() !== null ? WIDE : NARROW);
     let last = performance.now();
     const follow = (now) => {
@@ -314,6 +314,9 @@ export function Home(props) {
         }>
           <button class="notice live" data-z="0.6" onClick={() => app.resume()}><span class="ntag">In progress</span><b>Resume</b><span>{resumable()}</span></button>
         </Show>
+        <div class="cables" aria-hidden="true" data-z="1" data-hug="left">
+          <For each={MODES}>{(m, i) => <i class={{ cable: true, on: selected() === i() }} style={{ "--i": i() }} />}</For>
+        </div>
         <nav class="cards" data-z="1" data-hug="left">
           <For each={MODES}>
             {(m, i) => (
@@ -326,7 +329,6 @@ export function Home(props) {
                 <Icon name={m.icon} />
                 <span class="cname">{m.short ?? m.name}</span>
                 <kbd>{String(i() + 1)}</kbd>
-                <i class="cable" />
               </button>
             )}
           </For>
@@ -339,17 +341,13 @@ export function Home(props) {
           <div class="well">
             <div class="far" ref={far}>
               <div class={{ boards: true, solo: !versus() }}>
-                <div class="bslot"><canvas class="attract" width="200" height="400" ref={left} /><span class="btag">{settings.name || "YOU"}</span></div>
+                <div class="bslot"><canvas class="attract" width="400" height="800" ref={left} /><span class="btag">{settings.name || "YOU"}</span></div>
                 <span class="vs">VS</span>
-                <div class="bslot two"><canvas class="attract" width="200" height="400" ref={right} /><span class="btag cc">COLD CLEAR</span></div>
-              </div>
-              <div class="fhead">
-                <b class="fname">{viewing() === null ? mode().name : TILES[viewing()][0]}</b>
-                <span class="fsub">{preview() ? preview().sub : mode().sub}</span>
+                <div class="bslot two"><canvas class="attract" width="400" height="800" ref={right} /><span class="btag cc">COLD CLEAR</span></div>
               </div>
               <div class={{ pview: true, bare: !boardKind() }}>
                 <div class="bslot rich">
-                  <canvas class="attract" width="432" height="600" ref={pboard} />
+                  <canvas class="attract" width="864" height="1200" ref={pboard} />
                   <Show when={preview()?.tag}><span class={{ btag: true, cc: !!preview().cc }}>{preview().tag}</span></Show>
                 </div>
                 <div class="tview">
@@ -390,6 +388,12 @@ export function Home(props) {
                     </Switch>
                   </Show>
                 </div>
+              </div>
+            </div>
+            <div class="captions" ref={captions}>
+              <div class="fhead">
+                <b class="fname">{viewing() === null ? mode().name : TILES[viewing()][0]}</b>
+                <span class="fsub">{preview() ? preview().sub : mode().sub}</span>
               </div>
               <div class="fplay"><i />{viewing() === null ? "Click the board to play" : "Click to open"}</div>
             </div>
