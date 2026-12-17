@@ -528,11 +528,12 @@ export class App {
     return [...scope.querySelectorAll("button, [tabindex='0'], input, textarea")].filter((e) => e.offsetParent && e.tabIndex !== -1);
   }
 
-  padNav(name) {
+  /** A button of the controller in a menu; `again` while a direction is held. */
+  padNav(name, again = false) {
     // What the keys work by themselves, the controller does too.
     const key = { b14: "ArrowLeft", "a0-": "ArrowLeft", b15: "ArrowRight", "a0+": "ArrowRight", b12: "ArrowUp", "a1-": "ArrowUp", b13: "ArrowDown", "a1+": "ArrowDown", b0: "Space", b2: "Backspace", b1: "Escape" }[name];
     if (key && document.activeElement?.hasAttribute("data-keys")) {
-      if (document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { code: key, bubbles: true, cancelable: true })) && key === "Escape") this.back();
+      if (document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { code: key, repeat: again, bubbles: true, cancelable: true })) && key === "Escape") this.back();
       return;
     }
     if (!this.drawerOpen && this.consoleApi) {

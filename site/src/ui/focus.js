@@ -63,7 +63,8 @@ export class MenuFocus {
    *   stage, list, centre   elements
    *   key()                 which page is open, "" for the menu itself
    *   selected()            the selected card
-   *   step(d), adjust(d)    up and down on the list; left and right on a card, true if that changed something
+   *   step(d, card)         up and down on the list, from a card
+   *   adjust(d)             left and right on the selected card, true if that changed something
    *   busy()                whether the centre has the keys to itself
    *   changed()             called when something else may be current
    */
@@ -252,9 +253,15 @@ export class MenuFocus {
     const zone = this.zone(from);
     const across = dir[0] !== 0;
     if (zone === this.list) {
+      // The card that is pointed at may not be the one that is selected, and the keys go on from there.
+      const card = this.over ? from : this.selected();
       if (!across) {
         this.over = null;
-        this.step(dir[1]);
+        this.step(dir[1], card);
+        return;
+      }
+      if (card !== this.selected()) {
+        this.go(card);
         return;
       }
       if (this.adjust(dir[0])) return;

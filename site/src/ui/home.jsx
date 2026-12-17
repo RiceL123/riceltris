@@ -25,6 +25,8 @@ const SKIN_CYCLE_MS = 1500;
 const BIG = 5;
 // The column of cards bends around the frame: how far in its middle and its ends stand.
 const BEND = [38, 40];
+// How quickly the column comes to the card that was selected.
+const GLIDE_S = 0.08;
 
 const PAGE_SCENES = ["replays", "scoring", "about", "lan"];
 
@@ -161,10 +163,21 @@ export function Home(props) {
     column.classList.toggle("below", column.scrollTop + h < column.scrollHeight - 2);
   };
   const selectedCard = () => column.querySelector(".card.on");
+  // Where the list is on its way to. The browser's own smooth scroll starts over with each card, and falls behind
+  // a key that is held.
+  let glide = null;
   const bring = (smooth) => {
     const el = fitted() && scene() && selectedCard();
     if (!el) return;
-    column.scrollTo({ top: el.offsetTop + el.offsetHeight / 2 - column.clientHeight / 2, behavior: smooth && !reduced() ? "smooth" : "instant" });
+    const to = Math.max(0, Math.min(column.scrollHeight - column.clientHeight, el.offsetTop + el.offsetHeight / 2 - column.clientHeight / 2));
+    glide = smooth && !reduced() ? { to, at: column.scrollTop } : null;
+    if (!glide) column.scrollTop = to;
+  };
+  const slide = (dt) => {
+    glide.at += (glide.to - glide.at) * (1 - Math.exp(-dt / GLIDE_S));
+    if (Math.abs(glide.to - glide.at) < 0.5) glide.at = glide.to;
+    column.scrollTop = glide.at;
+    if (glide.at === glide.to) glide = null;
   };
   let shownItems = null;
   createEffect(() => [items(), item()?.id, fitted()], ([list]) => {
@@ -324,9 +337,9 @@ export function Home(props) {
     modeRecords().then(setRecords);
     focus = new MenuFocus({
       stage, list: column, centre: frame, key: sceneKey, selected: selectedCard, adjust: (d) => !!scene() && adjust(d), busy: trying, changed: wake,
-      step: (d) => {
+      step: (d, from) => {
         const cards = [...column.querySelectorAll(".card")];
-        cards[(cards.indexOf(selectedCard()) + d + cards.length) % cards.length].focus({ preventScroll: true });
+        cards[(cards.indexOf(from) + d + cards.length) % cards.length].focus({ preventScroll: true });
       },
     });
     const scrolled = () => {
@@ -334,6 +347,8 @@ export function Home(props) {
       motion.aim();
     };
     column.addEventListener("scroll", scrolled, { passive: true });
+    const taken = () => { glide = null; };
+    for (const type of ["wheel", "pointerdown"]) column.addEventListener(type, taken, { passive: true });
     // A panel in the frame scrolls too, and scroll events don't bubble.
     const slid = () => motion.aim();
     frame.addEventListener("scroll", slid, { capture: true, passive: true });
@@ -352,7 +367,9 @@ export function Home(props) {
         else if (t !== frame) setViewing(null);
         if (t.classList.contains("card") && t === focus.over) select(Number(t.dataset.mode));
       }
-      const settled = motion.frameAt(last === null ? 1 / 60 : Math.min(0.05, Math.max(0, (now - last) / 1000)), t, t === frame ? focus.lane : null);
+      const dt = last === null ? 1 / 60 : Math.min(0.05, Math.max(0, (now - last) / 1000));
+      if (glide) slide(dt);
+      const settled = motion.frameAt(dt, t, t === frame ? focus.lane : null) && !glide;
       last = settled ? null : now;
       if (settled) focus.settled();
       else wake();
@@ -386,6 +403,7 @@ export function Home(props) {
       cancelAnimationFrame(fitRaf);
       focus.stop();
       column.removeEventListener("scroll", scrolled);
+      for (const type of ["wheel", "pointerdown"]) column.removeEventListener(type, taken);
       frame.removeEventListener("scroll", slid, { capture: true });
       removeEventListener("resize", fit);
       showcase?.stop();

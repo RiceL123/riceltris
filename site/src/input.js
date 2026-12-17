@@ -1,10 +1,13 @@
 import { ACTION_IDS, ACTION_ORDER } from "./store.js";
 import { chordOf } from "./shortcuts.js";
 import { setPads } from "./state.js";
+import { Steer } from "./steer.js";
 
 const PAD_SOURCE = 100;
 const TOUCH_SOURCE = 200;
 const AXIS_THRESHOLD = 0.5;
+// What steers in a menu: see steer.js.
+const STEERS = new Set(["b12", "b13", "b14", "b15", "a0-", "a0+", "a1-", "a1+"]);
 
 export class Input {
   constructor(app) {
@@ -13,6 +16,7 @@ export class Input {
     this.held = {};
     this.pressedAt = {};
     this.padState = new Map();
+    this.steers = new Map();
     this.capture = null;
     this.byTouch = true;
     const look = () => setPads([...(navigator.getGamepads?.() ?? [])].some(Boolean));
@@ -88,7 +92,22 @@ export class Input {
       for (const n of now) if (!prev.has(n)) this.padEdge(pad.index, n, true, playing);
       for (const n of prev) if (!now.has(n)) this.padEdge(pad.index, n, false, playing);
       this.padState.set(pad.index, now);
+
+      // Followed in a game too, so what is held as a menu opens does nothing there until it is pressed again.
+      if (!this.steers.has(pad.index)) this.steers.set(pad.index, new Steer());
+      const go = this.steers.get(pad.index).poll(now, pad.axes, performance.now());
+      if (go && this.steering(playing)) this.navigate(go.way, go.again);
     }
+  }
+
+  /** Whether the controller moves about in a menu, and not a piece. */
+  steering(playing) {
+    return !this.capture && (!!this.app.searchApi || !playing || !!this.app.drawerOpen);
+  }
+
+  navigate(name, again = false) {
+    if (this.app.searchApi) this.app.searchApi.pad(name);
+    else this.app.padNav(name, again);
   }
 
   padEdge(index, name, pressed, playing) {
@@ -96,16 +115,12 @@ export class Input {
       if (this.capture.kind === "pad") this.capture.done(name);
       return;
     }
-    if (this.app.searchApi) {
-      if (pressed) this.app.searchApi.pad(name);
-      return;
-    }
-    if (name === "b9" && pressed) {
+    if (name === "b9" && pressed && !this.app.searchApi) {
       this.app.toggleMenu();
       return;
     }
-    if (!playing || this.app.drawerOpen) {
-      if (pressed) this.app.padNav(name);
+    if (this.steering(playing)) {
+      if (pressed && !STEERS.has(name)) this.navigate(name);
       return;
     }
     for (const action of this.actionsForPad(name)) {
