@@ -444,8 +444,7 @@ func _dashed(r: Rect2, col: Color) -> void:
 
 func _build_brand() -> void:
 	var version: String = RiceltrisGame.about().version
-	# On a page it leads back to the menu; on the menu itself there is nowhere for it to go, and `_layout` makes it
-	# inert there. Not a `_button`: the menu would try to give the focus back to it.
+	# Back to the menu, and on the menu itself nowhere. Not a `_button`: the menu would give the focus back to it.
 	_brand = _art_button(func(ci: Control, _b: Button) -> void:
 		var h := ci.size.y
 		var top := (h - 32) / 2.0
@@ -1758,8 +1757,6 @@ func _layout() -> void:
 		c.visible = not page
 	for c: Control in [_reel, _under, _back]:
 		c.visible = page
-	_brand.mouse_filter = Control.MOUSE_FILTER_STOP if page else Control.MOUSE_FILTER_IGNORE
-	_brand.focus_mode = Control.FOCUS_ALL if page else Control.FOCUS_NONE
 	for c: Control in [_tiles, _notice, _badge, _foot]:
 		c.visible = fitted or not page
 	if fitted:
