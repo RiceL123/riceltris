@@ -1,0 +1,40 @@
+# riceltris
+
+> A free, open-source, competitive falling-block puzzle game. It runs in the browser with nothing to install and no account, and there are desktop and terminal versions for Linux, Windows and macOS.
+
+Play it at https://ricel123.github.io/riceltris/. The web version needs JavaScript and WebAssembly. Pages other than the front page are screens of the same app.
+
+## Modes
+
+Each link starts that mode straight away.
+
+- [40L Sprint](https://ricel123.github.io/riceltris/?mode=sprint): clear 40 lines as fast as you can
+- [Blitz](https://ricel123.github.io/riceltris/?mode=blitz): score as much as you can in two minutes; it speeds up every 10 lines
+- [Cheese 100](https://ricel123.github.io/riceltris/?mode=cheese100): dig through a hundred rows of garbage
+- [Zen](https://ricel123.github.io/riceltris/?mode=zen): no goal and no clock
+- [Versus](https://ricel123.github.io/riceltris/?mode=versus): play head to head against the Cold Clear 2 bot
+
+## Playing friends
+
+LAN Match connects players directly, with no server or account: the host shares a room code and the others paste it. It works over a LAN, over a VPN such as WireGuard or Tailscale, or over the internet if the host uses the desktop or terminal version and forwards one UDP port. Browser, desktop and terminal players can play each other. Rooms can be free for all, teams or a knockout bracket.
+
+## Controls
+
+Default keys: left and right arrows move, down arrow soft drops, Space hard drops, X or up arrow rotates clockwise, Z rotates counter-clockwise, A rotates 180 degrees, C or Shift holds, R retries. Gamepads and touchscreens work too. Keys, gamepad buttons and handling (DAS, ARR and soft drop speed) can be changed in Settings.
+
+## Rules
+
+- Pieces come from a 7-bag by default; 14-bag and fully random are options
+- Rotation kicks are SRS for quarter turns, plus kicks for 180-degree turns
+- T-spins, back-to-back clears, combos and all clears send extra lines in versus play
+
+## Features
+
+- Recent games, except LAN matches, are kept as replays on the player's own device. They can be watched, sped up, or continued from any point as practice
+- Nine built-in skins and four sound voices; custom skins and sound packs can be imported
+
+## Links
+
+- [Source code and README](https://github.com/RiceL123/riceltris): Rust core shared by the web, desktop (Godot) and terminal versions, MIT licence
+- [Downloads](https://github.com/RiceL123/riceltris/releases/latest): desktop and terminal builds
+- [Cold Clear 2](https://github.com/MinusKelvin/cold-clear-2): the bot, by MinusKelvin
