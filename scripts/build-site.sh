@@ -20,6 +20,6 @@ npm --prefix site run build -- --outDir "$PWD/$out" --emptyOutDir false
 cp "$out/index.html" "$out/404.html"
 # GitHub Pages answers /play with play.html. The app opens from 404.html too, but with an error status, and link
 # previews and search engines skip those. These are the PAGES in site/src/router.js.
-for page in play settings replays lan scoring about; do cp "$out/index.html" "$out/$page.html"; done
+for page in play settings replays lan scoring about search; do cp "$out/index.html" "$out/$page.html"; done
 cp "$cc/cold_clear.js" "$cc/cold_clear.wasm" web/cc-worker.js web/rtc.js "$out/"
 echo "Built $out (serve it: python3 -m http.server 8000 -d $out)"

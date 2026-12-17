@@ -15,17 +15,17 @@ export function Handling(props) {
   return (
     <>
       <Box title="Handling">
-        <Row label="DAS" find="das" hint="delay before auto-shift">
+        <Row label="DAS" hint="delay before auto-shift">
           <Stepper label="DAS" value={settings.das} lo={0} hi={500} max={5000} fmt={(v) => `${v} ms`} onChange={(v) => app.set("das", v)} />
         </Row>
-        <Row label="ARR" find="arr" hint="time per column while shifting">
+        <Row label="ARR" hint="time per column while shifting">
           <Stepper label="ARR" value={settings.arr} lo={0} hi={100} max={5000} words={{ instant: 0, inf: 0 }} fmt={(v) => (v ? `${v} ms` : "instant")} onChange={(v) => app.set("arr", v)} />
         </Row>
-        <Row label="SDF" find="sdf" hint="soft drop speed">
+        <Row label="SDF" hint="soft drop speed">
           <Stepper label="SDF" value={settings.sdf} ladder={SDF_STEPS} min={1} max={SDF_INSTANT} words={{ instant: SDF_INSTANT, inf: SDF_INSTANT, "∞": SDF_INSTANT }} fmt={(v) => (v >= SDF_INSTANT ? "instant" : `${v}×`)} onChange={(v) => app.set("sdf", v)} />
         </Row>
       </Box>
-      <Box title="Piece order" find="order">
+      <Box title="Piece order">
         <Seg labels={RANDOMIZERS} current={settings.randomizer} onPick={(i) => app.set("randomizer", i)} />
         <p class="muted" style="margin:10px 0 0;font-size:13px">Applies from the next game.</p>
       </Box>
@@ -38,7 +38,7 @@ function TouchControls(props) {
   const kinds = ["gestures", "buttons"];
   return (
     <Box title="Touch">
-      <Row label="Play by" find="touch" hint="on a touch screen: moving your fingers over the board, or buttons under it">
+      <Row label="Play by" hint="on a touch screen: moving your fingers over the board, or buttons under it">
         <Seg labels={["Gestures", "Buttons"]} current={Math.max(0, kinds.indexOf(settings.touch))} onPick={(i) => app.set("touch", kinds[i])} />
       </Row>
       <Show when={touchOn() && settings.touch !== "buttons"}>
@@ -83,7 +83,7 @@ export function Controls(props) {
         </tr>
         <For each={ACTION_ORDER}>
           {(a) => (
-            <tr title={ACTION_LABELS[a]} data-find={`bind-${a}`} onMouseEnter={() => setHover(a)} onMouseLeave={() => setHover(null)}>
+            <tr title={ACTION_LABELS[a]} onMouseEnter={() => setHover(a)} onMouseLeave={() => setHover(null)}>
               <td style="white-space:nowrap">
                 <span class="icon" style={{ background: ACTION_COLORS[a] }}>{ACTION_GLYPHS[a]}</span>
               </td>
@@ -103,12 +103,12 @@ export function Controls(props) {
       </tbody>
     </table>
   );
-  const reset = <span data-find="reset"><Btn kind="small" onClick={() => app.update((s) => resetKeys(s))}>Reset to defaults</Btn></span>;
+  const reset = <Btn kind="small" onClick={() => app.update((s) => resetKeys(s))}>Reset to defaults</Btn>;
   const shortcuts = (
     <Box title="Shortcuts">
       <For each={SHORTCUT_ORDER}>
         {(id) => (
-          <Row label={SHORTCUT_LABELS[id]} find={`shortcut-${id}`} hint={{ search: "jump to a page or a setting, from anywhere", settings: "open and close the panel beside the board" }[id]}>
+          <Row label={SHORTCUT_LABELS[id]} hint={{ search: "jump to a page or a setting, from anywhere", settings: "open and close the panel beside the board" }[id]}>
             <button class={{ bind: true, listening: listening("chord", id) }} title="Click, then press the keys together" onClick={() => capture(app, "chord", id)}>
               {listening("chord", id) ? "press keys…" : caps(chordParts(settings.shortcuts[id], keyLabel), (k) => k)}
             </button>
@@ -119,7 +119,7 @@ export function Controls(props) {
   );
   const hud = (
     <Box title="Input display">
-      <Row label="Show" find="hud" hint="the buttons you press, beside the board in solo play and replays">
+      <Row label="Show" hint="the buttons you press, beside the board in solo play and replays">
         <Seg labels={["Off", "On"]} current={settings.input_hud ? 1 : 0} onPick={(i) => app.set("input_hud", i === 1)} />
       </Row>
     </Box>
@@ -147,15 +147,15 @@ export function Sound(props) {
   let packInput;
   return (
     <Box title="Sound">
-      <Row label="Volume" find="volume">
+      <Row label="Volume">
         <Stepper label="Volume" value={settings.volume} lo={0} hi={100} max={100} step={5} words={{ muted: 0, mute: 0 }} fmt={(v) => (v ? `${v}%` : "muted")}
           onChange={(v) => { app.set("volume", v); app.audio.unlock(); app.audio.setVolume(v); app.audio.play("rotate"); }} />
       </Row>
-      <Row label="Voice" find="voice" hint="built-in synthesized sounds">
+      <Row label="Voice" hint="built-in synthesized sounds">
         <Seg labels={voices} current={voices.indexOf(settings.voice)}
           onPick={(i) => { app.set("voice", voices[i]); app.audio.setVoice(); app.audio.unlock(); app.audio.play("line_clear", 4); }} />
       </Row>
-      <Row label="Pack" find="pack" hint="files named like TETR.IO PLUS packs: harddrop.ogg, clearquad.wav…">
+      <Row label="Pack" hint="files named like TETR.IO PLUS packs: harddrop.ogg, clearquad.wav…">
         <span>
           <Show when={packs()}>
             <Seg labels={["None", ...packs()]} current={packs().indexOf(settings.pack) + 1}
@@ -222,14 +222,14 @@ export function Skins(props) {
   return (
     <>
     <Box title="Effects">
-      <Row label="Board shake" find="shake" hint="on clears, spins and incoming garbage">
+      <Row label="Board shake" hint="on clears, spins and incoming garbage">
         <Seg labels={["Off", "On"]} current={settings.shake ? 1 : 0} onPick={(i) => app.set("shake", i === 1)} />
       </Row>
-      <Row label="Clear effects" find="effects" hint="pixel bursts on clears and spins">
+      <Row label="Clear effects" hint="pixel bursts on clears and spins">
         <Seg labels={["Off", "On"]} current={settings.effects ? 1 : 0} onPick={(i) => app.set("effects", i === 1)} />
       </Row>
     </Box>
-    <Box title="Skin" find="skin">
+    <Box title="Skin">
       <div class="skins">
         <For each={choices()} keyed={(c) => c.id}>
           {(c) => <SkinCard app={app} choice={c()} />}

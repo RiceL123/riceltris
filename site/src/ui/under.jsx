@@ -1,7 +1,7 @@
 import { For, Match, Show, Switch } from "solid-js";
 import { Icon, Seg, Stepper } from "./widgets.jsx";
 
-function Act(props) {
+export function Act(props) {
   const a = () => props.act;
   return (
     <button class={{ go: true, quiet: !!a().quiet, on: !!a().on, off: !!a().off }} aria-disabled={a().off ? "true" : undefined} onClick={() => !a().off && a().run()}>

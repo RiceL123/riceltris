@@ -5,7 +5,6 @@ export const [settings, setSettings] = createStore(loadSettings());
 export const [skin, setSkin] = createSignal({ style: "flat", colors: [] });
 export const [playing, setPlaying] = createSignal(false);
 export const [drawerOpen, setDrawerOpen] = createSignal(false);
-export const [searchOpen, setSearchOpen] = createSignal(false);
 export const [touchOn, setTouchOn] = createSignal(matchMedia("(pointer: coarse)").matches);
 export const [brush, setBrush] = createSignal(8);
 // On a touch screen painting has to be turned on, as touching the board plays.

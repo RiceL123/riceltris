@@ -3,7 +3,7 @@ import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, files } from "../store.js";
 import { drawBlock } from "../blocks.js";
 import { Attract, Showcase, modeRecords } from "../console.js";
 import { LiveBoard } from "../live.js";
-import { MODES, SETTING_TABS } from "../modes.js";
+import { MENU_PAGES as TILES, MODES, SETTING_TABS } from "../modes.js";
 import { go, patchSoon, route } from "../router.js";
 import { settings, resumable, skin, replaysChanged, touchOn } from "../state.js";
 import { Rates } from "./rates.jsx";
@@ -29,7 +29,7 @@ const BEND = [38, 40];
 // How quickly the column comes to the card that was selected.
 const GLIDE_S = 0.08;
 
-const PAGE_SCENES = ["replays", "scoring", "about", "lan"];
+const PAGE_SCENES = ["replays", "scoring", "about", "lan", "search"];
 
 /** Which page of the menu is open, or "" for the menu itself. */
 export function sceneKey() {
@@ -70,11 +70,18 @@ export function Home(props) {
   const versus = createMemo(() => mode().key === "versus");
   const [trying, setTrying] = createSignal(false);
   const [stats, setStats] = createSignal(null);
-  const [picked, setPicked] = createSignal(() => picks[sceneKey()] ?? null);
+  // Only another page builds anew, not a change of what else is in the address.
+  const page = createMemo(sceneKey);
+  const [picked, setPicked] = createSignal(() => picks[page()] ?? null);
   const [play, setPlay] = createSignal(null);
-  const ui = { trying, setTrying, stats, setStats, setPlay: (fn) => setPlay(() => fn), sweep: () => sweep(), pick: (id) => pick(id), toList: () => focus?.toList(), toBar: () => focus?.go(under.querySelector("button")) };
+  const ui = { trying, setTrying, stats, setStats, setPlay: (fn) => setPlay(() => fn), sweep: () => sweep(), pick: (id) => pick(id), toList: () => focus?.toList(), toBar: () => focus?.go(under.querySelector("button")),
+    open: (key, id) => open(key, id),
+    // The selection back on the first item, and on to the next, with the focus left where it is.
+    first: () => setPicked(null),
+    step: (d) => { const n = items().length; if (n) pick(items()[(items().indexOf(item()) + d + n) % n].id); },
+  };
   const scene = createMemo(() => {
-    const key = sceneKey();
+    const key = page();
     return key ? untrack(() => buildScene(key, app, ui)) : null;
   });
   const items = createMemo(() => scene()?.items() ?? []);
@@ -85,7 +92,7 @@ export function Home(props) {
   });
   const pick = (id) => {
     if (id === item()?.id) return;
-    picks[sceneKey()] = id;
+    if (!scene().passing) picks[sceneKey()] = id;
     setPicked(id);
     if (scene().sweeps) sweep();
     else tick();
@@ -151,7 +158,7 @@ export function Home(props) {
     }
     shownScene = sc;
   });
-  const long = () => items().length > BIG;
+  const long = () => !!scene()?.long || items().length > BIG;
   // Each card steps out of the column's bend by where it is in it, so the list turns like a wheel as it scrolls.
   const bend = () => {
     if (!scene()) return;
@@ -232,19 +239,19 @@ export function Home(props) {
     latestReplay(app).catch(() => null).then((r) => latestFor === version && setLatest(r));
   });
 
-  const TILES = [
-    ["Handling", "settings", "handling"], ["Controls", "controls", "controls"], ["Skins", "skins", "skins"], ["Sound", "sound", "sound"],
-    ["Replays", "replays", "replays"], ["Scoring", "scoring", "scoring"], ["Cold Clear", "bot", "coldclear"], ["About", "about", "about"],
-  ];
-  const open = (key) => (PAGE_SCENES.includes(key) ? go(key) : go("settings", { tab: key }));
-  const title = () => TILES.find((t) => t[2] === scene().key)?.[0] ?? "LAN Room";
+  // A page of the menu, or the menu itself for ""; with `id`, on that item of it.
+  const open = (key, id) => {
+    if (id !== undefined) picks[key] = id;
+    if (!key || PAGE_SCENES.includes(key)) go(key);
+    else go("settings", { tab: key });
+  };
+  const title = () => scene().title ?? TILES.find((t) => t[2] === scene().key)?.[0] ?? "LAN Room";
   const sdfText = () => (settings.sdf >= SDF_INSTANT ? "Instant" : `${settings.sdf}×`);
   const replayPreview = () => {
     const r = latest();
-    if (r === undefined) return { sub: "Watch, export or delete your recent rounds.", board: "wait", rows: [] };
-    if (!r) return { sub: "Watch, export or delete your recent rounds.", board: "demo", tag: "Demo", note: ["No replays saved yet", "Finish a round and it is saved here."], rows: [] };
+    if (r === undefined) return { board: "wait", rows: [] };
+    if (!r) return { board: "demo", tag: "Demo", note: ["No replays saved yet", "Finish a round and it is saved here."], rows: [] };
     return {
-      sub: "Watch, export or delete your recent rounds.",
       board: "replay", tag: "Latest replay", text: r.text,
       rows: [["Mode", r.info.mode], ["Result", r.info.result || "—"], ["Played", r.info.date ? ago(r.info.date) : "—"],
         ["Date", r.info.date ? new Date(r.info.date * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—"],
@@ -252,19 +259,19 @@ export function Home(props) {
     };
   };
   const PREVIEWS = [
-    () => ({ sub: "How pieces move when you hold a direction.", board: "demo", tag: "Demo", rows: [["DAS", `${settings.das} ms`], ["ARR", `${settings.arr} ms`], ["Soft drop", sdfText()]] }),
-    () => ({ sub: "Keyboard and controller bindings.", board: "demo", tag: "Demo", rows: ACTION_ORDER.map((x) => [ACTION_LABELS[x], (settings.keys[x] || []).map(keyLabel).join("  ") || "—"]) }),
-    () => ({ sub: "Block style for every board.", board: "skins", tag: skinList()[shownSkin()]?.name ?? settings.skin, list: "skins" }),
-    () => ({ sub: "Sound pack, voice and volume.", board: "demo", tag: "Demo", rows: [["Volume", `${settings.volume}%`], ["Voice", settings.voice], ["Pack", settings.pack || "Built in"]] }),
+    () => ({ board: "demo", tag: "Demo", rows: [["DAS", `${settings.das} ms`], ["ARR", `${settings.arr} ms`], ["Soft drop", sdfText()]] }),
+    () => ({ board: "demo", tag: "Demo", rows: ACTION_ORDER.map((x) => [ACTION_LABELS[x], (settings.keys[x] || []).map(keyLabel).join("  ") || "—"]) }),
+    () => ({ board: "skins", tag: skinList()[shownSkin()]?.name ?? settings.skin, list: "skins" }),
+    () => ({ board: "demo", tag: "Demo", rows: [["Volume", `${settings.volume}%`], ["Voice", settings.voice], ["Pack", settings.pack || "Built in"]] }),
     replayPreview,
     () => ({
-      sub: "How lines turn into attack.", board: "demo", tag: "Demo", dense: true,
+      board: "demo", tag: "Demo", dense: true,
       rows: [...scoring.rows.map(([k, v]) => [k, String(v)]), ["Back-to-back", `+${scoring.b2b}`], ["All clear", `+${scoring.all_clear}`], ["Combo", `up to +${Math.max(...scoring.combo)}`]],
     }),
-    () => ({ sub: "How the versus bot plays.", board: "demo", tag: "Cold Clear", cc: true, rows: [["Pace", settings.bot_turn_based ? "Turn-based" : "Real-time"], ["Speed", `${settings.bot_pps.toFixed(1)} pps`], ["Think", `${settings.bot_think} ms`]] }),
+    () => ({ board: "demo", tag: "Cold Clear", cc: true, rows: [["Pace", settings.bot_turn_based ? "Turn-based" : "Real-time"], ["Speed", `${settings.bot_pps.toFixed(1)} pps`], ["Think", `${settings.bot_think} ms`]] }),
     () => ({ sub: `${a.name} v${a.version}`, board: null, list: "about" }),
   ];
-  const preview = createMemo(() => (viewing() === null ? null : PREVIEWS[viewing()]()));
+  const preview = createMemo(() => (viewing() === null ? null : { sub: TILES[viewing()][3], ...PREVIEWS[viewing()]() }));
   const boardKind = createMemo(() => preview()?.board ?? null);
   const replayText = createMemo(() => preview()?.text ?? null);
 
@@ -388,11 +395,14 @@ export function Home(props) {
       select: (i) => !scene() && column.children[i].focus(),
       move: (dir) => focus.move(dir),
       press: () => focus.press(),
-      leave: () => focus.leave(),
+      leave: () => (scene()?.leave ? (scene().leave(), true) : focus.leave()),
       keydown: (e) => {
+        if (e.code === "Escape" && scene()?.leave) { scene().leave(); return true; }
         if (focus.keydown(e)) return true;
         if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return false;
         if (!scene() && e.code === "KeyL") { go("lan"); return true; }
+        // What is typed on the search page is for its field, wherever the focus is: the key goes on to it.
+        if (scene()?.key === "search" && (/^\S$/u.test(e.key) || e.key === "Backspace") && !e.ctrlKey && !e.metaKey && !e.altKey) under.querySelector("input").focus();
         // Digits type a setting's exact value: the key goes on to the field.
         if (/^[\d.]$/.test(e.key) && item()?.control.type === "step" && !frame.contains(document.activeElement)) under.querySelector("input[type=text]").focus();
         return false;
@@ -417,7 +427,7 @@ export function Home(props) {
       ref={root}
       class={{
         console: true, solo: !scene() && !versus() && viewing() === null, viewing: viewing() !== null, fitted: fitted(),
-        scene: !!scene(), mid: !!scene() && width() < WIDE, panelled: !!scene()?.panel?.(), plain: !!scene()?.plain, duel: duel(), silent: !prompt(),
+        scene: !!scene(), searching: scene()?.key === "search", mid: !!scene() && width() < WIDE, panelled: !!scene()?.panel?.(), plain: !!scene()?.plain, duel: duel(), silent: !prompt(),
       }}
     >
       <div class="stage" ref={stage} style={{ "--fw": `${width()}px`, transform: fitted() ? `scale(${zoom()})` : undefined }}>
@@ -436,7 +446,7 @@ export function Home(props) {
             <button title="Settings" onClick={() => open("handling")}><Icon name="settings" /></button>
             <button title="Replays" onClick={() => open("replays")}><Icon name="replays" /></button>
             <button title="About" onClick={() => open("about")}><Icon name="about" /></button>
-            <button title="Search" onClick={() => app.openSearch()}><Icon name="search" /></button>
+            <button title="Search" class={{ on: scene()?.key === "search" }} onClick={() => app.openSearch()}><Icon name="search" /></button>
           </nav>
         </header>
         <div class="pills" data-zone="top" data-z="0.6">
@@ -447,7 +457,7 @@ export function Home(props) {
               <span class="pill bag"><small>Bag</small><Seg labels={["7", "14", "Rnd"]} current={settings.randomizer} onPick={(i) => app.set("randomizer", i)} /></span>
             </>
           }>
-            <button class="pill back" onClick={() => app.back()}><i aria-hidden="true" /><b>Menu</b><kbd>Esc</kbd></button>
+            <button class="pill back" onClick={() => app.back()}><i aria-hidden="true" /><b>{scene().leave ? "Back" : "Menu"}</b><kbd>Esc</kbd></button>
             <span class="pill"><b>{title()}</b><Show when={long()}><small>{`${items().indexOf(item()) + 1} / ${items().length}`}</small></Show></span>
           </Show>
         </div>
@@ -461,7 +471,7 @@ export function Home(props) {
             <For each={MODES}>{(m, i) => <i class={{ cable: true, on: selected() === i() }} style={{ "--i": i() }} />}</For>
           </Show>
         </div>
-        <nav data-zone="list" class={{ cards: true, reel: !!scene(), long: long(), tall: items().some((it) => it.stats) }} data-z="1" data-hug="left" ref={column}>
+        <nav data-zone="list" class={{ cards: true, reel: !!scene(), long: long(), tall: items().some((it) => it.stats || it.path) }} data-z="1" data-hug="left" ref={column}>
           <Show when={scene()} keyed fallback={
             <For each={MODES}>
               {(m, i) => (
@@ -484,7 +494,7 @@ export function Home(props) {
                   let was = false;
                   return (
                     <button
-                      class={{ card: true, item: true, on: item()?.id === it().id }} style={{ "--i": Math.min(i(), 9) }} data-find={read(it().find)} tabindex={item()?.id === it().id ? 0 : -1}
+                      class={{ card: true, item: true, on: item()?.id === it().id }} style={{ "--i": Math.min(i(), 9) }} tabindex={item()?.id === it().id ? 0 : -1}
                       onPointerDown={() => { was = item()?.id === it().id; }}
                       onClick={(e) => {
                         const again = was || e.detail === 0;
@@ -497,6 +507,7 @@ export function Home(props) {
                       {it().lead ? it().lead() : it().icon ? <Icon name={it().icon} /> : <i class="pip" />}
                       <span class="cname">{it().label}</span>
                       <span class="cval">{it().value?.() ?? ""}</span>
+                      <Show when={it().path}><span class="cstats">{it().path}</span></Show>
                       <Show when={it().stats}>
                         <Rates of={it().stats()} />
                       </Show>
@@ -587,7 +598,8 @@ export function Home(props) {
               <button class="go" onClick={() => open("lan")}><Icon name="lan" /><span>LAN Room</span><kbd>L</kbd></button>
             </>
           }>
-            <Show when={item() && `${scene().key} ${item().id} ${item().control.type}`} keyed>{(_) => <Control item={untrack(item)} enter={enterAct} done={ui.toList} />}</Show>
+            <Show when={scene().Bar ? scene() : null} keyed>{(sc) => <sc.Bar item={item()} />}</Show>
+            <Show when={item() && !scene().Bar && `${scene().key} ${item().id} ${item().control.type}`} keyed>{(_) => <Control item={untrack(item)} enter={enterAct} done={ui.toList} />}</Show>
           </Show>
         </div>
         <div class="tiles" data-zone="tiles" data-z="1" data-hug="right">
@@ -600,7 +612,7 @@ export function Home(props) {
             )}
           </For>
         </div>
-        <footer class="badge" data-zone="player" data-z="0.6" data-find="name">
+        <footer class="badge" data-zone="player" data-z="0.6">
           <div class="avatar"><canvas width="64" height="64" ref={avatar} /></div>
           <div class="who">
             <label>Player</label>

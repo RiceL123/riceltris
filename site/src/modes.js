@@ -8,6 +8,17 @@ export const MODES = [
 export const URL_MODES = MODES.map((m) => m.key);
 export const RANDOMIZERS = ["7-bag", "14-bag", "Random"];
 export const TABS = [["", "play", "Play"], ["lan", "lan", "LAN"], ["replays", "replays", "Replays"], ["scoring", "scoring", "Scoring"], ["settings", "settings", "Settings"], ["about", "about", "About"]];
+// The tiles of the menu: name, icon, page, and what it is for.
+export const MENU_PAGES = [
+  ["Handling", "settings", "handling", "How pieces move when you hold a direction."],
+  ["Controls", "controls", "controls", "Keyboard and controller bindings."],
+  ["Skins", "skins", "skins", "Block style for every board."],
+  ["Sound", "sound", "sound", "Sound pack, voice and volume."],
+  ["Replays", "replays", "replays", "Watch, export or delete your recent rounds."],
+  ["Scoring", "scoring", "scoring", "How lines turn into attack."],
+  ["Cold Clear", "bot", "coldclear", "How the versus bot plays."],
+  ["About", "about", "about", "Who made it, and what it is made with."],
+];
 export const SETTING_TABS = [["Handling", "handling"], ["Controls", "controls"], ["Cold Clear", "coldclear"], ["Sound", "sound"], ["Skin", "skins"]];
 export const DRAWER_TABS = [["Handling", "handling"], ["Controls", "controls"], ["Sound", "sound"], ["Skin", "skins"]];
 

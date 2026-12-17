@@ -1,86 +1,86 @@
-import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
-import { find, searchItems } from "../search.js";
+import { createMemo, createSignal, Match, onSettled, Show, Switch, untrack } from "solid-js";
+import { patchSoon, route } from "../router.js";
+import { find, searchIndex } from "../search.js";
+import { touchOn } from "../state.js";
+import { DemoBoard, Devices, LessonBoards } from "./boards.jsx";
+import { Act } from "./under.jsx";
 import { Icon } from "./widgets.jsx";
 
-export function Search(props) {
-  const app = props.app;
-  const items = untrack(() => searchItems(app));
-  const [query, setQuery] = createSignal("");
-  const [active, setActive] = createSignal(0);
-  const hits = createMemo(() => find(items, query()));
-  let dialog, input, list;
-  const from = document.activeElement;
+const WIDE = 740;
+const read = (v) => (typeof v === "function" ? v() : v);
 
-  const close = () => {
-    app.closeSearch();
-    if (from?.isConnected && from !== document.body) from.focus({ preventScroll: true });
-  };
-  const choose = (i) => {
-    const hit = hits()[i];
-    if (!hit) return;
-    app.closeSearch();
-    hit.run();
-  };
-  const move = (d) => {
-    const n = hits().length;
-    if (!n) return;
-    const i = (active() + d + n) % n;
-    setActive(i);
-    list.children[i]?.scrollIntoView({ block: "nearest" });
-  };
-
-  onSettled(() => {
-    dialog.showModal();
-    input.focus();
-    app.searchApi = {
-      pad: (name) => {
-        if (name === "b12" || name === "a1-") move(-1);
-        else if (name === "b13" || name === "a1+") move(1);
-        else if (name === "b0") choose(active());
-        else if (name === "b1" || name === "b9") close();
-      },
-    };
-    return () => { app.searchApi = null; };
-  });
-
+// What a result is: the picture its own page has of it where that is only a picture, or a board beside its value.
+function Result(props) {
+  const of = (page) => (props.item?.page === page ? props.item.item : null);
+  const action = () => of("controls")?.action;
+  const lesson = () => (of("scoring")?.id === "combo" ? null : of("scoring"));
   return (
-    <dialog
-      id="search" ref={dialog} aria-label="Search pages and settings"
-      onCancel={(e) => { e.preventDefault(); close(); }}
-      onPointerDown={(e) => { if (e.target === dialog) close(); }}
-    >
-      <div class="panel">
-        <label class="ask">
-          <Icon name="search" />
-          <input
-            ref={input} type="text" role="combobox" aria-expanded="true" aria-controls="search-list" aria-autocomplete="list"
-            aria-activedescendant={hits().length ? `search-${active()}` : undefined} aria-label="Search pages and settings"
-            placeholder="Search pages and settings" autocomplete="off" spellcheck={false}
-            value={query()}
-            onInput={(e) => { setQuery(e.currentTarget.value); setActive(0); list.scrollTop = 0; }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") { move(e.key === "ArrowDown" ? 1 : -1); e.preventDefault(); }
-              if (e.key === "Enter" && !e.isComposing) { choose(active()); e.preventDefault(); }
-            }}
-          />
-          <kbd>Esc</kbd>
-        </label>
-        <ul id="search-list" role="listbox" aria-label="Results" ref={list}>
-          <For each={hits()}>
-            {(hit, i) => (
-              <li id={`search-${i()}`} role="option" aria-selected={active() === i() ? "true" : "false"} class={{ on: active() === i() }}
-                onPointerMove={() => setActive(i())} onClick={() => choose(i())}>
-                <b>{hit.label}</b>
-                <span class="path">{hit.path}</span>
-                <span class="value">{hit.value ?? ""}</span>
-              </li>
-            )}
-          </For>
-        </ul>
-        <Show when={!hits().length}>
-          <p class="none">Nothing matches “{query().trim()}”.</p>
-        </Show>
-      </div>
-    </dialog>
+    <Switch fallback={<div class="nothing"><Icon name="search" /><p>{`Nothing matches “${props.query.trim()}”.`}</p></div>}>
+      <Match when={action()}><Devices action={action()} /></Match>
+      <Match when={lesson()}><LessonBoards name={lesson()?.id} sent={lesson()?.sent} /></Match>
+      <Match when={props.item}>
+        <div class="pair">
+          <DemoBoard skin={props.item.item?.skin} />
+          <div class="readout">
+            <Icon name={props.item.icon} />
+            <Show when={read(props.item.value)}>{(v) => <b>{v()}</b>}</Show>
+          </div>
+        </div>
+      </Match>
+    </Switch>
   );
+}
+
+// The field the results follow. It keeps the focus while the arrows go through them. A controller's buttons come to
+// it as keys too (data-keys), but made-up ones: its Space is the button that presses things, and types nothing.
+function Field(props) {
+  let field;
+  const keydown = (e) => {
+    // Until it is done, what an input method is composing has the keys.
+    if (e.isComposing) { e.stopPropagation(); return; }
+    const d = { ArrowUp: -1, ArrowDown: 1 }[e.code];
+    if (d) props.step(d);
+    else if (["Enter", "NumpadEnter"].includes(e.code) || (e.code === "Space" && !e.isTrusted)) {
+      if (!e.repeat) props.act?.run();
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  onSettled(() => { field.setSelectionRange(field.value.length, field.value.length); });
+  return (
+    <>
+      <label class="ask" data-group="">
+        <Icon name="search" />
+        <input
+          type="text" data-first="" data-keys="" aria-label="Search pages and settings" placeholder="Type to search" autocomplete="off" autocapitalize="off" spellcheck={false} enterkeyhint="go"
+          ref={(el) => { field = el; el.value = untrack(() => props.query); el.addEventListener("keydown", keydown); }}
+          onInput={(e) => props.onInput(e.currentTarget.value)}
+        />
+      </label>
+      <Show when={props.act}><Act act={props.act} enter={true} /></Show>
+      <span class="unseen" role="status">{props.said}</span>
+    </>
+  );
+}
+
+export function searchScene(app, ui, build) {
+  const [query, setQuery] = createSignal(untrack(() => route().query.q ?? ""));
+  const index = createMemo(searchIndex(app, build, ui.open));
+  const items = createMemo(() => find(index(), query()).map((hit) => ({
+    ...hit,
+    hint: () => [hit.page && hit.path, read(hit.hint)].filter(Boolean).join(" · "),
+    prompt: () => (touchOn() ? "Tap to open" : "Enter or click to open"),
+    control: { type: "acts", acts: () => [{ label: hit.verb, run: hit.run }] },
+  })));
+  const ask = (text) => {
+    setQuery(text);
+    patchSoon({ q: text });
+    ui.first();
+  };
+  const said = (item) => (item ? `${item.label}, ${item.path}, ${items().indexOf(item) + 1} of ${items().length}` : "No results");
+  return {
+    width: WIDE, items, title: "Search", long: true, passing: true, leave: () => app.closeSearch(),
+    View: (props) => <Result item={props.item} query={query()} />,
+    Bar: (props) => <Field query={query()} onInput={ask} step={ui.step} act={props.item?.control.acts()[0]} said={said(props.item)} />,
+  };
 }

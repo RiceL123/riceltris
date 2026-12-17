@@ -10,17 +10,23 @@ import { bumpReplays, capturing, replaysChanged, settings, skin, touchOn } from 
 import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, SDF_STEPS, SHORTCUT_LABELS, SHORTCUT_ORDER, files, resetKeys } from "../store.js";
 import { DemoBoard, Devices, LessonBoards, ReplayBoard, TryBoard } from "./boards.jsx";
 import { lanScene } from "./lan.jsx";
+import { searchScene } from "./search.jsx";
 import { PAD_LABEL, ago, download, keyLabel } from "./widgets.jsx";
 
 // A page of the menu. Its items take the place of the mode cards, its view the place of the boards in the
 // frame, and the buttons under the frame work the selected item:
 //   width    the frame's width
-//   items()  [{ id, find?, label, value?(), lead?(), hint, title?, prompt?(), careful?, inside?, control }]
+//   items()  [{ id, label, value?(), lead?(), hint, title?, prompt?(), careful?, inside?, control }]
 //            `inside`, true where its controls are in the frame: Enter goes there
 //            `careful` ones take more than Enter
 //   start?() the item selected at first, when it isn't the first one
 //   View     what the frame shows; gets the selected item as props.item
 //   panel?() true while the view is a page of its own to read and use, not a picture
+//   title?   its name, where it has no tile
+//   Bar?     what is under the frame, in place of the selected item's control; gets it as props.item
+//   leave?() what Esc does, from anywhere on it
+//   long?    true for its cards as a list however few they are
+//   passing? true where the item it was left on isn't the one to come back to
 // A control is one of:
 //   { type: "step", ...the props of a Stepper }
 //   { type: "pick", labels(), current(), pick(i) }
@@ -40,7 +46,7 @@ function chooser(accept, multiple, then) {
 }
 
 const orderItem = (app) => ({
-  id: "order", find: "order", label: "Piece order", value: () => RANDOMIZERS[settings.randomizer], hint: "How pieces are dealt, from the next game.",
+  id: "order", label: "Piece order", value: () => RANDOMIZERS[settings.randomizer], hint: "How pieces are dealt, from the next game.",
   control: { type: "pick", labels: () => RANDOMIZERS, current: () => settings.randomizer, pick: (i) => app.set("randomizer", i) },
 });
 
@@ -49,7 +55,7 @@ const tryView = (app, ui) => () => <Show when={!touchOn()} fallback={<DemoBoard 
 
 function handling(app, ui) {
   const step = (id, label, hint, fmt, props) => ({
-    id, find: id, label, hint, value: () => fmt(settings[id]),
+    id, label, hint, value: () => fmt(settings[id]),
     control: { type: "step", label, value: () => settings[id], fmt, onChange: (v) => app.set(id, v), ...props },
   });
   const items = [
@@ -66,7 +72,7 @@ function controls(app) {
   const pads = (a) => (settings.pad[a] ?? []).map((p) => PAD_LABEL[p] || p);
   const listening = (kind, id) => capturing()?.kind === kind && capturing()?.action === id;
   const actions = ACTION_ORDER.map((a) => ({
-    id: a, find: `bind-${a}`, label: ACTION_LABELS[a], action: a,
+    id: a, label: ACTION_LABELS[a], action: a,
     lead: () => <i class="glyph" style={{ background: ACTION_COLORS[a] }}>{ACTION_GLYPHS[a]}</i>,
     value: () => keys(a).join(" ") || "—",
     hint: () => `${keys(a).join("  ") || "No key"} · ${pads(a).join("  ") || "no button"}. Up to four of each.`,
@@ -81,16 +87,16 @@ function controls(app) {
   }));
   const touchKinds = ["gestures", "buttons"];
   const touch = {
-    id: "touch", find: "touch", label: "Touch", value: () => (settings.touch === "buttons" ? "Buttons" : "Gestures"),
+    id: "touch", label: "Touch", value: () => (settings.touch === "buttons" ? "Buttons" : "Gestures"),
     hint: "On a touch screen: fingers on the board, or buttons under it.",
     control: { type: "pick", labels: () => ["Gestures", "Buttons"], current: () => Math.max(0, touchKinds.indexOf(settings.touch)), pick: (i) => app.set("touch", touchKinds[i]) },
   };
   const hud = {
-    id: "hud", find: "hud", label: "Input display", value: () => (settings.input_hud ? "On" : "Off"), hint: "The buttons you press, beside the board in solo play and replays.",
+    id: "hud", label: "Input display", value: () => (settings.input_hud ? "On" : "Off"), hint: "The buttons you press, beside the board in solo play and replays.",
     control: onOff(() => settings.input_hud, (on) => app.set("input_hud", on)),
   };
   const chords = SHORTCUT_ORDER.map((id) => ({
-    id: `shortcut-${id}`, find: `shortcut-${id}`, label: SHORTCUT_LABELS[id], value: () => chordParts(settings.shortcuts[id], keyLabel).join(" ") || "—",
+    id: `shortcut-${id}`, label: SHORTCUT_LABELS[id], value: () => chordParts(settings.shortcuts[id], keyLabel).join(" ") || "—",
     hint: { search: "Jump to a page or a setting, from anywhere.", settings: "Open and close the panel beside the board." }[id],
     control: {
       type: "acts",
@@ -101,7 +107,7 @@ function controls(app) {
     },
   }));
   const reset = {
-    id: "reset", find: "reset", label: "Reset controls", hint: "Puts every key, button and shortcut back to its default.", careful: true,
+    id: "reset", label: "Reset controls", hint: "Puts every key, button and shortcut back to its default.", careful: true,
     control: { type: "acts", acts: () => [{ label: "Reset controls", run: () => app.update((s) => resetKeys(s)) }] },
   };
   const items = touchOn() ? [touch, ...actions, hud, ...chords, reset] : [...actions, hud, touch, ...chords, reset];
@@ -124,7 +130,7 @@ function coldclear(app, ui) {
     const nodes = key === "node_limit";
     const fmt = nodes ? (v) => (v <= 0 ? "1M (max)" : `${+(v / 1000).toFixed(1)}k`) : (v) => v.toFixed(step < 0.1 ? 2 : 1);
     return {
-      id: key, find: `bot-${key}`, label, value: () => fmt(params()[key]),
+      id: key, label, value: () => fmt(params()[key]),
       hint: nodes ? "Positions it looks at for each move. More is stronger, and uses more of your processor." : key === "exploration" ? "How widely it searches." : `A ${hint}: how much it counts in choosing a move.`,
       control: {
         type: "step", label, lo, hi, step, fmt, value: () => params()[key], min: lo < 0 ? -1000 : 0, max: nodes ? 1000000 : 1000,
@@ -139,15 +145,15 @@ function coldclear(app, ui) {
   };
   const items = [
     {
-      id: "pace", find: "pace", label: "Pace", value: () => (settings.bot_turn_based ? "Turn-based" : "Real-time"), hint: "Turn-based: it plays one piece for each of yours.",
+      id: "pace", label: "Pace", value: () => (settings.bot_turn_based ? "Turn-based" : "Real-time"), hint: "Turn-based: it plays one piece for each of yours.",
       control: { type: "pick", labels: () => ["Turn-based", "Real-time"], current: () => (settings.bot_turn_based ? 0 : 1), pick: (i) => app.set("bot_turn_based", i === 0) },
     },
     {
-      id: "speed", find: "speed", label: "Speed", value: () => `${settings.bot_pps.toFixed(1)} pps`, hint: "Pieces per second, when it plays in real time.",
+      id: "speed", label: "Speed", value: () => `${settings.bot_pps.toFixed(1)} pps`, hint: "Pieces per second, when it plays in real time.",
       control: { type: "step", label: "Speed", value: () => settings.bot_pps, lo: 0.2, hi: 10, max: 100, step: 0.1, fmt: (v) => `${v.toFixed(1)} pps`, onChange: (v) => app.set("bot_pps", v) },
     },
     {
-      id: "think", find: "think", label: "Think", value: () => `${settings.bot_think} ms`, hint: "A pause before each move.",
+      id: "think", label: "Think", value: () => `${settings.bot_think} ms`, hint: "A pause before each move.",
       control: { type: "step", label: "Think", value: () => settings.bot_think, lo: 0, hi: 5000, max: 60000, step: 50, fmt: (v) => `${v} ms`, onChange: (v) => app.set("bot_think", v) },
     },
     ...BOT_PARAMS.map(weight),
@@ -190,18 +196,18 @@ function sound(app, ui) {
   });
   const items = [
     {
-      id: "volume", find: "volume", label: "Volume", value: () => (settings.volume ? `${settings.volume}%` : "muted"), hint: "How loud every sound is.",
+      id: "volume", label: "Volume", value: () => (settings.volume ? `${settings.volume}%` : "muted"), hint: "How loud every sound is.",
       control: {
         type: "step", label: "Volume", value: () => settings.volume, lo: 0, hi: 100, max: 100, step: 5, words: { muted: 0, mute: 0 }, fmt: (v) => (v ? `${v}%` : "muted"),
         onChange: (v) => { app.set("volume", v); app.audio.unlock(); app.audio.setVolume(v); app.audio.play("rotate"); },
       },
     },
     {
-      id: "voice", find: "voice", label: "Voice", value: () => settings.voice, hint: "The built-in sounds, made as they play.",
+      id: "voice", label: "Voice", value: () => settings.voice, hint: "The built-in sounds, made as they play.",
       control: { type: "pick", labels: () => voices, current: () => voices.indexOf(settings.voice), pick: (i) => { app.set("voice", voices[i]); app.audio.setVoice(); clear(); } },
     },
     {
-      id: "pack", find: "pack", label: "Sound pack", value: () => settings.pack || "Built in", hint: "Sounds of your own, in place of the built-in ones.",
+      id: "pack", label: "Sound pack", value: () => settings.pack || "Built in", hint: "Sounds of your own, in place of the built-in ones.",
       control: { type: "pick", labels: () => ["Built in", ...packs()], current: () => packs().indexOf(settings.pack) + 1, pick: (i) => use(i ? packs()[i - 1] : "") },
     },
     {
@@ -243,14 +249,13 @@ function skins(app, ui) {
   });
   const add = { label: "Add your own", quiet: true, run: bring };
   const extras = [
-    { id: "shake", find: "shake", label: "Board shake", value: () => (settings.shake ? "On" : "Off"), hint: "On clears, spins and incoming garbage.", control: onOff(() => settings.shake, (on) => app.set("shake", on)) },
-    { id: "effects", find: "effects", label: "Clear effects", value: () => (settings.effects ? "On" : "Off"), hint: "Pixel bursts on clears and spins.", control: onOff(() => settings.effects, (on) => app.set("effects", on)) },
+    { id: "shake", label: "Board shake", value: () => (settings.shake ? "On" : "Off"), hint: "On clears, spins and incoming garbage.", control: onOff(() => settings.shake, (on) => app.set("shake", on)) },
+    { id: "effects", label: "Clear effects", value: () => (settings.effects ? "On" : "Off"), hint: "Pixel bursts on clears and spins.", control: onOff(() => settings.effects, (on) => app.set("effects", on)) },
     { id: "import", label: "Add a skin", hint: "An image strip: Jstris (9:1) or TETR.IO legacy (372×30).", control: { type: "acts", acts: () => [{ label: "Choose an image", run: bring }] } },
   ];
   const items = createMemo(() => (choices().length ? [
     ...choices().map((c) => ({
       id: c.id, label: c.name, skin: c.skin,
-      find: () => (used(c) ? "skin" : undefined),
       lead: () => <Swatch skin={c.skin} />,
       value: () => (used(c) ? "In use" : ""),
       hint: () => (used(c) ? "On every board now." : "Shown on the board. Select it to use it everywhere."),
@@ -416,7 +421,7 @@ function about(app) {
   };
 }
 
-const SCENES = { handling, controls, coldclear, sound, skins, replays, scoring, about, lan: lanScene };
+const SCENES = { handling, controls, coldclear, sound, skins, replays, scoring, about, lan: lanScene, search: (app, ui) => searchScene(app, ui, (key) => SCENES[key](app, ui)) };
 
 export function buildScene(key, app, ui) {
   return { key, ...SCENES[key](app, ui) };

@@ -1,7 +1,6 @@
 import { createEffect, createMemo, onSettled, Show } from "solid-js";
-import { playing, searchOpen } from "../state.js";
+import { playing } from "../state.js";
 import { Home, sceneKey } from "./home.jsx";
-import { Search } from "./search.jsx";
 import { Stage } from "./stage.jsx";
 
 const STOPS = "button, [tabindex='0'], a[href], input, textarea";
@@ -29,6 +28,12 @@ function focusSpot(spot) {
 }
 
 function focusPage(spot) {
+  // A page can have something of its own to start at, as the search has its field.
+  const start = pageEl().querySelector("[data-first]");
+  if (start) {
+    start.focus({ preventScroll: true });
+    return;
+  }
   if (spot && focusSpot(spot)) return;
   // A list such as the replays fills in late: wait for it, unless the focus has moved on by then.
   const first = document.activeElement;
@@ -57,6 +62,7 @@ export function Root(props) {
       shown = null;
       return;
     }
+    if (shown === "search") app.leftSearch();
     const back = p === "" || (shown === null && p === launchedFrom);
     shown = p;
     window.scrollTo(0, 0);
@@ -81,9 +87,6 @@ export function Root(props) {
         <Show when={page() !== null}><Home app={app} /></Show>
       </main>
       <Stage app={app} />
-      <Show when={searchOpen()}>
-        <Search app={app} />
-      </Show>
     </>
   );
 }

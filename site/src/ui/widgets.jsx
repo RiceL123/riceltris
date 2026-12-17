@@ -13,7 +13,7 @@ export function Icon(props) {
 
 export function Box(props) {
   return (
-    <section class={["box", props.class]} data-find={props.find}>
+    <section class={["box", props.class]}>
       <Show when={props.title}>
         <span class="title">{props.title}</span>
       </Show>
@@ -48,7 +48,7 @@ export function Seg(props) {
 
 export function Row(props) {
   return (
-    <div class="row" data-find={props.find}>
+    <div class="row">
       <label>{props.label}</label>
       {props.children}
       <span class="hint">{props.hint ?? ""}</span>

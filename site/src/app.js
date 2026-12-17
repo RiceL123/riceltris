@@ -13,7 +13,7 @@ import { MODES, URL_MODES, TABS, DRAWER_TABS } from "./modes.js";
 import { go, patch, current, onPop } from "./router.js";
 import {
   settings, setSettings, skin, setSkin, setPlaying, setDrawerOpen, touchOn, setTouchOn,
-  brush, setBrush, painting, setPainting, touchHint, setTouchHint, capturing, searchOpen, setSearchOpen, hud, setHud, setResumable, bumpReplays, setHeld,
+  brush, setBrush, painting, setPainting, touchHint, setTouchHint, capturing, hud, setHud, setResumable, bumpReplays, setHeld,
 } from "./state.js";
 
 export const TOUCH_LAYOUT = [
@@ -24,7 +24,6 @@ export const TOUCH_LAYOUT = [
 // What the "forward" replay control skips.
 const REPLAY_SKIP_MS = 5000;
 const TEXT = ["INPUT", "TEXTAREA"];
-const FOUND_MS = 1600;
 // Time for the menu to finish arriving.
 const WARM_AFTER_MS = 1000;
 const HINT_MS = 15000;
@@ -48,7 +47,8 @@ export class App {
     this.drawerOpen = false;
     this.botRan = false;
     this.consoleApi = null;
-    this.searchApi = null;
+    // Where the search was opened from: a page of the menu, or with `game` the stage.
+    this.searchFrom = null;
     this.lastMenu = { page: "", query: {} };
     this.gameRoute = null;
     this.watching = null;
@@ -108,7 +108,6 @@ export class App {
   }
 
   applyRoute(r) {
-    this.closeSearch();
     const q = r.query;
     if (r.page === "play") {
       if (q.mode === "lan") {
@@ -297,10 +296,10 @@ export class App {
   }
 
   enterStage(r, nav) {
-    this.closeSearch();
     if (nav === "push") {
-      const now = current();
-      if (!this.playing && now.page !== "play" && !now.query.watch) this.lastMenu = { page: now.page, query: now.query };
+      // A game started from the search came from where that was opened.
+      const now = current().page === "search" ? this.searchFrom ?? { page: "", query: {} } : current();
+      if (!this.playing && !now.game && now.page !== "play" && !now.query.watch) this.lastMenu = { page: now.page, query: now.query };
       go(r.page, r.query);
     } else if (nav === "replace") go(r.page, r.query, true);
     this.gameRoute = r;
@@ -359,34 +358,38 @@ export class App {
     else this.openDrawer();
   }
 
+  /** The search page of the menu, from any other page or from a game, which waits there as it does behind the menu. */
   openSearch() {
-    if (searchOpen()) return;
-    this.input.releaseAll();
-    setSearchOpen(true);
-    this.screen.dirty = true;
+    const { page, query } = current();
+    if (page !== "search") {
+      this.searchFrom = { page, query, game: this.playing };
+      if (this.playing) this.toMenu(true);
+      go("search");
+    }
+    // At once, in the tap that asked for it: later, a phone would not bring up its keyboard.
+    flush();
+    document.querySelector("#page [data-first]")?.focus({ preventScroll: true });
   }
 
   closeSearch() {
-    if (!searchOpen()) return;
-    setSearchOpen(false);
-    flush();
-    this.screen.dirty = true;
-    this.last = performance.now();
+    const { page, query, game } = this.searchFrom ?? { page: "", query: {} };
+    if (!game) {
+      go(page, query);
+      return;
+    }
+    if (this.canResume()) this.resume();
+    else if (query.mode === "lan") {
+      go("lan");
+      return;
+    } else this.enterStage(this.gameRoute, "push");
+    if (query.drawer !== undefined) this.openDrawer(query.drawer);
   }
 
-  // Open a page, or the in-game panel when the game is up and the panel has that tab, and point out one setting on it.
-  jump(page, query = {}, spot = "") {
-    if (this.playing && page === "settings" && DRAWER_TABS.some((t) => t[1] === query.tab)) this.openDrawer(query.tab);
-    else if (this.playing) this.openMenu(page, query);
-    else go(page, query);
-    flush();
-    const scope = document.getElementById(this.drawerOpen ? "drawer" : "page");
-    const el = spot && scope.querySelector(`[data-find="${spot}"]`);
-    if (!el) return;
-    if (this.drawerOpen) el.scrollIntoView({ block: "center" });
-    (el.matches("button") ? el : el.querySelector("button:not([tabindex='-1']), input"))?.focus({ preventScroll: this.drawerOpen });
-    el.classList.add("found");
-    setTimeout(() => el.classList.remove("found"), FOUND_MS);
+  /** The search went on to another page. A replay it was opened from is over then, as it is in the menu. */
+  leftSearch() {
+    if (this.playing || !this.session.in_replay()) return;
+    this.session.stop_replay();
+    this.syncResume();
   }
 
   settingsKey() {
@@ -394,17 +397,18 @@ export class App {
   }
 
   paused() {
-    return (this.drawerOpen || searchOpen()) && !this.net.room && !this.session.in_replay();
+    return this.drawerOpen && !this.net.room && !this.session.in_replay();
   }
 
-  toMenu() {
+  /** With `keep`, a replay can be gone back to. */
+  toMenu(keep = false) {
     if (this.drawerOpen) {
       if (this.input.capture) this.input.capture.done(null);
       this.drawerOpen = false;
       setDrawerOpen(false);
     }
     this.input.releaseAll();
-    if (this.playing && this.session.in_replay()) this.session.stop_replay();
+    if (!keep && this.playing && this.session.in_replay()) this.session.stop_replay();
     this.playing = false;
     this.restBot();
     setPlaying(false);
@@ -572,7 +576,7 @@ export class App {
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
     if (plain && TEXT.includes(e.target.tagName)) return null;
     // While playing, keys that are all game keys belong to the game.
-    if (this.playing && !this.drawerOpen && !searchOpen() && this.input.bound(e.code)) {
+    if (this.playing && !this.drawerOpen && this.input.bound(e.code)) {
       const held = [[e.ctrlKey, "Control"], [e.metaKey, "Meta"], [e.altKey, "Alt"]].filter(([on]) => on);
       if (held.every(([, key]) => this.input.bound(`${key}Left`) || this.input.bound(`${key}Right`))) return null;
     }
@@ -581,11 +585,10 @@ export class App {
 
   runShortcut(id) {
     if (id === "search") {
-      if (searchOpen()) this.closeSearch();
+      if (current().page === "search") this.closeSearch();
       else this.openSearch();
       return;
     }
-    this.closeSearch();
     if (this.playing) this.toggleDrawer();
     else if (current().page !== "settings") go("settings");
   }
@@ -600,7 +603,6 @@ export class App {
       if (!e.repeat) this.runShortcut(id);
     }, true);
     addEventListener("keydown", (e) => {
-      if (searchOpen()) return;
       this.audio.unlock();
       if (this.input.capture) {
         this.input.keydown(e);
@@ -641,7 +643,7 @@ export class App {
       if (this.input.keydown(e)) e.preventDefault();
     });
     addEventListener("keyup", (e) => {
-      if (this.playing && !searchOpen() && !this.session.in_replay() && this.input.keyup(e)) e.preventDefault();
+      if (this.playing && !this.session.in_replay() && this.input.keyup(e)) e.preventDefault();
     });
     addEventListener("blur", () => { this.gestures.reset(); this.input.releaseAll(); });
   }
