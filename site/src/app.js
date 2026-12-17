@@ -6,6 +6,7 @@ import { Audio } from "./audio.js";
 import { Input } from "./input.js";
 import { GameScreen } from "./game.js";
 import { Net } from "./net.js";
+import { whenIdle } from "./idle.js";
 import { SessionFeed } from "./feeds.js";
 import { MODES, URL_MODES, TABS, DRAWER_TABS } from "./modes.js";
 import { go, patch, current, onPop } from "./router.js";
@@ -21,6 +22,8 @@ export const TOUCH_LAYOUT = [
 
 const TEXT = ["INPUT", "TEXTAREA"];
 const FOUND_MS = 1600;
+// Time for the menu to finish arriving.
+const WARM_AFTER_MS = 1000;
 
 export class App {
   constructor(wasm) {
@@ -63,7 +66,10 @@ export class App {
   async boot() {
     for (const [k, v] of Object.entries(settings.bot_params)) this.session.set_bot_param(k, v);
     this.apply();
-    this.audio.loadPack(settings.pack).catch((e) => console.warn(e));
+    this.audio.loadPack(settings.pack).catch((e) => console.warn(e)).then(() => setTimeout(() => {
+      whenIdle(this.screen.warmUp());
+      this.audio.warm();
+    }, WARM_AFTER_MS));
     this.startWorker();
     this.bindKeys();
     addEventListener("paste", (e) => this.pastedCode(e));
@@ -77,7 +83,21 @@ export class App {
       this.start(URL_MODES.indexOf(r.query.mode), "replace");
     } else if (!r.known) go("", {}, true);
     else this.applyRoute(r);
-    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  // Runs the frame loop until the returned function is called. The stage holds it open while anything needs it.
+  run() {
+    let raf = 0;
+    const next = (t) => {
+      raf = requestAnimationFrame(next);
+      this.frame(t);
+    };
+    this.last = performance.now();
+    raf = requestAnimationFrame(next);
+    return () => {
+      cancelAnimationFrame(raf);
+      this.syncResume();
+    };
   }
 
   applyRoute(r) {
@@ -654,8 +674,7 @@ export class App {
   }
 
   frame(t) {
-    requestAnimationFrame((n) => this.frame(n));
-    const dt = Math.min(0.25, (t - this.last) / 1000);
+    const dt = Math.min(0.25, Math.max(0, (t - this.last) / 1000));
     this.last = t;
     if (document.hidden) return;
     this.input.pollPads(this.playing);

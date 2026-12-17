@@ -1,5 +1,6 @@
 import { ACTION_IDS, ACTION_ORDER } from "./store.js";
 import { chordOf } from "./shortcuts.js";
+import { setPads } from "./state.js";
 
 const PAD_SOURCE = 100;
 const TOUCH_SOURCE = 200;
@@ -13,6 +14,9 @@ export class Input {
     this.pressedAt = {};
     this.padState = new Map();
     this.capture = null;
+    const look = () => setPads([...(navigator.getGamepads?.() ?? [])].some(Boolean));
+    addEventListener("gamepadconnected", look);
+    addEventListener("gamepaddisconnected", look);
   }
 
   source(key) {

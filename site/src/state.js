@@ -13,6 +13,7 @@ export const [hud, setHud] = createStore({ finish: false, replay: false, practic
 export const [resumable, setResumable] = createSignal(null);
 export const [replaysChanged, setReplaysChanged] = createSignal(0);
 export const [held, setHeld] = createStore({});
+export const [pads, setPads] = createSignal(false);
 
 export function bumpReplays() {
   setReplaysChanged((n) => n + 1);

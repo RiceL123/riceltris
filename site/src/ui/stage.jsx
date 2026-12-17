@@ -1,10 +1,10 @@
-import { createEffect, For, Show } from "solid-js";
+import { createEffect, createMemo, For, Show } from "solid-js";
 import { ACTION_COLORS } from "../game.js";
 import { drawBlock } from "../blocks.js";
 import { TOUCH_LAYOUT } from "../app.js";
 import { route } from "../router.js";
 import { DRAWER_TABS } from "../modes.js";
-import { playing, drawerOpen, touchOn, brush, setBrush, hud, held, skin } from "../state.js";
+import { playing, drawerOpen, touchOn, brush, setBrush, hud, held, skin, pads } from "../state.js";
 import { Pane } from "./pages.jsx";
 import { Chord } from "./widgets.jsx";
 import { RoomRules } from "./lan.jsx";
@@ -94,6 +94,9 @@ function Chat(props) {
 
 export function Stage(props) {
   const app = props.app;
+  // With no game, room or controller to follow, the page is left to rest.
+  const busy = createMemo(() => playing() || app.net.ui.room || pads());
+  createEffect(busy, (on) => (on ? app.run() : undefined));
   return (
     <div id="stage" hidden={!playing()} class={{ "drawer-open": drawerOpen() }}>
       <canvas id="screen" />

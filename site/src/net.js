@@ -15,6 +15,7 @@ export class Net {
     this.app = app;
     this.room = null;
     this.info = null;
+    this.infoText = "";
     this.peers = new Map();
     this.nextLink = 1;
     this.chatDraft = "";
@@ -196,8 +197,10 @@ export class Net {
       if (ev.type === "round_started") this.enterGame();
       if (ev.type === "closed") this.put((s) => { s.lastClosed = ev.reason; });
     }
-    const info = JSON.parse(room.info());
-    if (JSON.stringify(info) !== JSON.stringify(this.info)) changed = true;
+    const text = room.info();
+    if (text === this.infoText && !changed) return;
+    this.infoText = text;
+    const info = JSON.parse(text);
     if (info.closed) {
       for (const p of this.peers.values()) p.close(info.closed);
       this.peers.clear();
@@ -214,11 +217,9 @@ export class Net {
       if (this.app.playing) this.app.openMenu("lan");
       return;
     }
-    if (changed) {
-      this.setInfo(info);
-      this.put((s) => { reconcile(JSON.parse(room.chat_log()), null)(s.chat); });
-      if (this.app.playing) this.app.screen.dirty = true;
-    }
+    this.setInfo(info);
+    this.put((s) => { reconcile(JSON.parse(room.chat_log()), null)(s.chat); });
+    if (this.app.playing) this.app.screen.dirty = true;
   }
 
   enterGame(push = true) {

@@ -1,5 +1,6 @@
 import { FxLayer, fxCapacity, reducedMotion, rgba } from "./fx.js";
 import { BOMB, BlockSprites, GHOST, GridCache, PLAIN, drawBomb, drawPiece } from "./blocks.js";
+import { Layers } from "./layers.js";
 
 const C = {
   bg: "#0d0e10", panel: "#17181b", line: "#33363d", tick: "#8a8d95", text: "#ecebe6", dim: "#80838b", faint: "#2c2f35",
@@ -22,6 +23,9 @@ const HEAD = 4;
 const PIECE = 0.8;
 const STATS_ROW = 15;
 const REPLAY_ROWS = 2;
+const GHOST_CELL = 0x40;
+// Cells that move or animate: the falling piece, its ghost and bombs.
+const LIVE = 0x80 | GHOST_CELL | BOMB;
 const OVERLAY = [
   [["rotate_ccw", "↺"], ["rotate_cw", "↻"], ["rotate_180", "⟲"], ["hold", "H"]],
   [["move_left", "←"], ["soft_drop", "↓"], ["move_right", "→"], ["hard_drop", "⤓"]],
@@ -47,16 +51,17 @@ export class GameScreen {
     this.flashes = [];
     this.sprites = new BlockSprites();
     this.grid = new GridCache();
+    this.layers = new Layers();
     this.fx = this.newFx();
     this.layer = new FxLayer(app.memory, canvas);
     this.palette = null;
-    this.flags = "";
+    this.tuned = [];
     this.callout = { lines: [], at: -1e9 };
     this.meterHold = { value: 0, until: -1e9 };
     this.fields = {};
     this.finesseAt = -1e9;
     this.goAt = -1e9;
-    this.board = new Uint8Array();
+    Object.assign(this, noBoard());
     this.stats = {};
     this.history = new Float32Array();
     this.oppHistory = new Float32Array();
@@ -70,16 +75,47 @@ export class GameScreen {
     this.pieceCells = [null];
     for (let k = 1; k <= 7; k++) this.pieceCells.push(app.wasm.piece_cells(k));
     new ResizeObserver(() => { this.resize(); }).observe(canvas);
+    // Kept drawings go stale when a font arrives late or the browser drops canvas memory.
+    document.fonts.addEventListener("loadingdone", () => this.redraw());
+    canvas.addEventListener("contextrestored", () => this.redraw());
+  }
+
+  redraw() {
+    this.layers.clear();
+    this.sprites = new BlockSprites();
+    this.grid = new GridCache();
+    this.dirty = true;
   }
 
   resize() {
-    const dpr = window.devicePixelRatio || 1;
     const r = this.canvas.getBoundingClientRect();
-    this.canvas.width = Math.max(1, Math.round(r.width * dpr));
-    this.canvas.height = Math.max(1, Math.round(r.height * dpr));
-    this.dpr = dpr;
+    // Hidden behind a menu: keep the canvases for the next game.
+    if (r.width && r.height) this.fit(r);
+  }
+
+  fit(r) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(r.width * dpr);
+    const h = Math.round(r.height * dpr);
     this.dirty = true;
-    this.layer.resize(this.canvas.width, this.canvas.height, dpr);
+    if (this.canvas.width === w && this.canvas.height === h && this.dpr === dpr) return;
+    this.canvas.width = w;
+    this.canvas.height = h;
+    this.dpr = dpr;
+    this.layer.resize(w, h, r, dpr);
+    this.layer.open(this.fx);
+  }
+
+  /** The slow part of the first game, as jobs to do beforehand: opening the canvases, then drawing a game no one sees. */
+  warmUp() {
+    const draw = () => {
+      this.stats = this.app.feed.stats();
+      this.peaks = this.sharedPeaks([]);
+      this.render(performance.now());
+      this.stats = {};
+    };
+    const unused = () => !this.app.playing && !this.stats.state;
+    return [() => this.fit({ width: innerWidth, height: innerHeight }), draw].map((job) => () => { if (unused()) job(); });
   }
 
   newFx() {
@@ -95,11 +131,12 @@ export class GameScreen {
   }
 
   syncFx() {
-    const st = this.app.settings;
-    const flags = `${st.shake !== false}${st.effects !== false}${reducedMotion()}${this.app.skin.colors.join()}`;
-    if (flags === this.flags) return;
-    this.flags = flags;
-    this.palette = new Uint32Array(this.app.skin.colors.map((c) => (typeof c === "string" ? rgba(c) : 0xffffffff)));
+    const { shake, effects } = this.app.settings;
+    const skin = this.app.skin;
+    const tuned = [shake, effects, reducedMotion(), skin];
+    if (tuned.every((v, i) => v === this.tuned[i])) return;
+    this.tuned = tuned;
+    this.palette = new Uint32Array(skin.colors.map((c) => (typeof c === "string" ? rgba(c) : 0xffffffff)));
     this.tune(this.fx);
     for (const st of Object.values(this.opp)) this.tune(st.fx);
   }
@@ -156,24 +193,22 @@ export class GameScreen {
         if (ev.type === "lines_cleared") { st.flashes.push([ev.rows, now]); if (st.callout.at === now) st.callout.row = Math.min(...ev.rows); }
         this.dirty = true;
       }
-      const b = o.board();
-      if (!sameBytes(b, st.board)) { st.board = b; this.dirty = true; }
-      if (st.callout.at === now) st.callout.row = Math.min(st.callout.row ?? this.H, this.stackTop(b));
+      if (setBoard(st, o.board())) this.dirty = true;
+      if (st.callout.at === now) st.callout.row = Math.min(st.callout.row ?? this.H, this.stackTop(st.board));
       st.flashes = st.flashes.filter((f) => now - f[1] < FLASH_MS);
-      st.info = o;
     }
     for (const id of Object.keys(this.opp)) {
       if (seen.has(isNaN(id) ? id : Number(id))) continue;
       this.layer.forget(`o${id}`);
+      this.layers.forget(`o${id}`);
       delete this.fields[`o${id}`];
       this.opp[id].fx.free();
       delete this.opp[id];
     }
     if (opps.length !== this.oppCount) { this.oppCount = opps.length; this.dirty = true; }
     this.opps = opps;
-    const board = feed.board();
-    if (!sameBytes(board, this.board)) { this.board = board; this.dirty = true; }
-    if (this.callout.at === now) this.callout.row = Math.min(this.callout.row ?? this.H, this.stackTop(board));
+    if (setBoard(this, feed.board())) this.dirty = true;
+    if (this.callout.at === now) this.callout.row = Math.min(this.callout.row ?? this.H, this.stackTop(this.board));
     this.flashes = this.flashes.filter((f) => now - f[1] < FLASH_MS);
     const due = now - this.drawnAt >= IDLE_REDRAW_MS;
     if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state || feed.inReplay()) this.stats = feed.stats();
@@ -185,7 +220,7 @@ export class GameScreen {
     const animating = this.flashes.length || opps.some((o) => this.opp[o.id].flashes.length || now - this.opp[o.id].callout.at < CALLOUT_MS)
       || now - this.callout.at < CALLOUT_MS || now - this.goAt < 600 || now - this.finesseAt < CALLOUT_MS
       || this.stats.state === "countdown" || feed.inReplay() || app.touchHeld() || this.stats.danger
-      || this.fx.shaking(now) || opps.some((o) => this.opp[o.id].fx.shaking(now) || o.stats?.danger)
+      || this.fx.shaking(now) || opps.some((o) => this.opp[o.id].fx.shaking(now) || this.opp[o.id].danger)
       || now < this.meterHold.until + LAND_MS || opps.some((o) => now < this.opp[o.id].meterHold.until + LAND_MS);
     if (this.dirty || animating || due) {
       this.history = feed.history();
@@ -199,7 +234,7 @@ export class GameScreen {
   }
 
   oppState(id) {
-    return (this.opp[id] ??= { board: new Uint8Array(), flashes: [], callout: { lines: [], at: -1e9 }, meterHold: { value: 0, until: -1e9 }, fx: this.newFx() });
+    return (this.opp[id] ??= { ...noBoard(), flashes: [], callout: { lines: [], at: -1e9 }, meterHold: { value: 0, until: -1e9 }, fx: this.newFx() });
   }
 
   /**
@@ -301,88 +336,131 @@ export class GameScreen {
     ctx.fillRect(X, B - t + 1, 2, t);
   }
 
-  box(col, row, w, h, title) {
+  boxRect(col, row, w, h) {
     const { cw, ch, ox, oy } = this.L;
-    const x = ox + col * cw + cw / 2;
-    const y = oy + row * ch + ch / 2;
+    return [ox + col * cw + cw / 2, oy + row * ch + ch / 2, (w - 1) * cw, (h - 1) * ch];
+  }
+
+  box(col, row, w, h, title) {
+    const rect = this.boxRect(col, row, w, h);
     this.ctx.fillStyle = C.panel;
-    this.ctx.fillRect(x, y, (w - 1) * cw, (h - 1) * ch);
-    this.frame(x, y, (w - 1) * cw, (h - 1) * ch);
-    if (title) this.tag(x - 1, y, title, C.text, C.ink);
+    this.ctx.fillRect(...rect);
+    this.frame(...rect);
+    this.tag(rect[0] - 1, rect[1], title, C.text, C.ink);
   }
 
   render(now) {
     const L = (this.L = this.layout());
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = C.bg;
-    ctx.fillRect(0, 0, L.cssW, L.cssH);
     const s = this.stats;
-    if (!s.state) return;
-    const replay = this.app.feed.inReplay() ? this.app.feed.replayInfo() : null;
-    if (L.portrait) this.renderPortrait(now, s);
-    else this.renderWide(now, s);
-    if (replay) this.replayBar(replay);
+    if (!s.state) {
+      ctx.fillStyle = C.bg;
+      ctx.fillRect(0, 0, L.cssW, L.cssH);
+      return;
+    }
+    const replay = this.app.feed.inReplay();
+    const sides = this.sides(s);
+    const hud = !L.portrait && (replay || !this.opps.length) && this.app.settings.input_hud;
+    for (const d of sides) d.shift = [Math.round(d.fx.shake_x(now) * L.ch), Math.round(d.fx.shake_y(now) * L.ch)];
+    const back = () => this.back(sides, hud);
+    if (sides.some((d) => d.shift[0] || d.shift[1])) back();
+    else this.keep("back", 0, 0, this.canvas.width, this.canvas.height, [L.cw, L.ox, L.oy, L.portrait, this.dpr, hud, this.app.skin, ...sides.flatMap((d) => d.inputs)], back);
+    for (const d of sides) this.side(d, now);
+    if (!L.portrait && now - this.finesseAt < CALLOUT_MS) this.text(SIDE / 2, 11, "FINESSE", C.bad, { align: "center", bold: true, display: true });
+    if (hud) this.overlay(0, 12, (action) => (replay ? s.inputs.includes(action) : this.app.input.lit(action, now)));
+    if (L.portrait) this.portraitLine(s);
+    for (const d of sides) this.overlays(d.field, d.s, now, !!d.o);
+    if (this.opps.length >= 2) this.opps.forEach((o, i) => this.miniBoard(PANEL + 2 + Math.floor(i / 2) * 13, (i % 2) * 12 + 0.5, o, now));
+    if (replay) this.replayBar(this.app.feed.replayInfo());
     if (this.app.touchOn) this.renderTouch(L);
   }
 
-  renderWide(now, s) {
-    const solo = !this.opps.length && !this.app.feed.inReplay();
-    const field = this.player(0, s, { board: this.board, flashes: this.flashes, callout: this.callout, history: this.history }, now, null);
-    if (now - this.finesseAt < CALLOUT_MS) this.text(SIDE / 2, 11, "FINESSE", C.bad, { align: "center", bold: true, display: true });
-    if ((solo || this.app.feed.inReplay()) && this.app.settings.input_hud) this.overlay(0, 12, now, this.app.feed.inReplay() ? s.inputs : null);
-    this.overlays(field, s, now, false);
+  /** Draws a part of the screen, given in device pixels, through its layer: `paint` runs only when `inputs` change. */
+  keep(name, x, y, w, h, inputs, paint) {
+    const main = this.ctx;
+    main.save();
+    main.setTransform(1, 0, 0, 1, 0, 0);
+    this.layers.draw(main, name, x, y, w, h, inputs, (ctx) => {
+      this.ctx = ctx;
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, -x, -y);
+      paint();
+      this.ctx = main;
+    });
+    main.restore();
+  }
+
+  /** The full-size boards on screen: what each shows, where its columns sit, and the inputs its fixed parts depend on. */
+  sides(s) {
+    const wide = (base) => ({ base, hold: [base, SIDE], col: base + BOARD_COL, queue: [base + NEXT_COL, SIDE] });
+    const me = { key: "me", s, fx: this.fx, view: this, title: this.app.feed.title(s), color: C.text, history: this.history, next: s.next };
+    const sides = [this.L.portrait
+      ? { ...me, hold: [1, 9], col: 9, queue: [30.25, 9], next: s.next.slice(0, 4) }
+      : { ...me, ...wide(0), lines: this.myLines(s) }];
     if (this.opps.length === 1) {
       const o = this.opps[0];
       const st = this.opp[o.id];
-      const f2 = this.player(PANEL + GAP, o.stats, { board: st.board, flashes: st.flashes, callout: st.callout, history: this.oppHistory }, now, o);
-      this.overlays(f2, o.stats, now, true);
-    } else if (this.opps.length >= 2) {
-      this.opps.forEach((o, i) => this.miniBoard(PANEL + 2 + Math.floor(i / 2) * 13, (i % 2) * 12 + 0.5, o, now));
+      sides.push({
+        key: `o${o.id}`, o, s: o.stats, fx: st.fx, view: st, title: o.name, color: C.accent, history: this.oppHistory,
+        next: (o.stats.next ?? []).slice(0, 5), ...wide(PANEL + GAP), lines: this.oppLines(o.stats, o),
+      });
+      st.danger = o.stats.danger;
     }
+    for (const d of sides) {
+      const left = d.s.sprint && d.s.state === "playing" ? d.s.goal - d.s.progress : 0;
+      d.field = this.fieldAt(d.col);
+      d.left = left > 0 && left <= d.field.h ? left : 0;
+      this.fields[d.key] = d.field;
+      d.inputs = [d.view.locked, d.title, d.s.hold, d.s.hold_used, d.next.join(), d.left];
+      if (d.lines) d.inputs.push(d.lines.map((l) => l[0]).join(), d.history.length, d.history.subarray(-3).join(), ...this.peaks);
+    }
+    this.mine = sides[0].field;
+    return sides;
   }
 
-  player(base, s, view, now, o) {
-    const fx = o ? this.opp[o.id].fx : this.fx;
-    const ch = this.L.ch;
+  /** Runs `draw` moved by the board's shake. */
+  shaken(d, draw) {
     this.ctx.save();
-    this.ctx.translate(Math.round(fx.shake_x(now) * ch), Math.round(fx.shake_y(now) * ch));
-    this.panelFrame(base);
-    this.holdBox(base, 1, SIDE, s);
-    const field = this.boardAt(base + BOARD_COL, 0, view.board, view.flashes, s, now, o?.name);
-    if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
-    if (!o) this.mine = field;
-    this.fields[o ? `o${o.id}` : "me"] = field;
-    if (s.danger && s.state === "playing") this.danger(field, now);
-    this.meter(s.pending, field, (o ? this.opp[o.id] : this).meterHold, now);
-    const next = this.nextBox(base + NEXT_COL, 1, SIDE, o ? (s.next ?? []).slice(0, 5) : s.next);
-    this.boardCallout(field, view.callout, now);
+    this.ctx.translate(...d.shift);
+    draw();
     this.ctx.restore();
-    this.layer.board(o ? `o${o.id}` : "me", fx);
-    this.layer.place(o ? `o${o.id}` : "me", field.x, field.y - this.above * field.cell, field.cell);
-    this.graphs(base + NEXT_COL + 1, next + 2, SIDE - 1.5, view.history, o ? C.accent : C.text, this.peaks);
-    this.statsBlock(base, o ? this.oppLines(s, o) : this.myLines(s));
-    return field;
   }
 
-  renderPortrait(now, s) {
-    const bcol = 9;
-    this.ctx.save();
-    this.ctx.translate(Math.round(this.fx.shake_x(now) * this.L.ch), Math.round(this.fx.shake_y(now) * this.L.ch));
-    this.holdBox(1, 1, 9, s);
-    this.nextBox(30.25, 1, 9, s.next.slice(0, 4));
-    const field = this.boardAt(bcol, 0, this.board, this.flashes, s, now);
-    this.mine = field;
-    if (s.sprint && s.state === "playing") this.finishLine(field, s.goal - s.progress);
-    if (s.danger) this.danger(field, now);
-    this.meter(s.pending, field, this.meterHold, now);
-    this.boardCallout(field, this.callout, now);
-    this.ctx.restore();
-    this.layer.board("me", this.fx);
-    this.layer.place("me", field.x, field.y - this.above * field.cell, field.cell);
+  /** Everything that stays put between pieces: frames, hold and next, the stack, charts, labels and unlit keys. */
+  back(sides, hud) {
+    this.ctx.fillStyle = C.bg;
+    this.ctx.fillRect(0, 0, this.L.cssW, this.L.cssH);
+    for (const d of sides) {
+      const queue = () => this.nextBox(d.queue[0], 1, d.queue[1], d.next);
+      this.shaken(d, () => {
+        if (d.base !== undefined) this.panelFrame(d.base);
+        this.holdBox(d.hold[0], 1, d.hold[1], d.s);
+        if (this.L.portrait) queue();
+        this.stack(d);
+        if (d.left) this.tag(d.field.x + d.field.cell * this.W + this.L.cw * 0.6, this.finishY(d), `${d.left}`, C.accent, C.ink);
+        if (!this.L.portrait) queue();
+      });
+      if (!d.lines) continue;
+      this.graphs(d.queue[0] + 1, d.next.length * 2 + 5, SIDE - 1.5, d.history, d.color, this.peaks);
+      this.statLabels(d.base, d.lines);
+    }
+    if (hud) this.overlay(0, 12, null);
+  }
 
-    this.portraitLine(s);
-    this.overlays(field, s, now, false);
+  /** The moving parts of one board, over its fixed ones. */
+  side(d, now) {
+    const { s, field, view, fx } = d;
+    this.shaken(d, () => {
+      this.pieces(d, now);
+      if (d.left) this.finishLine(d);
+      if (s.danger && this.L.portrait) this.danger(field, now);
+      else if (s.danger && s.state === "playing") this.danger(field, now, false, this.boxRect(d.queue[0], 1, d.queue[1], d.next.length * 2 + 2));
+      this.meter(s.pending, field, view.meterHold, now);
+      this.boardCallout(field, view.callout, now);
+    });
+    this.layer.board(d.key, fx);
+    this.layer.place(d.key, field.x, field.y - this.above * field.cell, field.cell);
+    if (d.lines) this.statValues(d.base, d.lines);
   }
 
   holdBox(col, row, w, s) {
@@ -409,85 +487,103 @@ export class GameScreen {
     return row + h;
   }
 
-  boardAt(col, row, bytes, flashes, s, now, bot) {
+  fieldAt(col) {
     const { cw, ch, ox, oy } = this.L;
+    const h = this.H - this.above;
+    return { col, row: this.above, w: this.W * 2 + 2, h, x: ox + (col + 1) * cw, y: oy + this.above * ch, cell: ch };
+  }
+
+  stack({ field: f, view, title, color }) {
+    const { cw, ch } = this.L;
     const ctx = this.ctx;
-    const W = this.W;
-    const H = this.H;
-    const above = this.above;
-    const x0 = ox + (col + 1) * cw;
-    const y0 = oy + row * ch;
-    const cell = ch;
-    const grid = this.grid.get(W, H - above, cell, this.dpr, C.field, C.faint, Math.max(1, Math.round(cw * 0.18)));
-    ctx.drawImage(grid, x0, y0 + above * cell, W * cell, (H - above) * cell);
-    const inField = this.sprites.sheet(this.app.skin, cell, this.dpr, C.field);
-    const overField = this.sprites.sheet(this.app.skin, cell, this.dpr);
-    for (let i = 0; i < bytes.length; i++) {
-      const c = bytes[i];
-      if (!c) continue;
-      const x = x0 + (i % W) * cell;
-      const y = y0 + Math.floor(i / W) * cell;
-      if (c === BOMB) drawBomb(ctx, x, y, cell, cell, now);
-      else (i < above * W ? overField : inField).draw(ctx, x, y, c & 0x0f, c & 0x40 ? GHOST : PLAIN);
+    const w = this.W * f.cell;
+    const h = f.h * f.cell;
+    const grid = this.grid.get(this.W, f.h, f.cell, this.dpr, C.field, C.faint, Math.max(1, Math.round(cw * 0.18)));
+    ctx.drawImage(grid, f.x, f.y, w, h);
+    const sheets = this.sheets(f);
+    view.locked.forEach((c, i) => { if (c) this.cell(f, sheets, i, c); });
+    this.tag(f.x + w / 2, f.y + h + ch * 0.62, String(title).toUpperCase(), color, C.ink, "center");
+  }
+
+  /** Blocks for above the field, which need see-through corners, and for inside it. */
+  sheets(f) {
+    return [null, C.field].map((matte) => this.sprites.sheet(this.app.skin, f.cell, this.dpr, matte));
+  }
+
+  cell(f, sheets, i, c) {
+    sheets[i < this.above * this.W ? 0 : 1].draw(this.ctx, f.x + (i % this.W) * f.cell, f.y + (Math.floor(i / this.W) - this.above) * f.cell, c & 0x0f, c & GHOST_CELL ? GHOST : PLAIN);
+  }
+
+  /** The falling piece, its ghost, bombs and flashes, then the walls, which cover their edges. */
+  pieces({ field: f, view, color }, now) {
+    const { cw } = this.L;
+    const ctx = this.ctx;
+    const w = this.W * f.cell;
+    const h = f.h * f.cell;
+    const sheets = this.sheets(f);
+    for (const i of view.live) {
+      const c = view.board[i];
+      if (c === BOMB) drawBomb(ctx, f.x + (i % this.W) * f.cell, f.y + (Math.floor(i / this.W) - this.above) * f.cell, f.cell, f.cell, now);
+      else this.cell(f, sheets, i, c);
     }
+    this.flash(f, view.flashes, now);
+    ctx.fillStyle = "#4a4d55";
+    ctx.fillRect(f.x - 2, f.y, 2, h + 2);
+    ctx.fillRect(f.x + w, f.y, 2, h + 2);
+    ctx.fillStyle = color;
+    ctx.fillRect(f.x - 2, f.y + h, w + 4, 3);
+    ctx.fillStyle = C.tick;
+    ctx.fillRect(f.x - 2, f.y - 1, cw, 1);
+    ctx.fillRect(f.x + w + 2 - cw, f.y - 1, cw, 1);
+  }
+
+  flash(f, flashes, now) {
     for (const [rows, at] of flashes) {
       const k = 1 - (now - at) / FLASH_MS;
-      ctx.fillStyle = `rgba(255,255,255,${k * k})`;
-      for (const r of rows) ctx.fillRect(x0, y0 + r * cell, W * cell, cell);
+      this.ctx.fillStyle = `rgba(255,255,255,${k * k})`;
+      for (const r of rows) this.ctx.fillRect(f.x, f.y + (r - this.above) * f.cell, this.W * f.cell, f.cell);
     }
-    const wcols = W * 2 + 2;
-    const title = bot || this.app.feed.title(s);
-    const fy = y0 + above * cell;
-    const fh = (H - above) * cell;
-    ctx.fillStyle = "#4a4d55";
-    ctx.fillRect(x0 - 2, fy, 2, fh + 2);
-    ctx.fillRect(x0 + W * cell, fy, 2, fh + 2);
-    ctx.fillStyle = bot ? C.accent : C.text;
-    ctx.fillRect(x0 - 2, fy + fh, W * cell + 4, 3);
-    ctx.fillStyle = C.tick;
-    ctx.fillRect(x0 - 2, fy - 1, cw, 1);
-    ctx.fillRect(x0 + W * cell + 2 - cw, fy - 1, cw, 1);
-    this.tag(x0 + (W * cell) / 2, oy + (row + H) * ch + ch * 0.62, String(title).toUpperCase(), bot ? C.accent : C.text, C.ink, "center");
-    return { col, row: row + above, w: wcols, h: H - above, x: x0, y: y0 + above * cell, cell };
   }
 
   miniBoard(col, row, o, now) {
     const { cw, ch, ox, oy } = this.L;
     const ctx = this.ctx;
     const st = this.opp[o.id];
-    const W = this.W;
-    const H = this.H;
-    const above = this.above;
-    const cell = cw;
-    const x0 = ox + (col + 1) * cw;
-    const y0 = oy + (row + 1) * ch - above * cell;
-    ctx.fillStyle = C.field;
-    ctx.fillRect(x0, y0 + above * cell, W * cell, (H - above) * cell);
-    const bytes = st.board;
-    const sheet = this.sprites.sheet(this.app.skin, cell, this.dpr, C.field);
-    for (let i = above * W; i < bytes.length; i++) {
-      const c = bytes[i];
-      if (c === BOMB) drawBomb(ctx, x0 + (i % W) * cell, y0 + Math.floor(i / W) * cell, cell, cell, now);
-      else if (c && !(c & 0x40)) sheet.draw(ctx, x0 + (i % W) * cell, y0 + Math.floor(i / W) * cell, c & 0x0f);
-    }
-    for (const [rows, at] of st.flashes) {
-      const k = 1 - (now - at) / FLASH_MS;
-      ctx.fillStyle = `rgba(255,255,255,${k * k})`;
-      for (const r of rows) ctx.fillRect(x0, y0 + r * cell, W * cell, cell);
-    }
-    const hRows = ((H - above) * cell) / ch;
-    this.frame(x0 - 2, y0 + above * cell - 2, W * cell + 3, (H - above) * cell + 3);
-    this.layer.board(`o${o.id}`, st.fx);
-    this.layer.place(`o${o.id}`, x0, y0, cell);
+    const key = `o${o.id}`;
+    const w = this.W * cw;
+    const h = (this.H - this.above) * cw;
+    const f = { x: ox + (col + 1) * cw, y: oy + (row + 1) * ch, cell: cw, h: this.H - this.above };
     const dead = o.stats.state === "top_out" || o.alive === false;
     const teamMark = o.team !== undefined && this.app.net.info?.mode?.kind === "teams" ? `T${o.team + 1} ` : "";
-    this.tag(x0 - 2, y0 + above * cell - ch * 0.45, `${teamMark}${o.name}`.slice(0, W).toUpperCase(), dead ? C.bad : C.accent, C.ink);
-    if (dead) this.text(col + 1 + W / 2, row + hRows / 2 + 0.5, "K.O.", C.bad, { align: "center", bold: true, display: true, scale: 1.4 });
-    else if (o.stats.danger) this.danger({ x: x0, y: y0 + above * cell, cell, h: H - above }, now, true);
+    const label = `${teamMark}${o.name}`.slice(0, this.W).toUpperCase();
+    const sheets = this.sheets(f);
+    const from = (v) => Math.floor(v * this.dpr);
+    const size = (v) => Math.ceil(v * this.dpr);
+    this.keep(key, from(f.x - cw), from(f.y - ch), size(w + cw * 3), size(h + ch + cw), [cw, f.x, f.y, this.dpr, this.app.skin, st.locked, label, dead], () => {
+      this.ctx.fillStyle = C.bg;
+      this.ctx.fillRect(f.x - cw * 2, f.y - ch * 2, w + cw * 6, h + ch * 4);
+      this.ctx.fillStyle = C.field;
+      this.ctx.fillRect(f.x, f.y, w, h);
+      st.locked.forEach((c, i) => { if (c && i >= this.above * this.W) this.cell(f, sheets, i, c); });
+      this.frame(f.x - 2, f.y - 2, w + 3, h + 3);
+      this.tag(f.x - 2, f.y - ch * 0.45, label, dead ? C.bad : C.accent, C.ink);
+    });
+    for (const i of st.live) {
+      const c = st.board[i];
+      if (i < this.above * this.W || c & GHOST_CELL) continue;
+      if (c === BOMB) drawBomb(ctx, f.x + (i % this.W) * cw, f.y + (Math.floor(i / this.W) - this.above) * cw, cw, cw, now);
+      else this.cell(f, sheets, i, c);
+    }
+    this.flash(f, st.flashes, now);
+    this.layer.board(key, st.fx);
+    this.layer.place(key, f.x, f.y - this.above * cw, cw);
+    st.danger = o.stats.danger;
+    if (dead) this.text(col + 1 + this.W / 2, row + h / ch / 2 + 0.5, "K.O.", C.bad, { align: "center", bold: true, display: true, scale: 1.4 });
+    else if (st.danger) this.danger(f, now, true);
     if (o.stats.pending) {
-      const h = Math.min(o.stats.pending * cell, (H - above) * cell);
+      const bar = Math.min(o.stats.pending * cw, h);
       ctx.fillStyle = C.bad;
-      ctx.fillRect(x0 - cw * 0.6, y0 + H * cell - h, cw * 0.4, h);
+      ctx.fillRect(f.x - cw * 0.6, f.y + h - bar, cw * 0.4, bar);
     }
   }
 
@@ -594,17 +690,19 @@ export class GameScreen {
     return x >= 0 && x < this.W && y >= 0 && y < this.H ? { x, y } : null;
   }
 
-  finishLine(f, left) {
-    if (left <= 0 || left > f.h) return;
-    const ctx = this.ctx;
-    const y = Math.round(f.y + (f.h - left) * f.cell);
-    const w = f.cell * this.W;
-    ctx.fillStyle = C.accent;
-    for (let x = 0; x < w; x += f.cell / 2) ctx.fillRect(f.x + x, y - 1, f.cell / 4, 2);
-    this.tag(f.x + w + this.L.cw * 0.6, y, `${left}`, C.accent, C.ink);
+  finishY({ field: f, left }) {
+    return Math.round(f.y + (f.h - left) * f.cell);
   }
 
-  danger(f, now, small = false) {
+  finishLine(d) {
+    const f = d.field;
+    const y = this.finishY(d);
+    this.ctx.fillStyle = C.accent;
+    for (let x = 0; x < f.cell * this.W; x += f.cell / 2) this.ctx.fillRect(f.x + x, y - 1, f.cell / 4, 2);
+  }
+
+  /** The pulsing outline of a board about to top out; it passes behind the box at `behind`. */
+  danger(f, now, small = false, behind = null) {
     const ctx = this.ctx;
     const k = 0.5 + 0.5 * Math.sin(now / 110);
     const w = f.cell * this.W;
@@ -613,23 +711,33 @@ export class GameScreen {
     ctx.fillRect(f.x, f.y, w, h);
     ctx.strokeStyle = `rgba(240,80,60,${0.55 + 0.45 * k})`;
     ctx.lineWidth = Math.max(2, this.L.cw * 0.35);
+    ctx.save();
+    if (behind) {
+      ctx.beginPath();
+      ctx.rect(0, 0, this.L.cssW, this.L.cssH);
+      const [x, y, bw, bh] = behind.map(Math.round);
+      ctx.rect(x, y, bw + 1, bh + 1);
+      ctx.clip("evenodd");
+    }
     ctx.strokeRect(f.x - ctx.lineWidth / 2, f.y - ctx.lineWidth / 2, w + ctx.lineWidth, h + ctx.lineWidth);
+    ctx.restore();
     ctx.lineWidth = 1;
     if (!small) this.tag(f.x + w / 2, f.y + f.cell * 1.2, "DANGER", C.bad, C.ink, "center");
   }
 
-  overlay(col, row, now, replayed) {
-    const input = this.app.input;
+  /** The input display: every key unlit when `lit` is null, else only the keys it says are lit. */
+  overlay(col, row, lit) {
+    const { cw, ch, ox, oy } = this.L;
+    const ctx = this.ctx;
     OVERLAY.forEach((line, r) => {
       line.forEach(([action, glyph], i) => {
+        if (lit && !lit(action)) return;
         const c = col + i * 3;
-        const lit = replayed ? replayed.includes(action) : input.lit(action, now);
-        const { cw, ch, ox, oy } = this.L;
-        this.ctx.fillStyle = lit ? ACTION_COLORS[action] : C.panel;
-        this.ctx.fillRect(ox + c * cw, oy + (row + r) * ch + 1, cw * 2.6, ch - 2);
+        ctx.fillStyle = lit ? ACTION_COLORS[action] : C.panel;
+        ctx.fillRect(ox + c * cw, oy + (row + r) * ch + 1, cw * 2.6, ch - 2);
         if (!lit) {
-          this.ctx.fillStyle = C.faint;
-          this.ctx.fillRect(ox + c * cw, oy + (row + r + 1) * ch - 3, cw * 2.6, 2);
+          ctx.fillStyle = C.faint;
+          ctx.fillRect(ox + c * cw, oy + (row + r + 1) * ch - 3, cw * 2.6, 2);
         }
         this.text(c + 1.3, row + r, glyph, lit ? C.bg : C.dim, { bold: true, align: "center" });
       });
@@ -677,12 +785,14 @@ export class GameScreen {
     return lines;
   }
 
-  statsBlock(col, lines) {
+  statLabels(col, lines) {
     const r0 = Math.min(STATS_ROW, 24 - lines.length);
-    lines.forEach(([k, v, color], i) => {
-      this.text(col + 1, r0 + i, k, C.dim, { display: true, scale: 0.7, fit: 4.6 });
-      this.text(col + SIDE - 1, r0 + i, v, color, { align: "right", bold: true, scale: 0.78, fit: SIDE - 6.8 });
-    });
+    lines.forEach(([k], i) => this.text(col + 1, r0 + i, k, C.dim, { display: true, scale: 0.7, fit: 4.6 }));
+  }
+
+  statValues(col, lines) {
+    const r0 = Math.min(STATS_ROW, 24 - lines.length);
+    lines.forEach(([, v, color], i) => this.text(col + SIDE - 1, r0 + i, v, color, { align: "right", bold: true, scale: 0.78, fit: SIDE - 6.8 }));
   }
 
   /** The PPS and APM scale every chart on screen shares, so players compare at a glance. */
@@ -826,5 +936,24 @@ export class GameScreen {
 function sameBytes(a, b) {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function noBoard() {
+  return { board: new Uint8Array(), locked: new Uint8Array(), live: [] };
+}
+
+/** Takes a new board, split into locked blocks and live cells. True if anything changed; `locked` stays the same array until one of its blocks does. */
+function setBoard(view, bytes) {
+  if (sameBytes(bytes, view.board)) return false;
+  view.board = bytes;
+  view.live = [];
+  const locked = bytes.slice();
+  for (let i = 0; i < locked.length; i++) {
+    if (!(locked[i] & LIVE)) continue;
+    view.live.push(i);
+    locked[i] = 0;
+  }
+  if (!sameBytes(locked, view.locked)) view.locked = locked;
   return true;
 }

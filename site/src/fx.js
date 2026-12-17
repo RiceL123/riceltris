@@ -50,8 +50,10 @@ export function fxCapacity() {
   return mem <= 2 || cores <= 2 ? 1024 : 2048;
 }
 
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
 export function reducedMotion() {
-  return matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return calm.matches;
 }
 
 export function rgba(hex) {
@@ -71,9 +73,20 @@ export class FxLayer {
     this.boards = new Map();
     this.drawn = false;
     this.lost = false;
+    this.ready = false;
     this.canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; });
     this.canvas.addEventListener("webglcontextrestored", () => { this.lost = false; this.initGl(); });
+  }
+
+  /** Opens the graphics context, which is slow the first time, then draws nothing once so the driver compiles the shaders. */
+  open(fx) {
+    if (this.ready) return;
+    this.ready = true;
     this.initGl();
+    if (!this.gl) return;
+    this.upload(this.board("me", fx));
+    this.gl.drawArraysInstanced(this.gl.TRIANGLE_STRIP, 0, 4, 1);
+    this.drawn = true;
   }
 
   initGl() {
@@ -126,16 +139,15 @@ export class FxLayer {
     if (b) b.rect = [x, y, cell];
   }
 
-  resize(width, height, dpr) {
+  resize(width, height, css, dpr) {
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
       this.drawn = true;
     }
     this.dpr = dpr;
-    const r = this.under.getBoundingClientRect();
-    this.canvas.style.width = `${r.width}px`;
-    this.canvas.style.height = `${r.height}px`;
+    this.canvas.style.width = `${css.width}px`;
+    this.canvas.style.height = `${css.height}px`;
   }
 
   pool(b) {

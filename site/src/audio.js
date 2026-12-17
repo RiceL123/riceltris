@@ -1,4 +1,14 @@
+import { whenIdle } from "./idle.js";
 import { files } from "./store.js";
+
+// Every built-in sound with the variants a game uses, most likely first.
+const ONE = [0];
+const upTo = (n) => Array.from({ length: n }, (_, i) => i + 1);
+const CUES = [
+  ["menu", ONE], ["countdown", ONE], ["go", ONE], ["move", ONE], ["rotate", ONE], ["hard_drop", ONE], ["soft_drop", ONE], ["lock", ONE],
+  ["hold", ONE], ["rotate_spin", ONE], ["line_clear", upTo(4)], ["spin", ONE], ["back_to_back", ONE], ["combo", upTo(16)],
+  ["garbage", upTo(8)], ["all_clear", ONE], ["danger", ONE], ["top_out", ONE], ["win", ONE],
+];
 
 export class Audio {
   constructor(wasm, settings) {
@@ -8,16 +18,26 @@ export class Audio {
     this.gain = null;
     this.cache = new Map();
     this.pack = new Map();
+    this.dropWarm = null;
+  }
+
+  open() {
+    if (this.ctx) return;
+    this.ctx = new AudioContext({ latencyHint: "interactive" });
+    this.gain = this.ctx.createGain();
+    this.gain.connect(this.ctx.destination);
+    this.setVolume(this.settings.volume);
   }
 
   unlock() {
-    if (!this.ctx) {
-      this.ctx = new AudioContext({ latencyHint: "interactive" });
-      this.gain = this.ctx.createGain();
-      this.gain.connect(this.ctx.destination);
-      this.setVolume(this.settings.volume);
-    }
+    this.open();
     if (this.ctx.state === "suspended") this.ctx.resume();
+  }
+
+  /** Opens the output and makes every sound while the page is idle, so none of it lands in the middle of a game. */
+  warm() {
+    this.dropWarm?.();
+    this.dropWarm = whenIdle([() => this.open(), ...CUES.flatMap(([cue, variants]) => variants.map((v) => () => this.buffer(cue, v)))]);
   }
 
   setVolume(v) {
@@ -26,6 +46,7 @@ export class Audio {
 
   setVoice() {
     this.cache.clear();
+    this.warm();
   }
 
   async loadPack(name) {
@@ -57,7 +78,7 @@ export class Audio {
     for (let v = variant - 1; !buf && v >= 0; v--) buf = this.pack.get(`${cue}:${v}`);
     if (!buf) {
       const pcm = this.wasm.sound_pcm(this.settings.voice, cue, variant);
-      buf = this.ctx.createBuffer(1, Math.max(1, pcm.length), this.wasm.sample_rate());
+      buf = new AudioBuffer({ length: Math.max(1, pcm.length), sampleRate: this.wasm.sample_rate() });
       buf.copyToChannel(pcm, 0);
     }
     this.cache.set(key, buf);

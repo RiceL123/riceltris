@@ -1,3 +1,15 @@
+/** Another player, or the bot. Its stats are only fetched if something reads them, and once at most. */
+class Opponent {
+  constructor(fields, readStats) {
+    Object.assign(this, fields);
+    this.readStats = readStats;
+  }
+
+  get stats() {
+    return (this.read ??= JSON.parse(this.readStats()));
+  }
+}
+
 export class SessionFeed {
   constructor(app) {
     this.app = app;
@@ -16,16 +28,14 @@ export class SessionFeed {
 
   opponents() {
     if (!this.s.versus()) return [];
-    const st = JSON.parse(this.s.bot_stats());
-    return [{
+    return [new Opponent({
       id: "bot",
       name: "Cold Clear",
       board: () => this.s.bot_board(),
-      stats: st,
       events: (fx, now) => JSON.parse(this.s.bot_events_fx(fx, now)),
       history: () => this.s.bot_history(),
       bot: true,
-    }];
+    }, () => this.s.bot_stats())];
   }
 }
 
@@ -70,16 +80,15 @@ export class RoomFeed {
     else if (info.pair) ids = info.pair.filter((p) => p !== w);
     return ids.map((id) => {
       const p = info.players.find((x) => x.id === id) || { name: `#${id}`, team: 0, alive: true };
-      return {
+      return new Opponent({
         id,
         name: p.name,
         team: p.team,
         alive: p.alive,
         board: () => this.r.board(id),
-        stats: JSON.parse(this.r.stats(id)),
         events: (fx, now) => JSON.parse(this.r.mirror_events_fx(id, fx, now)),
         history: () => this.r.history(id),
-      };
+      }, () => this.r.stats(id));
     });
   }
 }
