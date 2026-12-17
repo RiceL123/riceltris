@@ -348,6 +348,7 @@ func _replay(e: Dictionary) -> Dictionary:
 	var result := str(info.result)
 	var said := result.get_slice(" · ", 0)
 	var t: Dictionary = _totals.get(e.file, {})
+	var ms := float(t.get("time_ms", info.duration_ms))
 	var acts: Array = [_act("Watch", func() -> void: app.watch_replay(e.text), {"icon": "replays"})]
 	if OS.has_feature("web"):
 		acts.append(_act("Save", func() -> void: app.download_replay(e.file, e.text), {"quiet": true}))
@@ -358,8 +359,10 @@ func _replay(e: Dictionary) -> Dictionary:
 	return _item(e.file, label, "cleared" if said.get_slice(":", 0).is_valid_int() and said.contains(":") else said,
 		"%s · %s" % [result if result != "" else "No result", app.ago(int(info.date))], _acts(acts), {
 			"find": "", "icon": icon, "view": {"kind": "replay", "file": e.file, "text": e.text}, "prompt": "Click the board to watch",
-			"stats": [[span(float(t.get("time_ms", info.duration_ms))), "time"], ["%.1f" % t.apm if t.has("apm") else "–", "APM"],
-				["%.2f" % t.pps if t.has("pps") else "–", "PPS"]],
+			# Each with what it says where they don't all fit.
+			"stats": [[span(ms), "time", "%d:%02d" % [floori(roundi(ms / 1000.0) / 60.0), roundi(ms / 1000.0) % 60]],
+				["%.1f" % t.apm if t.has("apm") else "–", "APM", "%d" % roundi(t.apm) if t.has("apm") else "–"],
+				["%.2f" % t.pps if t.has("pps") else "–", "PPS", "%.2f" % t.pps if t.has("pps") else "–"]],
 		})
 
 

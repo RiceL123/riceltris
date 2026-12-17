@@ -741,6 +741,7 @@ func _draw_item(ci: Control, b: Button, i: int) -> void:
 	var x := cut + (12.0 if tall else 10.0)
 	_draw_lead(ci, it, Rect2(x, (h - icon) / 2.0, icon, icon), ink)
 	x += icon + (14.0 if tall else 10.0)
+	var x0 := x
 	var right := w - cut - 8.0
 	var value: String = it.value
 	var stats: Array = it.get("stats", [])
@@ -760,9 +761,13 @@ func _draw_item(ci: Control, b: Button, i: int) -> void:
 	if value != "" and room > 24.0:
 		var said := Style.fit(value, 13, room, Style.MONO, 600)
 		Style.text(ci, Vector2(right - Style.text_width(said, 13, Style.MONO, 600), line + Style.baseline(13, Style.MONO, 600)), said, 13, faint, Style.MONO, 600)
+	var wide := -13.0
 	for s: Array in stats:
-		Style.text(ci, Vector2(x, mid + 14.0 + Style.baseline(15, Style.MONO, 700)), s[0], 15, ink, Style.MONO, 700)
-		x += Style.text_width(s[0], 15, Style.MONO, 700) + 5.0
+		wide += Style.text_width(s[0], 15, Style.MONO, 700) + 5.0 + Style.text_width(s[1], 11, Style.MONO, 500) + 13.0
+	for s: Array in stats:
+		var said: String = s[2] if wide > right - x0 else s[0]
+		Style.text(ci, Vector2(x, mid + 14.0 + Style.baseline(15, Style.MONO, 700)), said, 15, ink, Style.MONO, 700)
+		x += Style.text_width(said, 15, Style.MONO, 700) + 5.0
 		Style.text(ci, Vector2(x, mid + 14.0 + Style.baseline(11, Style.MONO, 500)), s[1], 11, faint, Style.MONO, 500)
 		x += Style.text_width(s[1], 11, Style.MONO, 500) + 13.0
 
