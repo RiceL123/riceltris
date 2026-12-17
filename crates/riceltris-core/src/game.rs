@@ -51,6 +51,8 @@ pub struct Config {
     pub attack_percent: u32,
     pub garbage: GarbageStyle,
     pub map: Vec<[u8; WIDTH]>,
+    pub hold: bool,
+    pub previews: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -95,6 +97,11 @@ impl GarbageStyle {
 
 pub const MIN_ATTACK_PERCENT: u32 = 0;
 pub const MAX_ATTACK_PERCENT: u32 = 400;
+pub const MAX_PREVIEWS: u32 = 5;
+/// A piece falls all the way as soon as it appears.
+pub const INSTANT_GRAVITY_MS: f64 = 0.0;
+/// Pieces only fall when the player drops them.
+pub const NO_GRAVITY_MS: f64 = 1e9;
 
 impl Default for Config {
     fn default() -> Self {
@@ -113,6 +120,8 @@ impl Default for Config {
             attack_percent: 100,
             garbage: GarbageStyle::Clean,
             map: Vec::new(),
+            hold: true,
+            previews: MAX_PREVIEWS,
         }
     }
 }
@@ -696,7 +705,7 @@ impl Game {
     }
 
     fn hold_piece(&mut self) {
-        if self.hold_used {
+        if self.hold_used || !self.config.hold {
             return;
         }
         let current = self.active.kind;
@@ -989,9 +998,10 @@ impl Game {
         self.hold_used
     }
 
+    /// The next pieces the rules let the player see, at most `n`.
     pub fn preview(&self, n: usize) -> &[PieceKind] {
         let q = self.bag.preview();
-        &q[..n.min(q.len())]
+        &q[..n.min(self.config.previews as usize).min(q.len())]
     }
 
     pub fn progress(&self) -> Option<(u32, u32)> {
@@ -1026,7 +1036,7 @@ impl Game {
                 board.push_garbage_row(0);
             }
         }
-        self.preview(1).first().is_some_and(|&next| !ActivePiece::spawn(next).fits(&board))
+        self.bag.preview().first().is_some_and(|&next| !ActivePiece::spawn(next).fits(&board))
     }
 
     pub fn active(&self) -> &ActivePiece {
@@ -1094,7 +1104,8 @@ impl Game {
             return false;
         }
         if self.active.kind != target.kind {
-            if self.hold_used || self.hold.is_some_and(|h| h != target.kind) && self.preview(1)[0] != target.kind {
+            let wrong = self.hold.is_some_and(|h| h != target.kind) && self.bag.preview()[0] != target.kind;
+            if self.hold_used || !self.config.hold || wrong {
                 return false;
             }
             self.hold_piece();
@@ -1288,6 +1299,51 @@ mod tests {
             g.tick(0.01);
         }
         assert_eq!(g.active().y, y0 + 1);
+    }
+
+    #[test]
+    fn instant_gravity_drops_a_piece_as_it_appears_and_no_gravity_never_does() {
+        for step_ms in [1.0, 0.5] {
+            let mut g = Game::new(Config { gravity_ms: INSTANT_GRAVITY_MS, step_ms, ..zen() }, 7);
+            g.tick(0.002);
+            assert!(g.grounded());
+            assert_eq!(g.stats().pieces, 0);
+            g.tick(0.2);
+            g.tick(0.2);
+            g.tick(0.2);
+            assert_eq!(g.stats().pieces, 1, "it still locks after the usual delay");
+        }
+        let mut g = Game::new(Config { gravity_ms: NO_GRAVITY_MS, ..zen() }, 7);
+        let y = g.active().y;
+        for _ in 0..600 {
+            g.tick(0.2);
+        }
+        assert_eq!((g.active().y, g.stats().pieces), (y, 0));
+        press(&mut g, GameAction::HardDrop);
+        assert_eq!(g.stats().pieces, 1);
+    }
+
+    #[test]
+    fn hold_can_be_turned_off() {
+        let mut g = Game::new(Config { hold: false, ..zen() }, 7);
+        let (kind, next) = (g.active().kind, g.preview(1)[0]);
+        press(&mut g, GameAction::Hold);
+        assert_eq!((g.active().kind, g.held_piece(), g.hold_used()), (kind, None, false));
+        let swap = ActivePiece::spawn(next).dropped(g.board());
+        assert!(!g.place_piece(swap, false), "a placement can't hold either");
+        assert_eq!(g.active().kind, kind);
+    }
+
+    #[test]
+    fn previews_show_only_what_the_rules_allow() {
+        let (all, few, none) = (Game::new(zen(), 7), Game::new(Config { previews: 2, ..zen() }, 7), Game::new(Config { previews: 0, ..zen() }, 7));
+        assert_eq!(all.preview(9).len(), MAX_PREVIEWS as usize);
+        assert_eq!(few.preview(5), all.preview(2));
+        assert!(none.preview(5).is_empty());
+        assert!(!none.placing_tops_out());
+        let mut g = none;
+        let next = all.preview(1)[0];
+        assert!(g.place_piece(ActivePiece::spawn(next).dropped(g.board()), false), "holding works without previews");
     }
 
     #[test]

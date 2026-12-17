@@ -5,7 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use riceltris_core::board::cell;
 use riceltris_core::{EXPORT_HEIGHT, GameState, GarbageStyle, Randomizer, SHOWN_ABOVE, WIDTH};
-use riceltris_net::protocol::{ChatLine, Mode, PlayerId, RoomPhase};
+use riceltris_net::protocol::{ChatLine, Mode, PlayerId, RoomPhase, gravity_about, gravity_name};
 
 use super::{DIM, FIELD_BG, GOLD, Px, RED, blend, cell_color, render_cells, rgb, stat};
 use crate::online::{Online, Row};
@@ -354,6 +354,12 @@ pub fn draw_panel(f: &mut Frame, o: &Online) {
                     let g = GarbageStyle::from_id(&room.settings().garbage).unwrap_or(GarbageStyle::Clean);
                     row_line(s, "Garbage", format!("◀ {} ▶", g.name()), g.about())
                 }
+                Row::Gravity => {
+                    let ms = room.settings().gravity_ms;
+                    row_line(s, "Gravity", format!("◀ {} ▶", gravity_name(ms)), gravity_about(ms))
+                }
+                Row::Previews => row_line(s, "Previews", format!("◀ {} ▶", room.settings().previews), "next pieces everyone can see"),
+                Row::Hold => row_line(s, "Hold", format!("◀ {} ▶", if room.settings().hold { "on" } else { "off" }), "keeping a piece for later"),
                 Row::Map => {
                     if o.typing_map {
                         typed_map = Some(input_line(o, text_w));
@@ -411,7 +417,9 @@ pub fn draw_panel(f: &mut Frame, o: &Online) {
             let line = Line::from(spans);
             lines.push(if s { line.style(Style::new().bg(SELECTED_BG)) } else { line });
         }
-        let chat: Vec<Line> = room.chat_log().collect::<Vec<_>>().into_iter().rev().take(6).rev().map(|l| chat_line(o, l)).collect();
+        // A short terminal shows less chat before it loses any of the rows above.
+        let room_left = (area.height as usize).saturating_sub(lines.len() + 8).clamp(1, 6);
+        let chat: Vec<Line> = room.chat_log().collect::<Vec<_>>().into_iter().rev().take(room_left).rev().map(|l| chat_line(o, l)).collect();
         if !chat.is_empty() || (o.chatting && !o.typing_map) {
             lines.push(Line::raw(""));
             lines.push(Line::from("CHAT").fg(DIM).bold());

@@ -173,6 +173,7 @@ kbd { font: 600 11px var(--mono); }
 .mapper { display: flex; flex-flow: row wrap; justify-content: center; align-items: flex-start; gap: 10px; }
 .mapper > canvas { order: 1; height: 384px; aspect-ratio: 10 / 16; background: #0a0b0d; border: 1px solid #4a4e56; outline: none; cursor: crosshair; touch-action: none; }
 .mapper > canvas:focus-visible { border-color: var(--yellow); }
+.mapper.view > canvas { cursor: auto; touch-action: auto; }
 .mapper .bad { order: 2; flex: 0 0 100%; margin: 0; text-align: center; }
 .row {
   display: grid;
@@ -415,6 +416,7 @@ table.t td.n.zero { color: var(--hair); }
   place-items: center;
   font: 700 20px var(--mono);
 }
+#touch button.gone { visibility: hidden; }
 #touch button.held { background: var(--yellow); color: var(--ink) !important; border-color: var(--yellow); }
 
 /* On a touch screen the board takes the room, so everything over it keeps to the edges. */

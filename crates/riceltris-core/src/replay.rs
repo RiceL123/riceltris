@@ -1,4 +1,4 @@
-use crate::game::{Config, Game, GameMode, GameState, GarbageStyle, take_steps};
+use crate::game::{Config, Game, GameMode, GameState, GarbageStyle, MAX_PREVIEWS, take_steps};
 use crate::maps;
 use crate::input::{ActionEvent, GameAction};
 use crate::piece::{ActivePiece, PieceKind};
@@ -141,6 +141,12 @@ impl Replay {
         if c.garbage != GarbageStyle::Clean {
             line(format!("garbage {}", c.garbage.id()));
         }
+        if !c.hold {
+            line("hold off".into());
+        }
+        if c.previews != MAX_PREVIEWS {
+            line(format!("previews {}", c.previews));
+        }
         if !c.map.is_empty() {
             line(format!("map {}", maps::text(&c.map)));
         }
@@ -248,6 +254,8 @@ impl Replay {
                 "countdown_steps" => r.config.countdown_steps = num(w.next())? as u32,
                 "countdown_step_ms" => r.config.countdown_step_ms = num(w.next())?,
                 "step_ms" => r.config.step_ms = num(w.next())?,
+                "hold" => r.config.hold = w.next() != Some("off"),
+                "previews" => r.config.previews = (num(w.next())? as u32).min(MAX_PREVIEWS),
                 "attack_percent" => r.config.attack_percent = num(w.next())? as u32,
                 "garbage" => {
                     r.config.garbage =
@@ -535,6 +543,24 @@ mod tests {
                 same(&live, &pb.game);
             }
         }
+    }
+
+    #[test]
+    fn replays_keep_the_room_rules() {
+        for (gravity_ms, hold, previews) in [(0.0, false, 0), (1e9, true, 3), (50.0, false, MAX_PREVIEWS)] {
+            let cfg = Config { mode: GameMode::Versus, gravity_ms, hold, previews, ..Config::default() };
+            let live = random_session(cfg.clone(), 77, 3000);
+            assert!(live.stats().pieces > 5);
+            let rep = Replay::from_text(&Replay::record(&live, None).to_text()).unwrap();
+            assert_eq!(rep.config, cfg);
+            let mut pb = Playback::new(rep);
+            while !pb.finished() {
+                pb.advance(0.0123);
+            }
+            same(&live, &pb.game);
+        }
+        let usual = Replay::record(&Game::new(Config::default(), 1), None).to_text();
+        assert!(!usual.contains("hold off") && !usual.contains("previews"), "older builds' files look the same");
     }
 
     #[test]

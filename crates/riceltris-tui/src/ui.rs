@@ -753,6 +753,9 @@ fn piece_lines(kind: PieceKind, color: Color, size: usize) -> Vec<Line<'static>>
 }
 
 fn draw_hold(f: &mut Frame, game: &riceltris_core::Game, area: Rect, size: usize) {
+    if !game.config().hold {
+        return;
+    }
     let lines: Vec<Line> = match game.held_piece() {
         Some(k) => {
             let color = if game.hold_used() { DIM } else { piece_color(k) };
@@ -767,6 +770,9 @@ fn draw_hold(f: &mut Frame, game: &riceltris_core::Game, area: Rect, size: usize
 }
 
 fn draw_next(f: &mut Frame, game: &riceltris_core::Game, count: usize, area: Rect, size: usize) {
+    if game.config().previews == 0 {
+        return;
+    }
     let mut lines = Vec::new();
     for &k in game.preview(count) {
         lines.extend(piece_lines(k, piece_color(k), size));

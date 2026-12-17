@@ -220,6 +220,7 @@ export class GameScreen {
     if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state || feed.inReplay()) this.stats = feed.stats();
     app.syncFinish();
     app.syncBrush();
+    app.syncHold();
     app.syncVod();
     if (this.stats.danger && !this.wasDanger && !feed.inReplay()) app.audio.play("danger");
     this.wasDanger = this.stats.danger;
@@ -460,7 +461,7 @@ export class GameScreen {
       d.field = this.fieldAt(d.col);
       d.left = left > 0 && left <= d.field.h ? left : 0;
       this.fields[d.key] = d.field;
-      d.inputs = [d.view.locked, d.title, d.s.hold, d.s.hold_used, d.next.join(), d.left];
+      d.inputs = [d.view.locked, d.title, d.s.can_hold, d.s.hold, d.s.hold_used, d.next.join(), d.left];
       if (d.lines) d.inputs.push(d.lines.map((l) => l[0]).join(), d.history.length, d.history.subarray(-3).join(), ...this.peaks);
     }
     this.mine = sides[0].field;
@@ -504,7 +505,7 @@ export class GameScreen {
       this.pieces(d, now);
       if (d.left) this.finishLine(d);
       if (s.danger && this.L.portrait) this.danger(field, now);
-      else if (s.danger && s.state === "playing") this.danger(field, now, false, this.boxRect(d.queue[0], 1, d.queue[1], d.next.length * 2 + 2));
+      else if (s.danger && s.state === "playing") this.danger(field, now, false, d.next.length ? this.boxRect(d.queue[0], 1, d.queue[1], d.next.length * 2 + 2) : null);
       this.meter(s.pending, field, view.meterHold, now);
       this.boardCallout(field, view.callout, now);
     });
@@ -514,6 +515,7 @@ export class GameScreen {
   }
 
   holdBox(col, row, w, s) {
+    if (!s.can_hold) return;
     this.box(col, row, w, 4, "HOLD");
     if (s.hold > 0) {
       const { cw, ch, ox, oy } = this.L;
@@ -525,6 +527,7 @@ export class GameScreen {
   }
 
   nextBox(col, row, w, next) {
+    if (!next.length) return row;
     const h = next.length * 2 + 2;
     this.box(col, row, w, h, "NEXT");
     const { cw, ch, ox, oy } = this.L;
@@ -569,8 +572,9 @@ export class GameScreen {
     };
     const put = (kind, x, y, w, h, used) => drawPiece(this.ctx, this.pieceCells[kind], kind, x + (w - 4 * piece) / 2, y + (h - 2 * piece) / 2, piece, skin, used, sheet);
     const lip = 5 * k;
-    box(hold, "HOLD");
+    if (s.can_hold) box(hold, "HOLD");
     if (s.hold > 0) put(s.hold, hold[0], hold[1] + lip, hold[2], hold[3] - lip, s.hold_used);
+    if (!next.length) return;
     box(queue, "NEXT");
     const [x, y, w, h] = queue;
     const step = (across ? w : h - lip) / next.length;
@@ -813,7 +817,7 @@ export class GameScreen {
   /** Whether a point is on the hold box. */
   onHold(px, py) {
     const { L, mine } = this;
-    if (!L || !mine) return false;
+    if (!L || !mine || !this.stats.can_hold) return false;
     const [x, y, w, h] = L.phone ? L.hold : this.boxRect(0, 1, SIDE, 4);
     return px >= x - 6 && px <= x + w + 4 && py >= y - 10 && py <= y + h + 8;
   }

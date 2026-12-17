@@ -59,6 +59,45 @@ function textOf(grid) {
 /** Whether some row of the map has no gap: the game doesn't take one. */
 export const hasFullRow = (text) => gridOf(text).some((r) => r.every(Boolean));
 
+function drawMap(canvas, grid, cursor) {
+  const ctx = canvas.getContext("2d");
+  const s = canvas.height / ROWS;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "rgba(255,255,255,0.14)";
+  const dot = Math.max(2, Math.round(s / 15));
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < W; x++) ctx.fillRect(x * s + (s - dot) / 2, y * s + (s - dot) / 2, dot, dot);
+  grid.forEach((r, y) => r.forEach((k, x) => { if (k) drawBlock(ctx, x * s, y * s, s, s, k, skin()); }));
+  const line = Math.max(2, Math.round(s / 14));
+  ctx.lineWidth = line;
+  ctx.strokeStyle = "#ff7a6b";
+  grid.forEach((r, y) => { if (r.every(Boolean)) ctx.strokeRect(line / 2, y * s + line / 2, W * s - line, s - line); });
+  if (!cursor) return;
+  ctx.strokeStyle = "#ffde00";
+  ctx.strokeRect(cursor[0] * s + line / 2, cursor[1] * s + line / 2, s - line, s - line);
+}
+
+// Keeps as many pixels in the canvas as it is shown with, in whole ones to a tile.
+function sharp(canvas, draw) {
+  const ro = new ResizeObserver(() => {
+    const h = Math.max(ROWS, Math.round((canvas.clientHeight * (devicePixelRatio || 1) * 1.25) / ROWS) * ROWS);
+    if (canvas.height === h) return;
+    canvas.height = h;
+    canvas.width = (h / ROWS) * W;
+    draw();
+  });
+  ro.observe(canvas);
+  return () => ro.disconnect();
+}
+
+/** The map `value`, to look at. */
+export function MapView(props) {
+  let canvas;
+  const draw = () => drawMap(canvas, gridOf(props.value), null);
+  createEffect(() => [props.value, skin()], draw);
+  onSettled(() => sharp(canvas, draw));
+  return <div class="mapper view"><canvas width="300" height="480" role="img" aria-label={`The map, ${props.name}`} ref={canvas} /></div>;
+}
+
 /** The map `value`, painted with the same tools as a Zen board. `onLeave` is where Esc goes. */
 export function MapPainter(props) {
   const grid = createMemo(() => gridOf(props.value));
@@ -67,36 +106,9 @@ export function MapPainter(props) {
   let at = [4, ROWS - 1];
   let stroke = null;
 
-  const draw = () => {
-    const ctx = canvas.getContext("2d");
-    const s = canvas.height / ROWS;
-    const g = grid();
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "rgba(255,255,255,0.14)";
-    const dot = Math.max(2, Math.round(s / 15));
-    for (let y = 0; y < ROWS; y++) for (let x = 0; x < W; x++) ctx.fillRect(x * s + (s - dot) / 2, y * s + (s - dot) / 2, dot, dot);
-    g.forEach((r, y) => r.forEach((k, x) => { if (k) drawBlock(ctx, x * s, y * s, s, s, k, skin()); }));
-    ctx.lineWidth = Math.max(2, Math.round(s / 14));
-    ctx.strokeStyle = "#ff7a6b";
-    g.forEach((r, y) => { if (r.every(Boolean)) ctx.strokeRect(ctx.lineWidth / 2, y * s + ctx.lineWidth / 2, W * s - ctx.lineWidth, s - ctx.lineWidth); });
-    const c = cursor();
-    if (!c) return;
-    ctx.strokeStyle = "#ffde00";
-    ctx.strokeRect(c[0] * s + ctx.lineWidth / 2, c[1] * s + ctx.lineWidth / 2, s - ctx.lineWidth, s - ctx.lineWidth);
-  };
+  const draw = () => drawMap(canvas, grid(), cursor());
   createEffect(() => [grid(), cursor(), skin()], draw);
-
-  onSettled(() => {
-    const ro = new ResizeObserver(() => {
-      const h = Math.max(ROWS, Math.round((canvas.clientHeight * (devicePixelRatio || 1) * 1.25) / ROWS) * ROWS);
-      if (canvas.height === h) return;
-      canvas.height = h;
-      canvas.width = (h / ROWS) * W;
-      draw();
-    });
-    ro.observe(canvas);
-    return () => ro.disconnect();
-  });
+  onSettled(() => sharp(canvas, draw));
 
   // Everything from the last cell to this one, so a fast stroke leaves no gaps.
   const paint = (from, to, k) => {
@@ -136,7 +148,10 @@ export function MapPainter(props) {
     if (step) {
       at = [Math.max(0, Math.min(W - 1, at[0] + step[0])), Math.max(0, Math.min(ROWS - 1, at[1] + step[1]))];
       setCursor(at);
-    } else if (e.code === "Space" || e.code === "Enter") paint(at, at, brush());
+    } else if (e.code === "Space" || e.code === "Enter") {
+      // The press that came in here can still be held.
+      if (!e.repeat) paint(at, at, brush());
+    }
     else if (e.code === "Backspace" || e.code === "Delete") paint(at, at, 0);
     else if (/^[0-8]$/.test(e.key)) setBrush(Number(e.key));
     else if (e.code === "Escape" && props.onLeave) props.onLeave();
@@ -146,9 +161,9 @@ export function MapPainter(props) {
   };
 
   return (
-    <div class="mapper">
+    <div class="mapper" data-group="centre">
       <canvas
-        width="300" height="480" tabindex="0" data-pad="" aria-label="The map. Arrows move, Space paints, Backspace erases, 0 to 8 pick a colour."
+        width="300" height="480" tabindex="0" data-keys="" aria-label="The map. Arrows move, Space paints, Backspace erases, 0 to 8 pick a colour."
         ref={(el) => {
           canvas = el;
           // Bound here and not through Solid, which listens on the document, where it is too late to stop the key.

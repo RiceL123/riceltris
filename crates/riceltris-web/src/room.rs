@@ -1,6 +1,8 @@
 use riceltris_core::{ActionEvent, Config, GameAction, GameMode};
 use riceltris_net::code;
-use riceltris_net::protocol::{ATTACK_PERCENT_STEPS, Mode, Passthrough, Room, RoomEvent, RoomSettings};
+use riceltris_net::protocol::{
+    ATTACK_PERCENT_STEPS, GRAVITY_STEPS, Mode, Passthrough, Room, RoomEvent, RoomSettings, gravity_about, gravity_name,
+};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
@@ -101,6 +103,8 @@ impl WebRoom {
         v["mode_name"] = json!(r.mode().name());
         v["settings_summary"] = json!(r.settings().summary());
         v["map_name"] = json!(r.settings().map_name());
+        v["gravity_name"] = json!(gravity_name(r.settings().gravity_ms));
+        v["gravity_about"] = json!(gravity_about(r.settings().gravity_ms));
         v["mode_about"] = json!(r.mode().about());
         v["me"] = json!(r.me());
         v["host"] = json!(r.is_host());
@@ -246,11 +250,13 @@ pub fn sdp_from_code(code_text: &str) -> String {
 
 #[wasm_bindgen]
 pub fn room_options() -> String {
-    use riceltris_core::{GarbageStyle, Randomizer, maps};
+    use riceltris_core::{GarbageStyle, MAX_PREVIEWS, Randomizer, maps};
     json!({
         "bags": Randomizer::ALL.iter().map(|r| json!({"id": r.id(), "name": r.name()})).collect::<Vec<_>>(),
         "garbage": GarbageStyle::ALL.iter().map(|g| json!({"id": g.id(), "name": g.name(), "about": g.about()})).collect::<Vec<_>>(),
         "damage": ATTACK_PERCENT_STEPS,
+        "gravity": GRAVITY_STEPS.map(|ms| json!({"ms": ms, "name": gravity_name(ms)})),
+        "previews": (0..=MAX_PREVIEWS).collect::<Vec<_>>(),
         "maps": maps::PRESETS.iter().map(|(name, rows)| json!({"name": name, "text": maps::text(&maps::parse(rows).unwrap_or_default())})).collect::<Vec<_>>(),
     })
     .to_string()

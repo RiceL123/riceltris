@@ -472,6 +472,12 @@ export class App {
     return this.playing && !!this.lastReplay && !this.net.room && !this.session.in_replay() && (st === "finished" || st === "top_out");
   }
 
+  /** Whether this game has a hold at all; a room can be played without. */
+  syncHold() {
+    const v = !this.playing || this.screen.stats.can_hold !== false;
+    if (hud.hold !== v) setHud((h) => { h.hold = v; });
+  }
+
   syncFinish() {
     const v = this.canWatchLast();
     if (hud.finish !== v) setHud((h) => { h.finish = v; });
@@ -525,14 +531,14 @@ export class App {
   padNav(name) {
     // What the keys work by themselves, the controller does too.
     const key = { b14: "ArrowLeft", "a0-": "ArrowLeft", b15: "ArrowRight", "a0+": "ArrowRight", b12: "ArrowUp", "a1-": "ArrowUp", b13: "ArrowDown", "a1+": "ArrowDown", b0: "Space", b2: "Backspace", b1: "Escape" }[name];
-    if (key && document.activeElement?.hasAttribute("data-pad")) {
+    if (key && document.activeElement?.hasAttribute("data-keys")) {
       if (document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { code: key, bubbles: true, cancelable: true })) && key === "Escape") this.back();
       return;
     }
     if (!this.drawerOpen && this.consoleApi) {
       const dir = { b14: [-1, 0], "a0-": [-1, 0], b15: [1, 0], "a0+": [1, 0], b12: [0, -1], "a1-": [0, -1], b13: [0, 1], "a1+": [0, 1] }[name];
-      if (dir) { this.consoleApi.nav(dir); return; }
-      if (name === "b0") { (document.activeElement?.closest?.(".console") ? document.activeElement : null)?.click(); return; }
+      if (dir) { this.consoleApi.move(dir); return; }
+      if (name === "b0") { this.consoleApi.press(); return; }
     }
     const items = this.focusables();
     const i = items.indexOf(document.activeElement);
@@ -553,6 +559,7 @@ export class App {
   back() {
     if (capturing()) return;
     if (this.drawerOpen) this.closeDrawer();
+    else if (this.consoleApi?.leave()) return;
     else if (current().page !== "") go("");
     else if (this.canResume()) this.resume();
   }
@@ -599,15 +606,15 @@ export class App {
         return;
       }
       if (!this.playing) {
-        if (TEXT.includes(e.target.tagName)) {
-          if (e.code === "Escape") { e.target.blur(); e.preventDefault(); }
-          return;
+        if (this.consoleApi?.keydown(e)) { e.preventDefault(); return; }
+        const typing = TEXT.includes(e.target.tagName);
+        if (e.code === "Escape") {
+          if (typing) e.target.blur();
+          else this.back();
+          e.preventDefault();
         }
-        if (e.code === "Escape") { this.back(); e.preventDefault(); return; }
         const n = Number(e.key);
-        const home = current().page === "";
-        if (home && n >= 1 && n <= MODES.length) this.consoleApi?.select(n - 1);
-        else if (this.consoleApi?.keys(e)) e.preventDefault();
+        if (!typing && current().page === "" && n >= 1 && n <= MODES.length) this.consoleApi?.select(n - 1);
         return;
       }
       if (this.drawerOpen) {

@@ -3,7 +3,8 @@ use riceltris_core::replay::{Playback, Replay, result_text};
 use riceltris_core::sfx::{self, Voice};
 use riceltris_core::skin::{BUILTIN, SkinFormat, parse_order, tile_rects};
 use riceltris_core::{
-    ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, Randomizer, SoundEvent, Spin, about,
+    ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, MAX_PREVIEWS, Randomizer, SoundEvent,
+    Spin, about,
 };
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
@@ -13,7 +14,6 @@ mod room;
 
 use fx::WebFx;
 
-const PREVIEW: usize = 5;
 
 fn mode_from(mode: u8, goal: u32) -> GameMode {
     let goal = goal.max(1);
@@ -115,7 +115,8 @@ fn stats_json(g: &Game) -> Value {
         "pending": g.pending_garbage(),
         "hold": g.held_piece().map_or(0, |k| k as u8),
         "hold_used": g.hold_used(),
-        "next": g.preview(PREVIEW).iter().map(|&k| k as u8).collect::<Vec<_>>(),
+        "can_hold": g.config().hold,
+        "next": g.preview(MAX_PREVIEWS as usize).iter().map(|&k| k as u8).collect::<Vec<_>>(),
     })
 }
 

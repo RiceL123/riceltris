@@ -2,10 +2,12 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::Instant;
 
-use riceltris_core::{ClearInfo, Config, Game, GameEvent, GarbageStyle, Randomizer, maps};
+use riceltris_core::{ClearInfo, Config, Game, GameEvent, GarbageStyle, MAX_PREVIEWS, Randomizer, maps};
 use riceltris_net::code;
 use riceltris_net::native::{self, Conn, Host, HostOptions};
-use riceltris_net::protocol::{ATTACK_PERCENT_STEPS, HOST_LINK, LinkId, MAX_CHAT_CHARS, Mode, Passthrough, PlayerId, Room, RoomPhase, RoomSettings};
+use riceltris_net::protocol::{
+    ATTACK_PERCENT_STEPS, GRAVITY_STEPS, HOST_LINK, LinkId, MAX_CHAT_CHARS, Mode, Passthrough, PlayerId, Room, RoomPhase, RoomSettings,
+};
 
 pub const CODE_MAX_CHARS: usize = 1024;
 const MAP_MAX_CHARS: usize = 16 * 11;
@@ -39,6 +41,9 @@ pub enum Row {
     Bag,
     Damage,
     Garbage,
+    Gravity,
+    Previews,
+    Hold,
     Map,
     Start,
     Ready,
@@ -191,7 +196,7 @@ impl Online {
                 if matches!(self.room.mode(), Mode::Knockout { .. }) {
                     rows.push(Row::FirstTo);
                 }
-                rows.extend([Row::Passthrough, Row::Bag, Row::Damage, Row::Garbage, Row::Map]);
+                rows.extend([Row::Passthrough, Row::Bag, Row::Damage, Row::Garbage, Row::Gravity, Row::Previews, Row::Hold, Row::Map]);
                 rows.push(Row::Start);
             }
         } else if self.room.welcomed() && self.room.phase() != RoomPhase::Playing {
@@ -257,6 +262,17 @@ impl Online {
                 let next = all[step(i, dir, all.len())];
                 self.change_settings(|s| s.garbage = next.id().into())
             }
+            Some(Row::Gravity) => {
+                let now = self.room.settings().gravity_ms;
+                let i = GRAVITY_STEPS.iter().position(|&ms| ms <= now).unwrap_or(0);
+                let next = GRAVITY_STEPS[step(i, dir, GRAVITY_STEPS.len())];
+                self.change_settings(|s| s.gravity_ms = next)
+            }
+            Some(Row::Previews) => {
+                let next = step(self.room.settings().previews as usize, dir, MAX_PREVIEWS as usize + 1) as u32;
+                self.change_settings(|s| s.previews = next)
+            }
+            Some(Row::Hold) => self.change_settings(|s| s.hold = !s.hold),
             Some(Row::Map) => {
                 let current = maps::preset_name(&self.room.settings().map);
                 let i = maps::PRESETS.iter().position(|p| Some(p.0) == current).map_or(0, |i| step(i, dir, maps::PRESETS.len()));
@@ -293,7 +309,9 @@ impl Online {
                 self.begin_chat();
                 self.typing_map = true;
             }
-            Some(Row::Mode | Row::FirstTo | Row::Passthrough | Row::Bag | Row::Damage | Row::Garbage | Row::Player(_)) => self.adjust(1),
+            Some(Row::Mode | Row::FirstTo | Row::Passthrough | Row::Bag | Row::Damage | Row::Garbage | Row::Gravity | Row::Previews | Row::Hold | Row::Player(_)) => {
+                self.adjust(1)
+            }
             None => {}
         }
     }

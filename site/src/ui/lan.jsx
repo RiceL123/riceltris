@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import { settings, touchOn } from "../state.js";
 import { inviteLink } from "../net.js";
-import { MapPainter, hasFullRow } from "./painter.jsx";
+import { MapPainter, MapView, hasFullRow } from "./painter.jsx";
 import { Box, Btn, Row, Seg } from "./widgets.jsx";
 
 const ROOM_MODES = [["Free for all", "ffa"], ["Teams", "teams"], ["Knockout", "knockout"]];
@@ -37,6 +37,9 @@ export function RoomRules(props) {
         <Row label="Piece bag"><b>{o.bags.find((b) => b.id === s().randomizer)?.name ?? s().randomizer}</b></Row>
         <Row label="Damage"><b>{`${s().attack_percent}%`}</b></Row>
         <Row label="Garbage"><b>{o.garbage.find((g) => g.id === s().garbage)?.name ?? s().garbage}</b></Row>
+        <Row label="Gravity"><b>{info().gravity_name ?? ""}</b></Row>
+        <Row label="Previews"><b>{s().previews}</b></Row>
+        <Row label="Hold"><b>{s().hold ? "On" : "Off"}</b></Row>
         <Row label="Map"><b>{info().map_name || "Empty"}</b></Row>
         <p class="muted" style="margin:8px 0 0">Only the host can change these.</p>
       </Box>
@@ -69,6 +72,15 @@ export function RoomRules(props) {
         </Row>
         <Row label="Garbage" hint={garbage()?.about ?? ""}>
           <Seg labels={o.garbage.map((g) => g.name)} current={o.garbage.indexOf(garbage())} onPick={(i) => net.setRules({ garbage: o.garbage[i].id })} />
+        </Row>
+        <Row label="Gravity" hint={info().gravity_about ?? ""}>
+          <Seg labels={o.gravity.map((g) => g.name)} current={o.gravity.findIndex((g) => g.ms === s().gravity_ms)} onPick={(i) => net.setRules({ gravity_ms: o.gravity[i].ms })} />
+        </Row>
+        <Row label="Previews" hint="next pieces everyone can see">
+          <Seg labels={o.previews.map(String)} current={o.previews.indexOf(s().previews)} onPick={(i) => net.setRules({ previews: o.previews[i] })} />
+        </Row>
+        <Row label="Hold">
+          <Seg labels={["Off", "On"]} current={s().hold ? 1 : 0} onPick={(i) => net.setRules({ hold: i === 1 })} />
         </Row>
         <Row label="Map" hint={preset() < 0 ? "custom" : "rows on every board at the start"}>
           <Seg labels={o.maps.map((m) => m.name)} current={preset()} onPick={(i) => { setDraft(o.maps[i].text); net.setRules({ map: o.maps[i].text }); }} />
@@ -146,7 +158,8 @@ function Invites(props) {
               </div>
               <p>2 · Paste their reply:</p>
               <Field placeholder="RT1-…" style="width:100%" initial={inv.answer} ref={(el) => (ans = el)}
-                onInput={(v) => net.patchInvite(inv.link, (i) => { i.answer = v; })} />
+                onInput={(v) => net.patchInvite(inv.link, (i) => { i.answer = v; })}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing) net.accept(inv.link, ans.value.trim()); }} />
               <div class="bar">
                 <Btn kind="accent" onClick={() => net.accept(inv.link, ans.value.trim())}>{inv.waiting ? "connecting…" : "connect"}</Btn>
                 <Btn kind="danger" onClick={() => net.drop(inv.link)}>drop</Btn>
@@ -206,7 +219,7 @@ export function lanScene(app, ui) {
   const outside = [
     {
       id: "host", label: "Host a room", icon: "lan", hint: "Open a room, then send each friend an invite.",
-      control: { type: "acts", acts: () => [{ label: "Host a room", icon: "lan", kbd: "Enter", run: () => { put((s) => { s.lastClosed = ""; }); net.host(); } }] },
+      control: { type: "acts", acts: () => [{ label: "Host a room", icon: "lan", run: () => { put((s) => { s.lastClosed = ""; }); net.host(); } }] },
     },
     {
       id: "join", label: "Join a room", icon: "versus", hint: "Paste the invite code the host sent you. A desktop or terminal host shows one too.",
@@ -234,7 +247,7 @@ export function lanScene(app, ui) {
     control: {
       type: "acts",
       acts: () => [
-        ...(net.ui.answerCode ? [{ label: copied() ? "Copied" : "Copy reply code", kbd: "Enter", run: () => { navigator.clipboard?.writeText(net.ui.answerCode); setCopied(true); } }] : []),
+        ...(net.ui.answerCode ? [{ label: copied() ? "Copied" : "Copy reply code", run: () => { navigator.clipboard?.writeText(net.ui.answerCode); setCopied(true); } }] : []),
         leave("Cancel"),
       ],
     },
@@ -251,22 +264,23 @@ export function lanScene(app, ui) {
     id, label, value, hint,
     control: !host() ? { type: "none", text: "Only the host can change this." } : between && phase() === "playing" ? { type: "none", text: "Changes between rounds." } : { type: "pick", ...pick },
   });
+  const waiting = () => net.ui.invites.filter((i) => !i.connected).length;
   const inside = () => [
     {
       id: "room", label: "Room", icon: "lan", value: () => (phase() === "playing" ? `round ${info().round}` : phase()),
       hint: () => info().mode_name ?? "",
       control: {
         type: "acts",
-        acts: () => (phase() === "playing" ? [{ label: "Back to the game", kbd: "Enter", run: () => net.enterGame() }, leave("Leave")] : [
-          { label: info().ready ? "Not ready" : "Ready", quiet: !!info().ready, kbd: host() ? undefined : "Enter", run: () => net.room.set_ready(!net.info.ready) },
+        acts: () => (phase() === "playing" ? [{ label: "Back to the game", run: () => net.enterGame() }, leave("Leave")] : [
+          { label: info().ready ? "Not ready" : "Ready", quiet: !!info().ready, run: () => net.room.set_ready(!net.info.ready) },
           ...(host() ? [{ label: "Start round", run: () => net.setError(net.room.start()) }] : []),
           leave("Leave"),
         ]),
       },
     },
     ...(host() ? [{
-      id: "invites", label: "Invites", value: () => String(net.ui.invites.filter((i) => !i.connected).length), hint: "One for each player.",
-      control: { type: "acts", acts: () => [{ label: "New invite", kbd: "Enter", run: () => net.invite() }] },
+      id: "invites", label: "Invites", value: () => String(waiting()), hint: "One for each player.", inside: () => waiting() > 0, prompt: () => (waiting() && !touchOn() ? "Enter to use them" : ""),
+      control: { type: "acts", acts: () => [{ label: "New invite", run: () => net.invite() }] },
     }] : []),
     {
       id: "chat", label: "Chat", hint: "Everyone in the room sees it.",
@@ -286,9 +300,12 @@ export function lanScene(app, ui) {
     rule("bag", "Piece bag", () => bag()?.name ?? "", "How pieces are dealt.", { labels: () => o.bags.map((b) => b.name), current: () => o.bags.indexOf(bag()), pick: set("randomizer", o.bags.map((b) => b.id)) }),
     rule("damage", "Damage", () => `${rules().attack_percent ?? 100}%`, "The share of each attack's lines that is sent.", { labels: () => o.damage.map((d) => `${d}%`), current: () => o.damage.indexOf(rules().attack_percent), pick: set("attack_percent", o.damage) }),
     rule("garbage", "Garbage", () => garbage()?.name ?? "", () => garbage()?.about ?? "", { labels: () => o.garbage.map((g) => g.name), current: () => o.garbage.indexOf(garbage()), pick: set("garbage", o.garbage.map((g) => g.id)) }),
+    rule("gravity", "Gravity", () => info().gravity_name ?? "", () => info().gravity_about ?? "", { labels: () => o.gravity.map((g) => g.name), current: () => o.gravity.findIndex((g) => g.ms === rules().gravity_ms), pick: set("gravity_ms", o.gravity.map((g) => g.ms)) }),
+    rule("previews", "Previews", () => String(rules().previews ?? ""), "How many of the next pieces everyone can see.", { labels: () => o.previews.map(String), current: () => o.previews.indexOf(rules().previews), pick: set("previews", o.previews) }),
+    rule("hold", "Hold", () => (rules().hold ? "On" : "Off"), "Whether a piece can be kept for later.", { labels: () => ["Off", "On"], current: () => (rules().hold ? 1 : 0), pick: set("hold", [false, true]) }),
     rule("map", "Map", () => info().map_name || "Empty", "The rows on every board at the start.", { labels: () => o.maps.map((m) => m.name), current: () => o.maps.findIndex((m) => m.text === rules().map), pick: (i) => { setDraft(o.maps[i].text); net.setRules({ map: o.maps[i].text }); } }),
     ...(host() ? [{
-      id: "draw", label: "Draw a map", inside: true, hint: () => `The rows every board starts with.${touchOn() ? "" : " Right-click erases."}`, value: () => (draft() === (rules().map || "") ? "" : "not in use yet"),
+      id: "draw", label: "Draw a map", inside: true, prompt: () => (touchOn() ? "" : "Enter to paint"), hint: () => `The rows every board starts with.${touchOn() ? "" : " Right-click erases."}`, value: () => (draft() === (rules().map || "") ? "" : "not in use yet"),
       control: {
         type: "acts",
         acts: () => [
@@ -314,6 +331,7 @@ export function lanScene(app, ui) {
         <Match when={where() === "inside"}>
           <Switch fallback={<Lobby app={app} />}>
             <Match when={props.item?.id === "invites"}><Invites app={app} /></Match>
+            <Match when={props.item?.id === "map"}><MapView value={rules().map || ""} name={info().map_name || "Empty"} /></Match>
             <Match when={props.item?.id === "draw"}><MapPainter value={draft()} onChange={setDraft} onLeave={() => ui.toBar()} /></Match>
           </Switch>
         </Match>

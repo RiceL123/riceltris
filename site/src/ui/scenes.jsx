@@ -15,14 +15,16 @@ import { PAD_LABEL, ago, download, keyLabel } from "./widgets.jsx";
 // A page of the menu. Its items take the place of the mode cards, its view the place of the boards in the
 // frame, and the buttons under the frame work the selected item:
 //   width    the frame's width
-//   items()  [{ id, find?, label, value?(), lead?(), hint, title?, prompt?(), careful?, control }]
+//   items()  [{ id, find?, label, value?(), lead?(), hint, title?, prompt?(), careful?, inside?, control }]
+//            `inside`, true where its controls are in the frame: Enter goes there
+//            `careful` ones take more than Enter
 //   start?() the item selected at first, when it isn't the first one
 //   View     what the frame shows; gets the selected item as props.item
 //   panel?() true while the view is a page of its own to read and use, not a picture
 // A control is one of:
 //   { type: "step", ...the props of a Stepper }
 //   { type: "pick", labels(), current(), pick(i) }
-//   { type: "acts", acts() } of { label, run, kbd?, quiet?, off? }: the first is what Enter does
+//   { type: "acts", acts() } of { label, run, quiet?, off? }: Enter does the first that isn't quiet
 //   { type: "text", value(), set(v), placeholder, act? }
 //   { type: "none", text }
 const BOARD = 520;
@@ -71,7 +73,7 @@ function controls(app) {
     control: {
       type: "acts",
       acts: () => [
-        { label: listening("key", a) ? "Press a key…" : "Add key", kbd: "Enter", on: listening("key", a), run: () => capture(app, "key", a) },
+        { label: listening("key", a) ? "Press a key…" : "Add key", on: listening("key", a), run: () => capture(app, "key", a) },
         { label: listening("pad", a) ? "Press it…" : "Add button", quiet: !listening("pad", a), run: () => capture(app, "pad", a) },
         { label: "Clear", quiet: true, run: () => app.update((s) => { s.keys[a] = []; s.pad[a] = []; }) },
       ],
@@ -93,7 +95,7 @@ function controls(app) {
     control: {
       type: "acts",
       acts: () => [
-        { label: listening("chord", id) ? "Press keys…" : "Set shortcut", kbd: "Enter", on: listening("chord", id), run: () => capture(app, "chord", id) },
+        { label: listening("chord", id) ? "Press keys…" : "Set shortcut", on: listening("chord", id), run: () => capture(app, "chord", id) },
         { label: "Clear", quiet: true, run: () => app.update((s) => { s.shortcuts[id] = ""; }) },
       ],
     },
@@ -204,7 +206,7 @@ function sound(app, ui) {
     },
     {
       id: "import", label: "Add a pack", hint: "Files named like TETR.IO PLUS packs: harddrop.ogg, clearquad.wav…",
-      control: { type: "acts", acts: () => [{ label: "Choose sound files", kbd: "Enter", run: bring }] },
+      control: { type: "acts", acts: () => [{ label: "Choose sound files", run: bring }] },
     },
   ];
   return { width: BOARD, items: () => items, View: tryView(app, ui) };
@@ -243,7 +245,7 @@ function skins(app, ui) {
   const extras = [
     { id: "shake", find: "shake", label: "Board shake", value: () => (settings.shake ? "On" : "Off"), hint: "On clears, spins and incoming garbage.", control: onOff(() => settings.shake, (on) => app.set("shake", on)) },
     { id: "effects", find: "effects", label: "Clear effects", value: () => (settings.effects ? "On" : "Off"), hint: "Pixel bursts on clears and spins.", control: onOff(() => settings.effects, (on) => app.set("effects", on)) },
-    { id: "import", label: "Add a skin", hint: "An image strip: Jstris (9:1) or TETR.IO legacy (372×30).", control: { type: "acts", acts: () => [{ label: "Choose an image", kbd: "Enter", run: bring }] } },
+    { id: "import", label: "Add a skin", hint: "An image strip: Jstris (9:1) or TETR.IO legacy (372×30).", control: { type: "acts", acts: () => [{ label: "Choose an image", run: bring }] } },
   ];
   const items = createMemo(() => (choices().length ? [
     ...choices().map((c) => ({
@@ -253,7 +255,7 @@ function skins(app, ui) {
       value: () => (used(c) ? "In use" : ""),
       hint: () => (used(c) ? "On every board now." : "Shown on the board. Select it to use it everywhere."),
       prompt: () => (used(c) ? "" : "Click the board to use it"),
-      control: { type: "acts", acts: () => [used(c) ? { label: "In use", off: true } : { label: "Select skin", icon: "skins", kbd: "Enter", run: () => use(c.id) }, add] },
+      control: { type: "acts", acts: () => [used(c) ? { label: "In use", off: true } : { label: "Select skin", icon: "skins", run: () => use(c.id) }, add] },
     })),
     ...extras,
   ] : []));
@@ -305,7 +307,7 @@ function replays(app) {
     control: {
       type: "acts",
       acts: () => [{
-        label: "Choose a replay", kbd: "Enter",
+        label: "Choose a replay",
         run: () => chooser(".rrp,text/plain", true, async (list) => {
           for (const f of list) await files.put("replays", `${Math.floor(Date.now() / 1000)}-${f.name.replace(/\.rrp$/, "")}`, await f.text());
           bumpReplays();
@@ -321,7 +323,7 @@ function replays(app) {
       control: {
         type: "acts",
         acts: () => [
-          { label: "Watch", icon: "replays", kbd: "Enter", run: () => app.watch(text, key) },
+          { label: "Watch", icon: "replays", run: () => app.watch(text, key) },
           { label: "Save", quiet: true, run: () => download(`${key}.rrp`, text) },
           { label: "Delete", quiet: true, run: async () => { await files.delete("replays", key); bumpReplays(); } },
         ],
@@ -376,7 +378,7 @@ function scoring(app) {
 
 function about(app) {
   const a = JSON.parse(app.wasm.about_info());
-  const visit = (label, url, quiet) => ({ label, quiet, kbd: quiet ? undefined : "Enter", run: () => window.open(url, "_blank", "noopener") });
+  const visit = (label, url, quiet) => ({ label, quiet, run: () => window.open(url, "_blank", "noopener") });
   const credit = (c, kicker) => ({
     id: c.name, label: c.name, kicker, text: c.role, facts: [["By", c.author], ["Licence", c.license]],
     prompt: () => "Click to open its website",

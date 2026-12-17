@@ -604,7 +604,7 @@ fn mismatched_versions_are_refused_with_a_reason() {
     let mut host = Room::host("A", &Config::default(), 1, Passthrough::Full);
     host.connect(5);
     host.take_outgoing();
-    let hello = Message::Hello { protocol: 1, game: GAME_VERSION.into(), name: "Old".into() };
+    let hello = Message::Hello { protocol: 1, game: GAME_VERSION.into(), name: "Old".into(), rules: RULES_REVISION };
     host.receive(5, &hello.to_json());
     let out = host.take_outgoing();
     let [(5, bye)] = &out[..] else { panic!("{out:?}") };
@@ -615,10 +615,10 @@ fn mismatched_versions_are_refused_with_a_reason() {
     assert!(host.take_events().iter().any(|e| matches!(e, RoomEvent::Refused(_))));
 
     let mut join = Room::join("B", &Config::default());
-    join.receive(HOST_LINK, &Message::Hello { protocol: 1, game: GAME_VERSION.into(), name: "A".into() }.to_json());
+    join.receive(HOST_LINK, &Message::Hello { protocol: 1, game: GAME_VERSION.into(), name: "A".into(), rules: RULES_REVISION }.to_json());
     assert!(join.closed().is_some_and(|r| r.contains("v1")), "{:?}", join.closed());
     let mut join = Room::join("B", &Config::default());
-    join.receive(HOST_LINK, &Message::Hello { protocol: PROTOCOL_VERSION, game: "0.0.0".into(), name: "A".into() }.to_json());
+    join.receive(HOST_LINK, &Message::Hello { protocol: PROTOCOL_VERSION, game: "0.0.0".into(), name: "A".into(), rules: RULES_REVISION }.to_json());
     assert!(join.closed().is_some_and(|r| r.contains("0.0.0")));
 
     let v1_hello = r#"{"type":"hello","protocol":1,"game":"0.2.2","name":"x"}"#;
@@ -726,6 +726,9 @@ fn room_settings_reach_every_board_from_the_next_round() {
         attack_percent: 150,
         garbage: "bombs".into(),
         map: riceltris_core::maps::preset("TSD stairs").unwrap().into(),
+        gravity_ms: 250,
+        previews: 2,
+        hold: false,
     };
     lan.host.set_settings(settings.clone()).unwrap();
     lan.pump();
@@ -735,6 +738,7 @@ fn room_settings_reach_every_board_from_the_next_round() {
     }
     assert!(lan.joiners[0].set_settings(RoomSettings::default()).is_err());
     assert!(lan.host.set_settings(RoomSettings { map: "###".into(), ..settings.clone() }).is_err());
+    assert!(lan.host.set_settings(RoomSettings { previews: 6, ..settings.clone() }).is_err());
     assert!(lan.host.set_settings(RoomSettings { attack_percent: 1000, ..settings.clone() }).is_err());
     lan.start();
     for r in lan.rooms() {
@@ -742,9 +746,12 @@ fn room_settings_reach_every_board_from_the_next_round() {
         assert_eq!(g.config().attack_percent, 150);
         assert_eq!(g.config().garbage, riceltris_core::GarbageStyle::Bombs);
         assert_eq!(g.config().map.len(), 6);
+        assert_eq!((g.config().gravity_ms, g.config().previews, g.config().hold), (250.0, 2, false));
+        assert_eq!(g.preview(5).len(), 2);
     }
     lan.host.set_settings(RoomSettings { attack_percent: 50, ..settings }).unwrap();
     lan.pump();
+    assert_eq!(lan.joiners[0].chat_log().last().unwrap().text, "the host set 50% damage from the next round");
     assert_eq!(lan.host.board(0).unwrap().config().attack_percent, 150, "the round in progress keeps its rules");
     let attacks = lan.play(17, true, 200_000);
     assert!(attacks > 0);
@@ -753,6 +760,48 @@ fn room_settings_reach_every_board_from_the_next_round() {
     lan.pump();
     for r in lan.rooms() {
         assert_eq!(r.board(r.me().unwrap()).unwrap().config().attack_percent, 50);
+    }
+}
+
+#[test]
+fn rooms_stay_in_step_at_every_gravity_without_hold() {
+    for (i, &gravity_ms) in GRAVITY_STEPS.iter().enumerate() {
+        let mut lan = Lan::new(3, Passthrough::Zero);
+        lan.host.set_settings(RoomSettings { gravity_ms, hold: i % 2 == 0, previews: i as u32 % 6, ..RoomSettings::default() }).unwrap();
+        lan.pump();
+        lan.start();
+        lan.play(40 + i as u64, true, 30_000);
+        lan.assert_mirrors();
+    }
+}
+
+#[test]
+fn an_older_build_plays_the_rules_it_knows() {
+    let old = |name: &str| format!(r#"{{"type":"hello","protocol":{PROTOCOL_VERSION},"game":"{GAME_VERSION}","name":"{name}"}}"#);
+    let mut host = Room::host("A", &Config::default(), 1, Passthrough::Full);
+    host.connect(5);
+    host.receive(5, &old("Old"));
+    assert_eq!(host.players().len(), 2);
+    host.set_settings(RoomSettings { gravity_ms: 100, ..RoomSettings::default() }).unwrap();
+    let usual = RoomSettings::default;
+    for s in [RoomSettings { hold: false, ..usual() }, RoomSettings { previews: 3, ..usual() }, RoomSettings { gravity_ms: 0, ..usual() }] {
+        assert!(host.set_settings(s).unwrap_err().contains("Old"));
+    }
+    host.kick(1).unwrap();
+    host.set_settings(RoomSettings { hold: false, ..RoomSettings::default() }).unwrap();
+    host.connect(6);
+    host.receive(6, &old("Older"));
+    assert_eq!(host.players().len(), 1, "a room without hold turns it away");
+
+    let settings = r#"{"randomizer":"7bag","attack_percent":50,"garbage":"clean","map":""}"#;
+    let mut v = serde_json::to_value(Rules::of(&Config::default())).unwrap();
+    v.as_object_mut().unwrap().retain(|k, _| k != "hold" && k != "previews");
+    let rules: Rules = serde_json::from_value(v).unwrap();
+    assert!(rules.hold && rules.previews == 5, "an older host's round has both");
+    if let Ok(s) = serde_json::from_str::<RoomSettings>(settings) {
+        assert_eq!(s, RoomSettings { randomizer: "7bag".into(), attack_percent: 50, ..RoomSettings::default() });
+    } else {
+        panic!("an older host's settings can't be read");
     }
 }
 
@@ -839,7 +888,7 @@ fn match_is_a_two_player_room() {
 fn match_reports_version_mismatch_and_garbage() {
     let mut host = Match::host("A", &Config::default(), 1, Passthrough::Full);
     host.take_outgoing();
-    host.receive(&Message::Hello { protocol: PROTOCOL_VERSION + 1, game: GAME_VERSION.into(), name: "B".into() }.to_json());
+    host.receive(&Message::Hello { protocol: PROTOCOL_VERSION + 1, game: GAME_VERSION.into(), name: "B".into(), rules: RULES_REVISION }.to_json());
     let Phase::Closed(reason) = host.phase() else { panic!("{:?}", host.phase()) };
     assert!(reason.contains(&format!("v{}", PROTOCOL_VERSION + 1)), "{reason}");
     let mut join = Match::join("B", &Config::default());

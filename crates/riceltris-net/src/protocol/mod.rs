@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use riceltris_core::replay::{Entry, Op};
-use riceltris_core::game::MAX_ATTACK_PERCENT;
+use riceltris_core::game::{INSTANT_GRAVITY_MS, MAX_ATTACK_PERCENT, MAX_PREVIEWS, NO_GRAVITY_MS};
 use riceltris_core::{ActionEvent, Config, Game, GameAction, GameMode, GarbageStyle, Randomizer, maps};
 use serde::{Deserialize, Serialize};
 
@@ -16,34 +16,76 @@ pub use duel::{Match, Outcome, Phase};
 pub use room::{ChatLine, HOST_LINK, HOST_PLAYER, LinkId, Mode, Player, PlayerId, Room, RoomEvent, RoomInfo, RoomPhase};
 
 pub const PROTOCOL_VERSION: u32 = 3;
+/// The newest room rules this build plays by: 1 added rooms without hold, with fewer previews and with instant
+/// gravity. A build that says nothing is at 0, and can still join any room that doesn't use what it lacks.
+pub const RULES_REVISION: u32 = 1;
 pub const ATTACK_PERCENT_STEPS: [u32; 9] = [0, 25, 50, 75, 100, 125, 150, 200, 300];
+/// Milliseconds for a piece to fall one row, slowest first.
+pub const GRAVITY_STEPS: [u32; 9] = [NO_GRAVITY_MS as u32, 2000, 1000, 500, 250, 100, 50, 20, INSTANT_GRAVITY_MS as u32];
+
+pub fn gravity_name(ms: u32) -> String {
+    match ms {
+        _ if ms as f64 >= NO_GRAVITY_MS => "Off".into(),
+        _ if ms as f64 <= INSTANT_GRAVITY_MS => "Instant".into(),
+        _ => format!("{}/s", (100_000.0 / ms as f64).round() / 100.0),
+    }
+}
+
+pub fn gravity_about(ms: u32) -> &'static str {
+    match ms {
+        _ if ms as f64 >= NO_GRAVITY_MS => "pieces only fall when you drop them",
+        _ if ms as f64 <= INSTANT_GRAVITY_MS => "pieces appear on the ground",
+        _ => "rows a piece falls in a second",
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RoomSettings {
     pub randomizer: String,
     pub attack_percent: u32,
     pub garbage: String,
     pub map: String,
+    pub gravity_ms: u32,
+    pub previews: u32,
+    pub hold: bool,
 }
 
 impl Default for RoomSettings {
     fn default() -> Self {
-        Self {
-            randomizer: Randomizer::SevenBag.id().into(),
-            attack_percent: 100,
-            garbage: GarbageStyle::Clean.id().into(),
-            map: String::new(),
-        }
+        Self::of(&Config::default())
     }
 }
 
 impl RoomSettings {
+    /// The rules a room starts with when its host plays by `c`.
+    pub fn of(c: &Config) -> Self {
+        Self {
+            randomizer: c.randomizer.id().into(),
+            attack_percent: 100,
+            garbage: GarbageStyle::Clean.id().into(),
+            map: String::new(),
+            gravity_ms: finite(c.gravity_ms, INSTANT_GRAVITY_MS, NO_GRAVITY_MS) as u32,
+            previews: c.previews.min(MAX_PREVIEWS),
+            hold: c.hold,
+        }
+    }
+
+    /// The `RULES_REVISION` a build needs to play by these rules.
+    pub fn revision(&self) -> u32 {
+        u32::from(!self.hold || self.previews != MAX_PREVIEWS || self.gravity_ms as f64 <= INSTANT_GRAVITY_MS)
+    }
+
     pub fn validated(mut self) -> Result<Self, String> {
         Randomizer::from_id(&self.randomizer).ok_or_else(|| format!("unknown piece bag {:?}", self.randomizer))?;
         GarbageStyle::from_id(&self.garbage).ok_or_else(|| format!("unknown garbage style {:?}", self.garbage))?;
         if self.attack_percent > MAX_ATTACK_PERCENT {
             return Err(format!("damage can be at most {MAX_ATTACK_PERCENT}%"));
         }
+        if self.previews > MAX_PREVIEWS {
+            return Err(format!("at most {MAX_PREVIEWS} next pieces can be shown"));
+        }
+        self.gravity_ms = self.gravity_ms.min(NO_GRAVITY_MS as u32);
         self.map = maps::text(&maps::parse(&self.map)?);
         Ok(self)
     }
@@ -52,10 +94,30 @@ impl RoomSettings {
         maps::preset_name(&self.map).map_or_else(|| "Custom".into(), str::to_string)
     }
 
-    pub fn summary(&self) -> String {
+    fn parts(&self) -> [String; 7] {
         let bag = Randomizer::from_id(&self.randomizer).map_or("?", |r| r.name());
         let garbage = GarbageStyle::from_id(&self.garbage).map_or("?", |g| g.name());
-        format!("{bag} · {}% damage · {garbage} garbage · map {}", self.attack_percent, self.map_name())
+        [
+            bag.into(),
+            format!("{}% damage", self.attack_percent),
+            format!("{garbage} garbage"),
+            format!("map {}", self.map_name()),
+            format!("gravity {}", gravity_name(self.gravity_ms)),
+            format!("previews {}", self.previews),
+            format!("hold {}", if self.hold { "on" } else { "off" }),
+        ]
+    }
+
+    pub fn summary(&self) -> String {
+        self.parts().join(" · ")
+    }
+
+    /// Only what these rules change from `old`.
+    fn changes(&self, old: &Self) -> String {
+        let changed: Vec<String> =
+            self.parts().into_iter().zip(old.parts()).filter(|(new, old)| new != old).map(|(new, _)| new).collect();
+        // One drawn map and another have the same name.
+        if changed.is_empty() { "a new map".into() } else { changed.join(" · ") }
     }
 }
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -122,6 +184,18 @@ pub struct Rules {
     pub attack_percent: u32,
     pub garbage: String,
     pub map: String,
+    #[serde(default = "all_previews")]
+    pub previews: u32,
+    #[serde(default = "hold_on")]
+    pub hold: bool,
+}
+
+fn all_previews() -> u32 {
+    MAX_PREVIEWS
+}
+
+fn hold_on() -> bool {
+    true
 }
 
 impl Rules {
@@ -138,6 +212,8 @@ impl Rules {
             attack_percent: 100,
             garbage: GarbageStyle::Clean.id().into(),
             map: String::new(),
+            previews: c.previews,
+            hold: c.hold,
         }
     }
 
@@ -146,6 +222,9 @@ impl Rules {
         self.attack_percent = s.attack_percent;
         self.garbage = s.garbage.clone();
         self.map = s.map.clone();
+        self.gravity_ms = s.gravity_ms as f64;
+        self.previews = s.previews;
+        self.hold = s.hold;
     }
 
     fn config(&self, handling: Handling) -> Result<Config, String> {
@@ -154,7 +233,7 @@ impl Rules {
         let mut c = Config {
             mode: GameMode::Versus,
             randomizer,
-            gravity_ms: finite(self.gravity_ms, 1.0, 1e9),
+            gravity_ms: finite(self.gravity_ms, INSTANT_GRAVITY_MS, NO_GRAVITY_MS),
             lock_delay_ms: finite(self.lock_delay_ms, 0.0, 1e9),
             lock_reset_limit: self.lock_reset_limit,
             countdown_steps: self.countdown_steps.min(10),
@@ -163,6 +242,8 @@ impl Rules {
             attack_percent: self.attack_percent.min(MAX_ATTACK_PERCENT),
             garbage: GarbageStyle::from_id(&self.garbage).ok_or_else(|| format!("unknown garbage style {:?}", self.garbage))?,
             map: maps::parse(&self.map)?,
+            previews: self.previews.min(MAX_PREVIEWS),
+            hold: self.hold,
             ..Config::default()
         };
         handling.apply(&mut c);
@@ -181,6 +262,8 @@ pub enum Message {
         protocol: u32,
         game: String,
         name: String,
+        #[serde(default)]
+        rules: u32,
     },
     Welcome {
         you: PlayerId,

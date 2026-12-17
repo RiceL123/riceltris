@@ -7,6 +7,7 @@ import { MODES, SETTING_TABS } from "../modes.js";
 import { go, patchSoon, route } from "../router.js";
 import { settings, resumable, skin, replaysChanged, touchOn } from "../state.js";
 import { MenuMotion } from "./motion.js";
+import { MenuFocus } from "./focus.js";
 import { buildScene } from "./scenes.jsx";
 import { Control } from "./under.jsx";
 import { Icon, Seg, ago, keyLabel } from "./widgets.jsx";
@@ -39,10 +40,6 @@ const picks = {};
 
 const read = (v) => (typeof v === "function" ? v() : v);
 
-// Where the mouse last was, on any page: a menu that opens under a mouse at rest keeps the focus it was given.
-let pointerAt = "";
-addEventListener("pointermove", (e) => { pointerAt = `${e.screenX},${e.screenY}`; });
-
 async function latestReplay(app) {
   const keys = (await files.keys("replays")).sort().reverse();
   for (const key of keys) {
@@ -72,7 +69,7 @@ export function Home(props) {
   const [stats, setStats] = createSignal(null);
   const [picked, setPicked] = createSignal(() => picks[sceneKey()] ?? null);
   const [play, setPlay] = createSignal(null);
-  const ui = { trying, setTrying, stats, setStats, setPlay: (fn) => setPlay(() => fn), sweep: () => sweep(), pick: (id) => pick(id), toList: () => goTo(selectedCard()), toBar: () => goTo(under.querySelector("button")) };
+  const ui = { trying, setTrying, stats, setStats, setPlay: (fn) => setPlay(() => fn), sweep: () => sweep(), pick: (id) => pick(id), toList: () => focus?.toList(), toBar: () => focus?.go(under.querySelector("button")) };
   const scene = createMemo(() => {
     const key = sceneKey();
     return key ? untrack(() => buildScene(key, app, ui)) : null;
@@ -101,6 +98,7 @@ export function Home(props) {
 
   let root, stage, frame, far, captions, ring, fx, left, right, pboard, column, under;
   let motion = null;
+  let focus = null;
   let raf = 0;
   let follow = null;
   const wake = () => { if (follow) raf ||= requestAnimationFrame(follow); };
@@ -145,7 +143,7 @@ export function Home(props) {
   let shownScene;
   createEffect(scene, (sc) => {
     if (shownScene !== undefined) {
-      hovered = null;
+      focus?.release();
       sweep();
     }
     shownScene = sc;
@@ -177,30 +175,23 @@ export function Home(props) {
     wake();
   });
 
-  // What there is to use in the frame, such as a board to play or a player to move to another team.
-  const INSIDE = "button, a[href], input, textarea, [tabindex='0']";
-  const inside = () => [...frame.querySelectorAll(INSIDE)].filter((e) => e.tabIndex >= 0 && e.getClientRects().length);
-  // The keys have moved on from wherever the mouse was left.
-  const goTo = (el) => {
-    hovered = null;
-    el?.focus({ preventScroll: true });
-    return !!el;
+  // What Enter does on the selected card: one of its acts, which the bar marks, or what `work` does with the rest.
+  const enterAct = (it = item()) => {
+    if (it?.control.type !== "acts" || it.careful || read(it.inside)) return null;
+    const act = it.control.acts().find((a) => !a.quiet);
+    return act && !act.off ? act : null;
   };
-  const enter = () => goTo(inside()[0]);
-  // A second click on the selected item.
-  const work = (it = item()) => {
-    const c = it?.control;
-    if (!c || it.careful) return;
-    if (it.inside) { enter(); return; }
-    if (c.type === "acts") {
-      const act = c.acts()[0];
-      if (!act.off) act.run();
-    } else if (c.type === "pick") c.pick((c.current() + 1) % c.labels().length);
-    else if (c.type === "step" || c.type === "text") under.querySelector("input[type=text]")?.focus();
-  };
-  // Enter or Space on it. The arrows already change what has values, so there it goes on to what can be used in the frame.
-  const press = (it = item()) => {
-    if (!["pick", "step", "none"].includes(it?.control.type) || !enter()) work(it);
+  // A second click on the selected card, or Enter. The arrows already change a value, so there the keys go on to
+  // the centre if there is anything in it to use.
+  const work = (byKey = false) => {
+    const it = item();
+    const type = it?.control.type;
+    if (type === "acts") {
+      if (read(it.inside)) focus.enter();
+      else enterAct(it)?.run();
+    } else if (byKey && type !== "text" && focus.enter()) return;
+    else if (type === "pick") it.control.pick((it.control.current() + 1) % it.control.labels().length);
+    else if (type === "step" || type === "text") under.querySelector("input[type=text]")?.focus();
   };
   const adjust = (d) => {
     const c = item()?.control;
@@ -315,8 +306,10 @@ export function Home(props) {
   const prompt = () => {
     if (!scene()) return viewing() === null ? "Click the board to play" : "Click to open";
     if (trying()) return `Esc to stop${retry() ? ` · ${keyLabel(retry())} to restart` : ""}`;
-    return play() ? (touchOn() ? "Tap the board to try it" : "Enter or click to try it") : item()?.prompt?.() ?? "";
+    return play() ? (touchOn() ? "Tap the board to try it" : "Enter or click to try it") : read(item()?.prompt) ?? "";
   };
+  // The frame is a stop of its own where a click on it does something and there is nothing in it to stop at instead.
+  const pressable = () => !scene() || (!!prompt() && !play() && !scene().panel?.());
   const tally = () => (scene() && stats() ? `${(stats().pps ?? 0).toFixed(2)} pps · ${stats().pieces === 1 ? "1 piece" : `${stats().pieces ?? 0} pieces`}` : "");
 
   let avatar;
@@ -327,37 +320,23 @@ export function Home(props) {
     for (let i = 0; i < t.length; i += 2) drawBlock(ctx, 8 + t[i] * 12, 20 + t[i + 1] * 12, 12, 12, 6, sk);
   });
 
-  let hovered = null;
   onSettled(() => {
     modeRecords().then(setRecords);
-    let laneY = null;
-    let back = null;
-    const AIMS = "button:not(.mapper *), .frame, .stepper, .ask";
-    const focused = () => (stage.contains(document.activeElement) ? document.activeElement.closest(AIMS) : null);
-    // A card that has been scrolled out of its column is nothing to point at.
-    const seen = (el) => {
-      if (!el?.isConnected) return null;
-      if (!scene() || !fitted() || el.parentElement !== column) return el;
-      const y = el.offsetTop + el.offsetHeight / 2 - column.scrollTop;
-      return y > 0 && y < column.clientHeight ? el : null;
-    };
-    const target = () => (trying() ? frame : seen(hovered) || seen(focused()) || frame);
+    focus = new MenuFocus({
+      stage, list: column, centre: frame, key: sceneKey, selected: selectedCard, adjust: (d) => !!scene() && adjust(d), busy: trying, changed: wake,
+      step: (d) => {
+        const cards = [...column.querySelectorAll(".card")];
+        cards[(cards.indexOf(selectedCard()) + d + cards.length) % cards.length].focus({ preventScroll: true });
+      },
+    });
     const scrolled = () => {
-      hovered = null;
       bend();
       motion.aim();
-      wake();
     };
     column.addEventListener("scroll", scrolled, { passive: true });
-    const onMove = (e) => {
-      if (`${e.screenX},${e.screenY}` === pointerAt || e.pointerType === "touch") return;
-      const over = e.target.closest(AIMS);
-      if (over && stage.contains(over)) hovered = over;
-      laneY = null;
-      back = null;
-      wake();
-    };
-    stage.addEventListener("pointermove", onMove);
+    // A panel in the frame scrolls too, and scroll events don't bubble.
+    const slid = () => motion.aim();
+    frame.addEventListener("scroll", slid, { capture: true, passive: true });
     motion = new MenuMotion({ stage, frame, far, captions, fx, ring, still: reduced });
     motion.layout(fitted(), zoom(), width());
     bring(false);
@@ -366,20 +345,19 @@ export function Home(props) {
     let last = null;
     follow = (now) => {
       raf = 0;
-      const t = target();
+      const t = focus.target();
       if (scene()) setViewing(null);
       else {
         if (t.classList.contains("tile")) setViewing(Number(t.dataset.tile));
         else if (t !== frame) setViewing(null);
-        if (t.classList.contains("card") && t === hovered) select(Number(t.dataset.mode));
+        if (t.classList.contains("card") && t === focus.over) select(Number(t.dataset.mode));
       }
-      const settled = motion.frameAt(last === null ? 1 / 60 : Math.min(0.05, Math.max(0, (now - last) / 1000)), t, t === frame ? laneY : null);
+      const settled = motion.frameAt(last === null ? 1 / 60 : Math.min(0.05, Math.max(0, (now - last) / 1000)), t, t === frame ? focus.lane : null);
       last = settled ? null : now;
-      if (!settled) wake();
+      if (settled) focus.settled();
+      else wake();
     };
     wake();
-    document.addEventListener("focusin", wake);
-    document.addEventListener("focusout", wake);
     const fit = () => {
       setFitted(wide());
       setZoom(scale());
@@ -388,70 +366,17 @@ export function Home(props) {
     addEventListener("resize", fit);
     const fitRaf = requestAnimationFrame(fit);
 
-    const nav = (dir) => {
-      const cards = [...column.querySelectorAll(".card")];
-      const sel = Math.max(0, cards.findIndex((c) => c.classList.contains("on")));
-      const at = document.activeElement;
-      const within = at !== frame && frame.contains(at);
-      const cur = seen(hovered) || (within ? at : focused()) || cards[sel] || frame;
-      hovered = null;
-      wake();
-      const onCard = cur.classList.contains("card");
-      if (onCard && dir[0] === 0) {
-        cards[(sel + (dir[1] > 0 ? 1 : cards.length - 1)) % cards.length].focus({ preventScroll: true });
-        return;
-      }
-      // Left and right change a setting. Tab leads away from it, and so do they where there is nothing to change.
-      if (onCard && scene() && adjust(dir[0])) return;
-      const c = cur.getBoundingClientRect();
-      const cx = c.left + c.width / 2;
-      const lane = cur === frame && dir[0] !== 0 && laneY !== null;
-      const cy = lane ? laneY : c.top + c.height / 2;
-      const gap = (lo, hi, v) => (v < lo ? lo - v : v > hi ? v - hi : 0);
-      let best = null;
-      let bestScore = Infinity;
-      for (const n of [...cards, ...(frame.contains(cur) ? [] : [frame]), ...(within ? inside() : []), ...tiles, ...root.querySelectorAll(".under button, .notice, .back")]) {
-        if (n === cur || (n.tabIndex < 0 && n !== frame) || !n.getClientRects().length || (n.parentElement === column && !seen(n))) continue;
-        const r = n.getBoundingClientRect();
-        const ahead = dir[0] > 0 ? r.left + r.width / 2 - c.right : dir[0] < 0 ? c.left - (r.left + r.width / 2) : dir[1] > 0 ? r.top + r.height / 2 - c.bottom : c.top - (r.top + r.height / 2);
-        if (ahead <= 0) continue;
-        const along = dir[0] ? gap(r.left, r.right, cx) : gap(r.top, r.bottom, cy);
-        const perp = dir[0] ? gap(r.top, r.bottom, cy) : gap(r.left, r.right, cx);
-        const score = along + 2.5 * perp;
-        if (score < bestScore) { bestScore = score; best = n; }
-      }
-      if (best?.classList.contains("card") && !onCard && !lane) best = cards[sel];
-      if (best === frame && scene() && enter()) return;
-      const next = best === frame && dir[0] !== 0 ? (back && back.from === cur ? back.lane : cy) : null;
-      back = cur === frame && lane && best ? { from: best, lane: laneY } : null;
-      laneY = next;
-      best?.focus({ preventScroll: true });
-    };
     app.consoleApi = {
       select: (i) => !scene() && column.children[i].focus(),
-      nav,
-      keys: (e) => {
+      move: (dir) => focus.move(dir),
+      press: () => focus.press(),
+      leave: () => focus.leave(),
+      keydown: (e) => {
+        if (focus.keydown(e)) return true;
         if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return false;
-        const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code];
-        if (dir) { nav(dir); return true; }
-        if (e.code === "Enter" && hovered?.isConnected && hovered !== document.activeElement) { hovered.click(); return true; }
-        if (e.code === "Tab") { hovered = null; wake(); }
-        if (scene()) {
-          const at = document.activeElement;
-          if ((e.code === "Enter" || e.code === "Space") && !stage.contains(at)) { press(); return true; }
-          // Digits type a setting's exact value: the key goes on to the field.
-          if (/^[\d.]$/.test(e.key) && item()?.control.type === "step" && !frame.contains(at)) {
-            const field = under.querySelector("input[type=text]");
-            field?.focus();
-            field?.select();
-          }
-          return false;
-        }
-        if (e.code === "Enter" && !(document.activeElement?.tagName === "BUTTON" && !document.activeElement.classList.contains("card"))) {
-          app.start(selected());
-          return true;
-        }
-        if (e.code === "KeyL") { go("lan"); return true; }
+        if (!scene() && e.code === "KeyL") { go("lan"); return true; }
+        // Digits type a setting's exact value: the key goes on to the field.
+        if (/^[\d.]$/.test(e.key) && item()?.control.type === "step" && !frame.contains(document.activeElement)) under.querySelector("input[type=text]").focus();
         return false;
       },
     };
@@ -459,9 +384,9 @@ export function Home(props) {
       follow = null;
       cancelAnimationFrame(raf);
       cancelAnimationFrame(fitRaf);
-      document.removeEventListener("focusin", wake);
-      document.removeEventListener("focusout", wake);
+      focus.stop();
       column.removeEventListener("scroll", scrolled);
+      frame.removeEventListener("scroll", slid, { capture: true });
       removeEventListener("resize", fit);
       showcase?.stop();
       app.consoleApi = null;
@@ -482,7 +407,7 @@ export function Home(props) {
           <For each={PLUSES}>{([x, y]) => <i class="plus" style={`left:${x}%;top:${y}%`} />}</For>
           <i class="sweep s1" /><i class="sweep s2" />
         </div>
-        <header class="topl" data-z="0.6">
+        <header class="topl" data-zone="top" data-z="0.6">
           <div class="brand">
             <span class="logo"><i /><i /><i /><i /></span>
             <b>RICELTRIS</b>
@@ -495,7 +420,7 @@ export function Home(props) {
             <button title="Search" onClick={() => app.openSearch()}><Icon name="search" /></button>
           </nav>
         </header>
-        <div class="pills" data-z="0.6">
+        <div class="pills" data-zone="top" data-z="0.6">
           <Show when={scene()} fallback={
             <>
               <span class="pill"><small>Last</small><b>{record().last || "—"}</b></span>
@@ -508,21 +433,21 @@ export function Home(props) {
           </Show>
         </div>
         <Show when={resumable()} fallback={
-          <button class="notice" data-z="0.6" onClick={() => open("lan")}><span class="ntag">LAN</span><b>Play a friend</b><span>One room code, no server</span></button>
+          <button class="notice" data-zone="top" data-z="0.6" onClick={() => open("lan")}><span class="ntag">LAN</span><b>Play a friend</b><span>One room code, no server</span></button>
         }>
-          <button class="notice live" data-z="0.6" onClick={() => app.resume()}><span class="ntag">In progress</span><b>Resume</b><span>{resumable()}</span></button>
+          <button class="notice live" data-zone="top" data-z="0.6" onClick={() => app.resume()}><span class="ntag">In progress</span><b>Resume</b><span>{resumable()}</span></button>
         </Show>
         <div class="cables" aria-hidden="true" data-z="1" data-hug="left">
           <Show when={!scene()}>
             <For each={MODES}>{(m, i) => <i class={{ cable: true, on: selected() === i() }} style={{ "--i": i() }} />}</For>
           </Show>
         </div>
-        <nav class={{ cards: true, reel: !!scene(), long: long(), tall: items().some((it) => it.stats) }} data-z="1" data-hug="left" ref={column}>
+        <nav data-zone="list" class={{ cards: true, reel: !!scene(), long: long(), tall: items().some((it) => it.stats) }} data-z="1" data-hug="left" ref={column}>
           <Show when={scene()} keyed fallback={
             <For each={MODES}>
               {(m, i) => (
                 <button
-                  class={{ card: true, on: selected() === i() }} style={{ "--i": i() }} data-mode={i()}
+                  class={{ card: true, on: selected() === i() }} style={{ "--i": i() }} data-mode={i()} tabindex={selected() === i() ? 0 : -1}
                   onClick={() => (selected() === i() ? app.start(i()) : select(i()))}
                   onFocus={() => select(i())}
                 >
@@ -540,12 +465,12 @@ export function Home(props) {
                   let was = false;
                   return (
                     <button
-                      class={{ card: true, item: true, on: item()?.id === it().id }} style={{ "--i": Math.min(i(), 9) }} data-find={read(it().find)}
+                      class={{ card: true, item: true, on: item()?.id === it().id }} style={{ "--i": Math.min(i(), 9) }} data-find={read(it().find)} tabindex={item()?.id === it().id ? 0 : -1}
                       onPointerDown={() => { was = item()?.id === it().id; }}
                       onClick={(e) => {
                         const again = was || e.detail === 0;
                         was = false;
-                        if (item()?.id === it().id && again) (e.detail === 0 ? press : work)(it());
+                        if (item()?.id === it().id && again) work(e.detail === 0);
                         else pick(it().id);
                       }}
                       onFocus={() => pick(it().id)}
@@ -563,9 +488,8 @@ export function Home(props) {
             )}
           </Show>
         </nav>
-        <div class="frame" data-z="0.3" data-hug="frame" role={scene() ? "group" : "button"} tabindex={scene() ? -1 : 0} aria-label={scene() ? title() : "start the selected mode"} ref={frame}
-          onClick={activate}
-          onKeyDown={(e) => { if (e.target === frame && (e.key === "Enter" || e.key === " ")) { activate(); e.preventDefault(); e.stopPropagation(); } }}>
+        <div class="frame" data-zone="centre" data-z="0.3" data-hug="frame" role={pressable() ? "button" : "group"} tabindex={pressable() ? 0 : -1} aria-label={!scene() ? "start the selected mode" : pressable() ? `${head()}: ${prompt()}` : title()} ref={frame}
+          onClick={activate}>
           <i class="corner tl" /><i class="corner tr" /><i class="corner bl" /><i class="corner br" />
           <i class="mark ml" /><i class="mark mr" />
           <div class="well">
@@ -632,22 +556,22 @@ export function Home(props) {
               <div class="fplay" hidden={!prompt()}><i />{prompt()}</div>
             </div>
             <Show when={scene()?.panel?.() ? scene() : null} keyed>
-              {(sc) => <div class="panel"><sc.View item={item()} /></div>}
+              {(sc) => <div class="panel" data-scrolls=""><sc.View item={item()} /></div>}
             </Show>
             <canvas class="fx" aria-hidden="true" ref={fx} />
           </div>
         </div>
-        <div class={["under", item()?.control.type]} data-z="-0.5" data-hug="under" ref={under}>
+        <div class={["under", item()?.control.type]} data-zone="bar" data-z="-0.5" data-hug="under" ref={under}>
           <Show when={scene()} fallback={
             <>
               <button class="go" onClick={() => app.start(selected())}><Icon name={mode().icon} /><span>Start</span><kbd>Enter</kbd></button>
               <button class="go" onClick={() => open("lan")}><Icon name="lan" /><span>LAN Room</span><kbd>L</kbd></button>
             </>
           }>
-            <Show when={item() && `${scene().key} ${item().id} ${item().control.type}`} keyed>{(_) => <Control item={untrack(item)} />}</Show>
+            <Show when={item() && `${scene().key} ${item().id} ${item().control.type}`} keyed>{(_) => <Control item={untrack(item)} enter={enterAct} done={ui.toList} />}</Show>
           </Show>
         </div>
-        <div class="tiles" data-z="1" data-hug="right">
+        <div class="tiles" data-zone="tiles" data-z="1" data-hug="right">
           <For each={TILES}>
             {([label, ic, key], i) => (
               <button ref={(el) => (tiles[i()] = el)} class={{ tile: true, on: scene()?.key === key }} style={{ "--r": i() >> 1, "--c": i() & 1 }} data-tile={i()} onClick={() => open(key)}>
@@ -657,7 +581,7 @@ export function Home(props) {
             )}
           </For>
         </div>
-        <footer class="badge" data-z="0.6" data-find="name">
+        <footer class="badge" data-zone="player" data-z="0.6" data-find="name">
           <div class="avatar"><canvas width="64" height="64" ref={avatar} /></div>
           <div class="who">
             <label>Player</label>

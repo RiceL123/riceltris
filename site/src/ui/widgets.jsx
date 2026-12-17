@@ -101,7 +101,7 @@ export function Stepper(props) {
   let typed = null;
   return (
     <span
-      class="stepper"
+      class="stepper" data-group=""
       onKeyDown={(e) => {
         if (e.target === field) return;
         if (e.key === "ArrowLeft" || e.key === "ArrowDown") { nudge(-1); e.preventDefault(); }
@@ -140,8 +140,8 @@ export function Stepper(props) {
         }}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === "Enter") e.currentTarget.blur();
-          if (e.key === "Escape") { typed = null; e.currentTarget.blur(); }
+          if (e.key === "Escape") typed = null;
+          if (e.key === "Enter" || e.key === "Escape") { e.currentTarget.blur(); props.done?.(); }
           if (e.key === "ArrowUp" || e.key === "ArrowDown") {
             e.preventDefault();
             const n = typed === null ? null : parse(typed);

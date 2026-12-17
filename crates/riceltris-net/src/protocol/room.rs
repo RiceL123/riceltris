@@ -6,7 +6,7 @@ use riceltris_core::{ActionEvent, Config, Game, GameAction, GameEvent, GameState
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Bracket, GAME_VERSION, Handling, Ledger, MAX_PLAYERS, Message, Mirror, PROTOCOL_VERSION, Passthrough, RoomSettings, Rules,
+    Bracket, GAME_VERSION, Handling, Ledger, MAX_PLAYERS, Message, Mirror, PROTOCOL_VERSION, Passthrough, RULES_REVISION, RoomSettings, Rules,
     clean_chat, clean_name, op_line, splitmix,
 };
 
@@ -124,13 +124,14 @@ pub enum RoomEvent {
 
 struct Link {
     player: Option<PlayerId>,
+    rules: u32,
     quiet_ms: f64,
     chat_tokens: f64,
 }
 
 impl Link {
     fn new() -> Self {
-        Self { player: None, quiet_ms: 0.0, chat_tokens: CHAT_BURST }
+        Self { player: None, rules: 0, quiet_ms: 0.0, chat_tokens: CHAT_BURST }
     }
 }
 
@@ -207,7 +208,7 @@ impl Room {
             info: RoomInfo {
                 mode: Mode::FreeForAll,
                 passthrough: Passthrough::Full,
-                settings: RoomSettings { randomizer: config.randomizer.id().into(), ..RoomSettings::default() },
+                settings: RoomSettings::of(config),
                 phase: RoomPhase::Lobby,
                 round: 0,
                 players: Vec::new(),
@@ -242,7 +243,7 @@ impl Room {
     }
 
     fn hello(&self) -> Message {
-        Message::Hello { protocol: PROTOCOL_VERSION, game: GAME_VERSION.into(), name: self.name.clone() }
+        Message::Hello { protocol: PROTOCOL_VERSION, game: GAME_VERSION.into(), name: self.name.clone(), rules: RULES_REVISION }
     }
 
     pub fn is_host(&self) -> bool {
@@ -491,9 +492,13 @@ impl Room {
         if settings == self.info.settings {
             return Ok(());
         }
-        let summary = settings.summary();
+        let needs = settings.revision();
+        if let Some(p) = self.links.values().filter(|l| l.rules < needs).find_map(|l| l.player) {
+            return Err(format!("{} has an older riceltris that can't play without hold, with fewer previews or with instant gravity", self.player_name(p)));
+        }
+        let changes = settings.changes(&self.info.settings);
         self.info.settings = settings;
-        self.rules_changed(summary);
+        self.rules_changed(changes);
         Ok(())
     }
 
@@ -792,7 +797,7 @@ impl Room {
         };
         let Some(p) = player else {
             return match msg {
-                Message::Hello { protocol, game, name } => self.admit(link, protocol, game, name),
+                Message::Hello { protocol, game, name, rules } => self.admit(link, protocol, game, name, rules),
                 Message::Ping => {}
                 Message::Bye { .. } => {
                     self.links.remove(&link);
@@ -847,13 +852,15 @@ impl Room {
         }
     }
 
-    fn admit(&mut self, link: LinkId, protocol: u32, game: String, name: String) {
+    fn admit(&mut self, link: LinkId, protocol: u32, game: String, name: String, rules: u32) {
         let refuse = if protocol != PROTOCOL_VERSION {
             Some(format!(
                 "the room speaks multiplayer protocol v{PROTOCOL_VERSION}, the player speaks v{protocol}; everyone needs the same riceltris version ({GAME_VERSION})"
             ))
         } else if game != GAME_VERSION {
             Some(format!("the room runs riceltris {GAME_VERSION}, the player runs {game}; everyone needs the same version"))
+        } else if rules < self.info.settings.revision() {
+            Some("this room's rules for hold, previews or gravity need the newest riceltris".into())
         } else if self.connected().len() >= MAX_PLAYERS {
             Some(format!("the room is full ({MAX_PLAYERS} players)"))
         } else {
@@ -892,6 +899,7 @@ impl Room {
         });
         if let Some(l) = self.links.get_mut(&link) {
             l.player = Some(id);
+            l.rules = rules;
         }
         self.send(link, &Message::Welcome { you: id });
         let room = self.info.clone();

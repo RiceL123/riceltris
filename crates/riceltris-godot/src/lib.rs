@@ -4,13 +4,14 @@ use riceltris_bot::{BotConfig, BotPlayer};
 use riceltris_core::fx::{self, Fx};
 use riceltris_core::replay::{Playback, Replay};
 use riceltris_core::{
-    ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, GarbageStyle, PieceKind, Randomizer,
-    SoundEvent, Spin, maps,
+    ActionEvent, Config, Game, GameAction, GameEvent, GameMode, GameState, GarbageStyle, MAX_PREVIEWS, PieceKind,
+    Randomizer, SoundEvent, Spin, maps,
 };
 use riceltris_net::code;
-use riceltris_net::protocol::{ATTACK_PERCENT_STEPS, Match, Outcome, Passthrough, Phase, RoomSettings};
+use riceltris_net::protocol::{
+    ATTACK_PERCENT_STEPS, GRAVITY_STEPS, Match, Outcome, Passthrough, Phase, RoomSettings, gravity_about, gravity_name,
+};
 
-const PREVIEW_PIECES: usize = 5;
 const INSTANT_SDF: f64 = 10_000.0;
 const INPUT_LIT_MS: f64 = 120.0;
 
@@ -589,7 +590,7 @@ impl RiceltrisGame {
     fn get_stats(&self) -> VarDictionary {
         let g = self.me();
         let s = g.stats();
-        let preview: Vec<u8> = g.preview(PREVIEW_PIECES).iter().map(|&k| k as u8).collect();
+        let preview: Vec<u8> = g.preview(MAX_PREVIEWS as usize).iter().map(|&k| k as u8).collect();
         let (done, goal) = g.progress().map_or((s.lines as i64, 0), |(d, t)| (d as i64, t as i64));
         let mut inputs = PackedStringArray::new();
         for a in GameAction::ALL.iter().filter(|&&a| g.input_lit(a, INPUT_LIT_MS)) {
@@ -624,6 +625,7 @@ impl RiceltrisGame {
             "pending" => g.pending_garbage() as i64,
             "hold" => g.held_piece().map_or(0, |k| k as i64),
             "hold_used" => g.hold_used(),
+            "can_hold" => g.config().hold,
             "next" => &PackedByteArray::from(preview.as_slice()),
         }
     }
@@ -790,12 +792,13 @@ impl RiceltrisGame {
         let Some(g) = self.opp() else { return VarDictionary::new() };
         let bot = self.bot.as_ref().filter(|_| self.replay.is_none() && self.online().is_none());
         let s = g.stats();
-        let preview: Vec<u8> = g.preview(PREVIEW_PIECES).iter().map(|&k| k as u8).collect();
+        let preview: Vec<u8> = g.preview(MAX_PREVIEWS as usize).iter().map(|&k| k as u8).collect();
         vdict! {
             "state" => state_name(g.state()),
             "danger" => g.state() == GameState::Playing && g.placing_tops_out(),
             "hold" => g.held_piece().map_or(0, |k| k as i64),
             "hold_used" => g.hold_used(),
+            "can_hold" => g.config().hold,
             "next" => &PackedByteArray::from(preview.as_slice()),
             "apm" => s.apm(),
             "pps" => s.pps(),
@@ -1223,7 +1226,8 @@ impl RiceltrisGame {
         }
     }
 
-    /// {"bags": [{id, name}], "garbage": [{id, name, about}], "damage": [percent], "maps": [{name, text}]}
+    /// {"bags": [{id, name}], "garbage": [{id, name, about}], "damage": [percent],
+    /// "gravity": [{ms, name, about}], "previews": [count], "maps": [{name, text}]}
     #[func]
     fn net_room_options() -> VarDictionary {
         let bags: VarArray =
@@ -1240,12 +1244,25 @@ impl RiceltrisGame {
                 vdict! { "name" => *name, "text" => text.as_str() }.to_variant()
             })
             .collect();
-        vdict! { "bags" => &bags, "garbage" => &garbage, "damage" => &damage, "maps" => &presets }
+        let gravity: VarArray = GRAVITY_STEPS
+            .iter()
+            .map(|&ms| vdict! { "ms" => ms as i64, "name" => gravity_name(ms).as_str(), "about" => gravity_about(ms) }.to_variant())
+            .collect();
+        let previews: VarArray = (0..=MAX_PREVIEWS as i64).map(|n| n.to_variant()).collect();
+        vdict! {
+            "bags" => &bags,
+            "garbage" => &garbage,
+            "damage" => &damage,
+            "gravity" => &gravity,
+            "previews" => &previews,
+            "maps" => &presets,
+        }
     }
 
-    /// The room's piece bag, damage, garbage style and map: the live room's when connected, otherwise the rules the
+    /// The room's rules: the live room's when connected, otherwise the rules the
     /// next hosted room starts with.
-    /// {"randomizer", "attack_percent", "garbage", "map", "map_name", "summary", "editable", "live"}
+    /// {"randomizer", "attack_percent", "garbage", "map", "gravity_ms", "previews", "hold", "map_name", "gravity_name",
+    /// "gravity_about", "summary", "editable", "live"}
     #[func]
     fn net_rules(&self) -> VarDictionary {
         let (s, editable, live) = match &self.net {
@@ -1257,6 +1274,11 @@ impl RiceltrisGame {
             "attack_percent" => s.attack_percent as i64,
             "garbage" => s.garbage.as_str(),
             "map" => s.map.as_str(),
+            "gravity_ms" => s.gravity_ms as i64,
+            "previews" => s.previews as i64,
+            "hold" => s.hold,
+            "gravity_name" => gravity_name(s.gravity_ms).as_str(),
+            "gravity_about" => gravity_about(s.gravity_ms),
             "map_name" => s.map_name().as_str(),
             "summary" => s.summary().as_str(),
             "editable" => editable,
@@ -1264,16 +1286,20 @@ impl RiceltrisGame {
         }
     }
 
-    /// Changes the room rules; a connected room only takes them from the host, from the next round.
-    /// Returns an error or "".
+    /// Changes the rules named in `change`, with the keys of net_rules(), and keeps the rest; a connected room only
+    /// takes them from the host, from the next round. Returns an error or "".
     #[func]
-    fn net_set_rules(&mut self, randomizer: GString, attack_percent: i32, garbage: GString, map: GString) -> GString {
-        let s = RoomSettings {
-            randomizer: randomizer.to_string(),
-            attack_percent: u32::try_from(attack_percent).unwrap_or(0),
-            garbage: garbage.to_string(),
-            map: map.to_string(),
-        };
+    fn net_set_rules(&mut self, change: VarDictionary) -> GString {
+        let mut s = self.net.as_ref().map_or_else(|| self.pending_rules(), |net| net.m.settings().clone());
+        let text = |key: &str, old: String| change.get(key).and_then(|v| v.try_to::<GString>().ok()).map_or(old, |v| v.to_string());
+        let number = |key: &str, old: u32| change.get(key).and_then(|v| v.try_to::<i64>().ok()).map_or(old, |v| v.clamp(0, u32::MAX as i64) as u32);
+        s.randomizer = text("randomizer", s.randomizer);
+        s.garbage = text("garbage", s.garbage);
+        s.map = text("map", s.map);
+        s.attack_percent = number("attack_percent", s.attack_percent);
+        s.gravity_ms = number("gravity_ms", s.gravity_ms);
+        s.previews = number("previews", s.previews);
+        s.hold = change.get("hold").and_then(|v| v.try_to::<bool>().ok()).unwrap_or(s.hold);
         let result = match &mut self.net {
             Some(net) => net.m.set_settings(s.clone()).map(|()| net.m.settings().clone()),
             None => s.validated(),

@@ -70,12 +70,12 @@ export function Stage(props) {
       <div id="touch" hidden={!touchOn() || settings.touch !== "buttons"}>
         <For each={TOUCH_LAYOUT}>
           {([action, glyph]) => (
-            <button class={{ held: !!held[action] }} style={{ color: ACTION_COLORS[action] }} ref={(el) => app.touchButtons.set(action, el)}>{glyph}</button>
+            <button class={{ held: !!held[action], gone: action === "hold" && !hud.hold }} style={{ color: ACTION_COLORS[action] }} ref={(el) => app.touchButtons.set(action, el)}>{glyph}</button>
           )}
         </For>
       </div>
       <div id="gesture-hint" hidden={!touchHint() || settings.touch === "buttons"} aria-hidden="true">
-        <For each={GESTURES}>{([glyph, how, what]) => <p><i>{glyph}</i><span>{how}</span><b>{what}</b></p>}</For>
+        <For each={GESTURES.filter(([, , what]) => hud.hold || what !== "hold")}>{([glyph, how, what]) => <p><i>{glyph}</i><span>{how}</span><b>{what}</b></p>}</For>
       </div>
       <div id="stage-bar">
         <button id="paint-button" hidden={!touchOn() || !hud.paint} class={{ "chip-btn": true, on: painting() }} onClick={() => setPainting(!painting())}><span>Paint</span></button>

@@ -151,7 +151,7 @@ export function TryBoard(props) {
   };
 
   return (
-    <div class={{ try: true, bot: bot(), trying: ui.trying() }}>
+    <div class={{ try: true, bot: bot(), trying: ui.trying() }} data-group="centre">
       <canvas
         ref={(el) => {
           canvas = el;
