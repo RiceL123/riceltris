@@ -1,14 +1,15 @@
 import { createSignal, For, onSettled, Show } from "solid-js";
-import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, SDF_STEPS, files, resetKeys } from "../store.js";
+import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, SDF_STEPS, SHORTCUT_LABELS, SHORTCUT_ORDER, files, resetKeys } from "../store.js";
 import { ACTION_COLORS } from "../game.js";
 import { drawBlock, drawPiece } from "../blocks.js";
 import { ACTION_GLYPHS, keyboardSVG, padSVG } from "../devices.js";
 import { RANDOMIZERS } from "../modes.js";
+import { chordParts } from "../shortcuts.js";
 import { settings, capturing, setCapturing } from "../state.js";
 import { Box, Btn, Row, Seg, Stepper, keyLabel, PAD_LABEL } from "./widgets.jsx";
 
 const NODE_LADDER = [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000];
-const BOT_PARAMS = [
+export const BOT_PARAMS = [
   ["node_limit", "Search limit", 0, 1000000, 1000, "nodes per move"],
   ["exploration", "Exploration", 0, 5, 0.05, "search breadth"],
   ["holes", "Holes", -20, 20, 0.1, "penalty"],
@@ -26,17 +27,17 @@ export function Handling(props) {
   return (
     <>
       <Box title="Handling">
-        <Row label="DAS" hint="delay before auto-shift">
+        <Row label="DAS" find="das" hint="delay before auto-shift">
           <Stepper label="DAS" value={settings.das} lo={0} hi={500} max={5000} fmt={(v) => `${v} ms`} onChange={(v) => app.set("das", v)} />
         </Row>
-        <Row label="ARR" hint="time per column while shifting">
+        <Row label="ARR" find="arr" hint="time per column while shifting">
           <Stepper label="ARR" value={settings.arr} lo={0} hi={100} max={5000} words={{ instant: 0, inf: 0 }} fmt={(v) => (v ? `${v} ms` : "instant")} onChange={(v) => app.set("arr", v)} />
         </Row>
-        <Row label="SDF" hint="soft drop speed">
+        <Row label="SDF" find="sdf" hint="soft drop speed">
           <Stepper label="SDF" value={settings.sdf} ladder={SDF_STEPS} min={1} max={SDF_INSTANT} words={{ instant: SDF_INSTANT, inf: SDF_INSTANT, "∞": SDF_INSTANT }} fmt={(v) => (v >= SDF_INSTANT ? "instant" : `${v}×`)} onChange={(v) => app.set("sdf", v)} />
         </Row>
       </Box>
-      <Box title="Piece order">
+      <Box title="Piece order" find="order">
         <Seg labels={RANDOMIZERS} current={settings.randomizer} onPick={(i) => app.set("randomizer", i)} />
         <p class="muted" style="margin:10px 0 0;font-size:13px">Applies from the next game.</p>
       </Box>
@@ -47,7 +48,7 @@ export function Handling(props) {
 export function Controls(props) {
   const app = props.app;
   const [hover, setHover] = createSignal(null);
-  const focus = () => capturing()?.action ?? hover();
+  const focus = () => (capturing()?.kind === "chord" ? null : capturing()?.action) ?? hover();
   const capture = (kind, a) => {
     setCapturing({ kind, action: a });
     app.input.capture = {
@@ -57,6 +58,13 @@ export function Controls(props) {
         setCapturing(null);
         if (!name) return;
         app.update((s) => {
+          // A key does one thing: whatever had it before gives it up.
+          for (const id of SHORTCUT_ORDER) if (s.shortcuts[id] === name) s.shortcuts[id] = "";
+          if (kind === "chord") {
+            for (const list of Object.values(s.keys)) if (list.includes(name)) list.splice(list.indexOf(name), 1);
+            s.shortcuts[a] = name;
+            return;
+          }
           const map = kind === "key" ? s.keys : s.pad;
           for (const other of ACTION_ORDER) {
             const list = map[other];
@@ -95,7 +103,7 @@ export function Controls(props) {
         </tr>
         <For each={ACTION_ORDER}>
           {(a) => (
-            <tr title={ACTION_LABELS[a]} onMouseEnter={() => setHover(a)} onMouseLeave={() => setHover(null)}>
+            <tr title={ACTION_LABELS[a]} data-find={`bind-${a}`} onMouseEnter={() => setHover(a)} onMouseLeave={() => setHover(null)}>
               <td style="white-space:nowrap">
                 <span class="icon" style={{ background: ACTION_COLORS[a] }}>{ACTION_GLYPHS[a]}</span>
                 {props.compact ? null : ACTION_LABELS[a]}
@@ -121,10 +129,23 @@ export function Controls(props) {
       </tbody>
     </table>
   );
-  const reset = <Btn kind="small" onClick={() => app.update((s) => resetKeys(s))}>Reset to defaults</Btn>;
+  const reset = <span data-find="reset"><Btn kind="small" onClick={() => app.update((s) => resetKeys(s))}>Reset to defaults</Btn></span>;
+  const shortcuts = (
+    <Box title="Shortcuts">
+      <For each={SHORTCUT_ORDER}>
+        {(id) => (
+          <Row label={SHORTCUT_LABELS[id]} find={`shortcut-${id}`} hint={{ search: "jump to a page or a setting, from anywhere", settings: "open and close the panel beside the board" }[id]}>
+            <button class={{ bind: true, listening: listening("chord", id) }} title="Click, then press the keys together" onClick={() => capture("chord", id)}>
+              {listening("chord", id) ? "press keys…" : caps(chordParts(settings.shortcuts[id], keyLabel), (k) => k)}
+            </button>
+          </Row>
+        )}
+      </For>
+    </Box>
+  );
   const hud = (
     <Box title="Input display">
-      <Row label="Show" hint="the buttons you press, beside the board in solo play and replays">
+      <Row label="Show" find="hud" hint="the buttons you press, beside the board in solo play and replays">
         <Seg labels={["Off", "On"]} current={settings.input_hud ? 1 : 0} onPick={(i) => app.set("input_hud", i === 1)} />
       </Row>
     </Box>
@@ -133,6 +154,7 @@ export function Controls(props) {
     return (
       <>
         {hud}
+        {shortcuts}
         <Box title="Bindings">{table}<div class="bar">{reset}</div></Box>
         <Box title="Keyboard">{kb}</Box>
         <Box title="Controller">{pad}</Box>
@@ -143,6 +165,7 @@ export function Controls(props) {
   return (
     <>
       {hud}
+      {shortcuts}
       <Box title="Keyboard">{kb}</Box>
       <Box title="Controller">{pad}</Box>
       {legend}
@@ -164,20 +187,20 @@ export function ColdClear(props) {
   return (
     <>
       <Box title="Pace">
-        <Row label="Pace" hint="turn-based: one piece for each of yours">
+        <Row label="Pace" find="pace" hint="turn-based: one piece for each of yours">
           <Seg labels={["Turn-based", "Real-time"]} current={settings.bot_turn_based ? 0 : 1} onPick={(i) => app.set("bot_turn_based", i === 0)} />
         </Row>
-        <Row label="Speed" hint="when real-time">
+        <Row label="Speed" find="speed" hint="when real-time">
           <Stepper label="Speed" value={settings.bot_pps} lo={0.2} hi={10} max={100} step={0.1} fmt={(v) => `${v.toFixed(1)} pps`} onChange={(v) => app.set("bot_pps", v)} />
         </Row>
-        <Row label="Think" hint="pause before each move">
+        <Row label="Think" find="think" hint="pause before each move">
           <Stepper label="Think" value={settings.bot_think} lo={0} hi={5000} max={60000} step={50} fmt={(v) => `${v} ms`} onChange={(v) => app.set("bot_think", v)} />
         </Row>
       </Box>
       <Box title="Engine weights">
         <For each={BOT_PARAMS}>
           {([key, label, lo, hi, step, hint]) => (
-            <Row label={label} hint={hint}>
+            <Row label={label} hint={hint} find={`bot-${key}`}>
               <Stepper
                 label={label} value={params()[key]} lo={lo} hi={hi} step={step} min={lo < 0 ? -1000 : 0} max={key === "node_limit" ? 1000000 : 1000} words={key === "node_limit" ? { max: 0, "1m (max)": 0 } : undefined} ladder={key === "node_limit" ? NODE_LADDER : null} fmt={fmtFor(key, step)}
                 onChange={(v) => {
@@ -209,15 +232,15 @@ export function Sound(props) {
   let packInput;
   return (
     <Box title="Sound">
-      <Row label="Volume">
+      <Row label="Volume" find="volume">
         <Stepper label="Volume" value={settings.volume} lo={0} hi={100} max={100} step={5} words={{ muted: 0, mute: 0 }} fmt={(v) => (v ? `${v}%` : "muted")}
           onChange={(v) => { app.set("volume", v); app.audio.unlock(); app.audio.setVolume(v); app.audio.play("rotate"); }} />
       </Row>
-      <Row label="Voice" hint="built-in synthesized sounds">
+      <Row label="Voice" find="voice" hint="built-in synthesized sounds">
         <Seg labels={voices} current={voices.indexOf(settings.voice)}
           onPick={(i) => { app.set("voice", voices[i]); app.audio.setVoice(); app.audio.unlock(); app.audio.play("line_clear", 4); }} />
       </Row>
-      <Row label="Pack" hint="files named like TETR.IO PLUS packs: harddrop.ogg, clearquad.wav…">
+      <Row label="Pack" find="pack" hint="files named like TETR.IO PLUS packs: harddrop.ogg, clearquad.wav…">
         <span>
           <Show when={packs()}>
             <Seg labels={["None", ...packs()]} current={packs().indexOf(settings.pack) + 1}
@@ -284,14 +307,14 @@ export function Skins(props) {
   return (
     <>
     <Box title="Effects">
-      <Row label="Board shake" hint="on clears, spins and incoming garbage">
+      <Row label="Board shake" find="shake" hint="on clears, spins and incoming garbage">
         <Seg labels={["Off", "On"]} current={settings.shake ? 1 : 0} onPick={(i) => app.set("shake", i === 1)} />
       </Row>
-      <Row label="Clear effects" hint="pixel bursts on clears and spins">
+      <Row label="Clear effects" find="effects" hint="pixel bursts on clears and spins">
         <Seg labels={["Off", "On"]} current={settings.effects ? 1 : 0} onPick={(i) => app.set("effects", i === 1)} />
       </Row>
     </Box>
-    <Box title="Skin">
+    <Box title="Skin" find="skin">
       <div class="skins">
         <For each={choices()} keyed={(c) => c.id}>
           {(c) => <SkinCard app={app} choice={c()} />}

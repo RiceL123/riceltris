@@ -1,5 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { ICONS } from "../console.js";
+import { chordParts } from "../shortcuts.js";
+import { settings } from "../state.js";
 
 export function Icon(props) {
   return (
@@ -11,7 +13,7 @@ export function Icon(props) {
 
 export function Box(props) {
   return (
-    <section class={["box", props.class]}>
+    <section class={["box", props.class]} data-find={props.find}>
       <Show when={props.title}>
         <span class="title">{props.title}</span>
       </Show>
@@ -46,7 +48,7 @@ export function Seg(props) {
 
 export function Row(props) {
   return (
-    <div class="row">
+    <div class="row" data-find={props.find}>
       <label>{props.label}</label>
       {props.children}
       <span class="hint">{props.hint ?? ""}</span>
@@ -202,6 +204,12 @@ export const PAD_LABEL = {
   b12: "D↑", b13: "D↓", b14: "D←", b15: "D→", "a0-": "L←", "a0+": "L→", "a1-": "L↑", "a1+": "L↓",
   "a2-": "R←", "a2+": "R→", "a3-": "R↑", "a3+": "R↓",
 };
+
+// The keys of one shortcut, or nothing when it has none.
+export function Chord(props) {
+  const text = () => chordParts(settings.shortcuts[props.id], keyLabel).join(" ");
+  return <Show when={text()}><kbd>{text()}</kbd></Show>;
+}
 
 export function keyLabel(code) {
   if (KEY_LABEL[code]) return KEY_LABEL[code];

@@ -300,6 +300,7 @@ export function Home(props) {
             <button title="Settings" onClick={settingsTab("handling")}><Icon name="settings" /></button>
             <button title="Replays" onClick={() => go("replays")}><Icon name="replays" /></button>
             <button title="About" onClick={() => go("about")}><Icon name="about" /></button>
+            <button title="Search" onClick={() => app.openSearch()}><Icon name="search" /></button>
           </nav>
         </header>
         <div class="pills" data-z="0.6">
@@ -408,7 +409,7 @@ export function Home(props) {
             )}
           </For>
         </div>
-        <footer class="badge" data-z="0.6">
+        <footer class="badge" data-z="0.6" data-find="name">
           <div class="avatar"><canvas width="64" height="64" ref={avatar} /></div>
           <div class="who">
             <label>Player</label>

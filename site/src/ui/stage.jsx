@@ -6,6 +6,7 @@ import { route } from "../router.js";
 import { DRAWER_TABS } from "../modes.js";
 import { playing, drawerOpen, touchOn, brush, setBrush, hud, held, skin } from "../state.js";
 import { Pane } from "./pages.jsx";
+import { Chord } from "./widgets.jsx";
 import { RoomRules } from "./lan.jsx";
 
 const BRUSHES = [[8, "Garbage (8)"], [1, "I (1)"], [2, "J (2)"], [3, "L (3)"], [4, "O (4)"], [5, "S (5)"], [6, "T (6)"], [7, "Z (7)"], [0, "Erase (0 or right-click)"]];
@@ -56,7 +57,7 @@ function Drawer(props) {
         <div class="dhead">
           <b>Settings</b>
           <span class="live">{net.ui.room ? "LIVE · GAME RUNNING" : "GAME PAUSED"}</span>
-          <button class="chip-btn" onClick={() => app.closeDrawer()}><span>Close</span><kbd>Tab</kbd></button>
+          <button class="chip-btn" onClick={() => app.closeDrawer()}><span>Close</span><Chord id="settings" /></button>
         </div>
         <div class="tabs">
           <For each={tabs()}>
@@ -104,7 +105,7 @@ export function Stage(props) {
         </For>
       </div>
       <div id="stage-bar">
-        <button id="settings-button" class="chip-btn" title="Settings (Tab)" onClick={() => app.toggleDrawer()}><span>Settings</span><kbd>Tab</kbd></button>
+        <button id="settings-button" class="chip-btn" title="Settings" onClick={() => app.toggleDrawer()}><span>Settings</span><Chord id="settings" /></button>
         <button id="menu-button" class="chip-btn" title="Menu (Esc)" onClick={() => app.openMenu()}><span>Menu</span><kbd>Esc</kbd></button>
       </div>
       <Brush />

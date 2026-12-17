@@ -2,8 +2,9 @@ import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
 import { files } from "../store.js";
 import { SETTING_TABS } from "../modes.js";
 import { route, patch } from "../router.js";
-import { skin, replaysChanged, bumpReplays } from "../state.js";
-import { Box, Btn, Head, ago, download } from "./widgets.jsx";
+import { settings, skin, replaysChanged, bumpReplays } from "../state.js";
+import { chordParts } from "../shortcuts.js";
+import { Box, Btn, Head, ago, download, keyLabel } from "./widgets.jsx";
 import { Handling, Controls, ColdClear, Sound, Skins } from "./panes.jsx";
 import { Tryout } from "./tryout.jsx";
 
@@ -166,9 +167,10 @@ export function Pane(props) {
 }
 
 export function Settings(props) {
+  const key = () => chordParts(settings.shortcuts.settings, keyLabel).join("+");
   return (
     <>
-      <Head section="Configuration" title="Settings" lede="Saved in this browser. Everything except Cold Clear can also be changed mid-game with Tab." />
+      <Head section="Configuration" title="Settings" lede={`Saved in this browser. Everything except Cold Clear can also be changed mid-game${key() ? ` with ${key()}` : ""}.`} />
       <div class="tabs">
         <For each={SETTING_TABS}>
           {([label, id]) => (

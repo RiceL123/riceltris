@@ -16,6 +16,7 @@ export const ICONS = {
   replays: "M6 16a10 10 0 1 0 3-7M5 4v6h6M16 10v7l5 3",
   scoring: "M5 28V18h5v10M13 28V8h5v20M21 28V13h5v15M3 28h26",
   lan: "M13 4h6v6h-6zM4 22h6v6H4zM22 22h6v6h-6zM16 10v6M7 22v-6h18v6",
+  search: "M13 4a9 9 0 1 0 0 18a9 9 0 1 0 0-18M20 20l8 8",
   about: "M16 3l13 13-13 13L3 16zM16 13v9M16 9v1",
 };
 

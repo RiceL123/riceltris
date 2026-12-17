@@ -18,6 +18,11 @@ export const DEFAULT_KEYS = {
   hold: ["KeyC", "ShiftLeft", "ShiftRight"], restart: ["KeyR"],
 };
 
+// Work anywhere, in or out of a game; see shortcuts.js for the format.
+export const DEFAULT_SHORTCUTS = { search: "Mod+KeyK", settings: "Mod+KeyO" };
+export const SHORTCUT_ORDER = ["search", "settings"];
+export const SHORTCUT_LABELS = { search: "Search", settings: "In-game settings" };
+
 export const DEFAULT_PAD = {
   move_left: ["b14", "a0-"], move_right: ["b15", "a0+"], soft_drop: ["b13", "a1+"], hard_drop: ["b12"],
   rotate_ccw: ["b0"], rotate_cw: ["b1"], rotate_180: ["b3"], hold: ["b4", "b5"], restart: ["b8"],
@@ -26,7 +31,7 @@ export const DEFAULT_PAD = {
 const DEFAULTS = {
   mode: 4, randomizer: 0, das: 100, arr: 0, sdf: SDF_INSTANT, volume: 60, voice: "Classic", pack: "",
   skin: "Classic", name: "", passthrough: 0, address: "", bot_turn_based: true, bot_pps: 1.5, bot_think: 0,
-  bot_params: {}, keys: DEFAULT_KEYS, pad: DEFAULT_PAD, input_hud: true, shake: true, effects: true,
+  bot_params: {}, keys: DEFAULT_KEYS, pad: DEFAULT_PAD, shortcuts: DEFAULT_SHORTCUTS, input_hud: true, shake: true, effects: true,
 };
 
 export function loadSettings() {
@@ -45,6 +50,7 @@ export function loadSettings() {
   s.version = SETTINGS_VERSION;
   s.keys = { ...structuredClone(DEFAULT_KEYS), ...(saved.keys || {}) };
   s.pad = { ...structuredClone(DEFAULT_PAD), ...(saved.pad || {}) };
+  s.shortcuts = { ...DEFAULT_SHORTCUTS, ...(saved.shortcuts || {}) };
   return s;
 }
 
@@ -59,6 +65,7 @@ export function saveSettings(s) {
 export function resetKeys(s) {
   s.keys = structuredClone(DEFAULT_KEYS);
   s.pad = structuredClone(DEFAULT_PAD);
+  s.shortcuts = { ...DEFAULT_SHORTCUTS };
 }
 
 let dbPromise;

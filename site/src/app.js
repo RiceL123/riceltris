@@ -1,5 +1,7 @@
 import { flush, snapshot } from "solid-js";
-import { saveSettings, files, REPLAY_KEEP, SDF_INSTANT } from "./store.js";
+import { saveSettings, files, REPLAY_KEEP, SDF_INSTANT, SHORTCUT_ORDER } from "./store.js";
+import { chordOf, chordParts } from "./shortcuts.js";
+import { keyLabel } from "./ui/widgets.jsx";
 import { Audio } from "./audio.js";
 import { Input } from "./input.js";
 import { GameScreen } from "./game.js";
@@ -9,7 +11,7 @@ import { MODES, URL_MODES, TABS, DRAWER_TABS } from "./modes.js";
 import { go, patch, current, onPop } from "./router.js";
 import {
   settings, setSettings, skin, setSkin, setPlaying, setDrawerOpen, touchOn, setTouchOn,
-  brush, setBrush, capturing, hud, setHud, setResumable, bumpReplays, setHeld,
+  brush, setBrush, capturing, searchOpen, setSearchOpen, hud, setHud, setResumable, bumpReplays, setHeld,
 } from "./state.js";
 
 export const TOUCH_LAYOUT = [
@@ -18,6 +20,7 @@ export const TOUCH_LAYOUT = [
 ];
 
 const TEXT = ["INPUT", "TEXTAREA"];
+const FOUND_MS = 1600;
 
 export class App {
   constructor(wasm) {
@@ -35,6 +38,7 @@ export class App {
     this.fingers = new Map();
     this.drawerOpen = false;
     this.consoleApi = null;
+    this.searchApi = null;
     this.lastMenu = { page: "", query: {} };
     this.gameRoute = null;
     this.watching = null;
@@ -77,6 +81,7 @@ export class App {
   }
 
   applyRoute(r) {
+    this.closeSearch();
     const q = r.query;
     if (r.page === "play") {
       if (q.mode === "lan") {
@@ -281,6 +286,8 @@ export class App {
     this.input.releaseAll();
     this.drawerOpen = true;
     setDrawerOpen(true);
+    flush();
+    document.querySelector("#drawer .tabs .on")?.focus({ preventScroll: true });
     this.screen.dirty = true;
   }
 
@@ -300,8 +307,42 @@ export class App {
     else this.openDrawer();
   }
 
+  openSearch() {
+    if (searchOpen()) return;
+    this.input.releaseAll();
+    setSearchOpen(true);
+    this.screen.dirty = true;
+  }
+
+  closeSearch() {
+    if (!searchOpen()) return;
+    setSearchOpen(false);
+    flush();
+    this.screen.dirty = true;
+    this.last = performance.now();
+  }
+
+  // Open a page, or the in-game panel when the game is up and the panel has that tab, and point out one setting on it.
+  jump(page, query = {}, spot = "") {
+    if (this.playing && page === "settings" && DRAWER_TABS.some((t) => t[1] === query.tab)) this.openDrawer(query.tab);
+    else if (this.playing) this.openMenu(page, query);
+    else go(page, query);
+    flush();
+    const scope = document.getElementById(this.drawerOpen ? "drawer" : "page");
+    const el = spot && scope.querySelector(`[data-find="${spot}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    el.querySelector("button:not([tabindex='-1']), input")?.focus({ preventScroll: true });
+    el.classList.add("found");
+    setTimeout(() => el.classList.remove("found"), FOUND_MS);
+  }
+
+  settingsKey() {
+    return chordParts(settings.shortcuts.settings, keyLabel).join("+");
+  }
+
   paused() {
-    return this.drawerOpen && !this.net.room && !this.session.in_replay();
+    return (this.drawerOpen || searchOpen()) && !this.net.room && !this.session.in_replay();
   }
 
   toMenu() {
@@ -317,8 +358,8 @@ export class App {
     this.syncResume();
   }
 
-  openMenu(page) {
-    const target = page === undefined ? this.lastMenu : { page, query: {} };
+  openMenu(page, query = {}) {
+    const target = page === undefined ? this.lastMenu : { page, query };
     this.toMenu();
     go(target.page, target.query);
   }
@@ -455,8 +496,42 @@ export class App {
     else if (this.canResume()) this.resume();
   }
 
+  shortcutFor(e) {
+    const chord = chordOf(e);
+    const id = chord && SHORTCUT_ORDER.find((k) => settings.shortcuts[k] === chord);
+    if (!id) return null;
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (plain && TEXT.includes(e.target.tagName)) return null;
+    // While playing, keys that are all game keys belong to the game.
+    if (this.playing && !this.drawerOpen && !searchOpen() && this.input.bound(e.code)) {
+      const held = [[e.ctrlKey, "Control"], [e.metaKey, "Meta"], [e.altKey, "Alt"]].filter(([on]) => on);
+      if (held.every(([, key]) => this.input.bound(`${key}Left`) || this.input.bound(`${key}Right`))) return null;
+    }
+    return id;
+  }
+
+  runShortcut(id) {
+    if (id === "search") {
+      if (searchOpen()) this.closeSearch();
+      else this.openSearch();
+      return;
+    }
+    this.closeSearch();
+    if (this.playing) this.toggleDrawer();
+    else if (current().page !== "settings") go("settings");
+  }
+
   bindKeys() {
+    // Capturing, so a shortcut works from inside text fields and the chat, which keep their keys to themselves.
     addEventListener("keydown", (e) => {
+      const id = this.input.capture ? null : this.shortcutFor(e);
+      if (!id) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) this.runShortcut(id);
+    }, true);
+    addEventListener("keydown", (e) => {
+      if (searchOpen()) return;
       this.audio.unlock();
       if (this.input.capture) {
         this.input.keydown(e);
@@ -472,10 +547,9 @@ export class App {
         return;
       }
       if (this.drawerOpen) {
-        if (e.code === "Escape" || (e.code === "Tab" && !TEXT.includes(e.target.tagName))) { this.closeDrawer(); e.preventDefault(); }
+        if (e.code === "Escape") { this.closeDrawer(); e.preventDefault(); }
         return;
       }
-      if (e.code === "Tab" && !this.input.bound(e.code)) { this.openDrawer(); e.preventDefault(); return; }
       if (e.code === "KeyW" && !this.input.bound(e.code) && this.canWatchLast()) { this.watchLast(); e.preventDefault(); return; }
       const digit = /^Digit([0-8])$/.exec(e.code);
       if (digit && !this.input.bound(e.code) && this.canPaint()) { setBrush(Number(digit[1])); e.preventDefault(); return; }
@@ -495,7 +569,7 @@ export class App {
       if (this.input.keydown(e)) e.preventDefault();
     });
     addEventListener("keyup", (e) => {
-      if (this.playing && !this.session.in_replay() && this.input.keyup(e)) e.preventDefault();
+      if (this.playing && !searchOpen() && !this.session.in_replay() && this.input.keyup(e)) e.preventDefault();
     });
     addEventListener("blur", () => this.input.releaseAll());
   }

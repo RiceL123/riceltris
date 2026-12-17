@@ -1,4 +1,5 @@
 import { ACTION_IDS, ACTION_ORDER } from "./store.js";
+import { chordOf } from "./shortcuts.js";
 
 const PAD_SOURCE = 100;
 const TOUCH_SOURCE = 200;
@@ -46,8 +47,10 @@ export class Input {
   keydown(e) {
     if (this.capture) {
       e.preventDefault();
-      if (e.code !== "Escape" && this.capture.kind === "key") this.capture.done(e.code);
-      else this.capture.done(null);
+      const { kind, done } = this.capture;
+      if (e.code === "Escape" || kind === "pad") done(null);
+      else if (kind === "key") done(e.code);
+      else if (chordOf(e)) done(chordOf(e));
       return true;
     }
     if (e.repeat) return this.actionForKey(e.code) !== undefined;
@@ -85,6 +88,10 @@ export class Input {
   padEdge(index, name, pressed, playing) {
     if (this.capture && pressed) {
       if (this.capture.kind === "pad") this.capture.done(name);
+      return;
+    }
+    if (this.app.searchApi) {
+      if (pressed) this.app.searchApi.pad(name);
       return;
     }
     if (name === "b9" && pressed) {

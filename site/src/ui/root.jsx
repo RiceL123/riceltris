@@ -1,11 +1,13 @@
 import { createEffect, createMemo, For, Match, Show, Switch } from "solid-js";
 import { TABS } from "../modes.js";
 import { base, go, route } from "../router.js";
-import { playing, resumable } from "../state.js";
+import { playing, resumable, searchOpen } from "../state.js";
 import { Home } from "./home.jsx";
 import { Lan } from "./lan.jsx";
 import { About, Replays, Scoring, Settings } from "./pages.jsx";
+import { Search } from "./search.jsx";
 import { Stage } from "./stage.jsx";
+import { Chord, Icon } from "./widgets.jsx";
 
 function focusFirst() {
   const first = document.getElementById("page").querySelector(".card.on, .mode, button, [tabindex='0'], input");
@@ -25,7 +27,7 @@ export function Root(props) {
   });
   return (
     <>
-      <header id="top">
+      <header id="top" inert={playing()}>
         <a id="logo" href={base} aria-label="riceltris" onClick={(e) => { e.preventDefault(); app.openMenu(""); }}>
           <span class="mark" aria-hidden="true"><i /><i /><i /><i /></span>
           <span class="word">RICELTRIS</span>
@@ -40,6 +42,7 @@ export function Root(props) {
             )}
           </For>
         </nav>
+        <button id="find" title="Search pages and settings" onClick={() => app.openSearch()}><Icon name="search" /><Chord id="search" /></button>
         <button id="resume" class="btn primary" hidden={!resumable()} onClick={() => app.resume()}>Resume</button>
       </header>
       <main id="page">
@@ -53,6 +56,9 @@ export function Root(props) {
         </Switch>
       </main>
       <Stage app={app} />
+      <Show when={searchOpen()}>
+        <Search app={app} />
+      </Show>
     </>
   );
 }
