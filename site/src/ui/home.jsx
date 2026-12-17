@@ -422,14 +422,6 @@ export function Home(props) {
     };
   });
 
-  const brand = () => (
-    <>
-      <span class="logo"><i /><i /><i /><i /></span>
-      <b>RICELTRIS</b>
-      <span>{`v${a.version}`}</span>
-    </>
-  );
-
   return (
     <section
       ref={root}
@@ -445,10 +437,12 @@ export function Home(props) {
           <i class="sweep s1" /><i class="sweep s2" />
         </div>
         <header class="topl" data-zone="top" data-z="0.6">
-          {/* On a page it leads back to the menu; on the menu itself there is nowhere for it to go. */}
-          <Show when={scene()} fallback={<div class="brand">{brand()}</div>}>
-            <button class="brand" title="Menu" onClick={() => go("")}>{brand()}</button>
-          </Show>
+          {/* Back to the menu. On the menu itself it leaves it as it is: the address there holds the selected mode. */}
+          <button class="brand" title="Menu" onClick={() => scene() && go("")}>
+            <span class="logo"><i /><i /><i /><i /></span>
+            <b>RICELTRIS</b>
+            <span>{`v${a.version}`}</span>
+          </button>
           <nav class="quick">
             <button title="Settings" onClick={() => open("handling")}><Icon name="settings" /></button>
             <button title="Replays" onClick={() => open("replays")}><Icon name="replays" /></button>
