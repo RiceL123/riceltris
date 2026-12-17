@@ -1,12 +1,14 @@
-import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch, untrack } from "solid-js";
 import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, files } from "../store.js";
 import { drawBlock } from "../blocks.js";
 import { Attract, Showcase, modeRecords } from "../console.js";
 import { LiveBoard } from "../live.js";
-import { MODES } from "../modes.js";
+import { MODES, SETTING_TABS } from "../modes.js";
 import { go, patchSoon, route } from "../router.js";
 import { settings, resumable, skin, replaysChanged } from "../state.js";
 import { MenuMotion } from "./motion.js";
+import { buildScene } from "./scenes.jsx";
+import { Control } from "./under.jsx";
 import { Icon, Seg, ago, keyLabel } from "./widgets.jsx";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -18,6 +20,24 @@ const WIDE = 740;
 const NARROW = 380;
 
 const SKIN_CYCLE_MS = 1500;
+// The cards of a page fill the height of the five modes: up to five at their size, more as a list that scrolls.
+const BIG = 5;
+// The column of cards bends around the frame: how far in its middle and its ends stand.
+const BEND = [38, 40];
+
+const PAGE_SCENES = ["replays", "scoring", "about", "lan"];
+
+/** Which page of the menu is open, or "" for the menu itself. */
+export function sceneKey() {
+  const { page, query } = route();
+  if (page === "settings") return SETTING_TABS.some((t) => t[1] === query.tab) ? query.tab : SETTING_TABS[0][1];
+  return PAGE_SCENES.includes(page) ? page : "";
+}
+
+// The item each page was left on.
+const picks = {};
+
+const read = (v) => (typeof v === "function" ? v() : v);
 
 // Where the mouse last was, on any page: a menu that opens under a mouse at rest keeps the focus it was given.
 let pointerAt = "";
@@ -48,20 +68,42 @@ export function Home(props) {
   });
   const mode = () => MODES[selected()];
   const versus = createMemo(() => mode().key === "versus");
+  const [trying, setTrying] = createSignal(false);
+  const [stats, setStats] = createSignal(null);
+  const [picked, setPicked] = createSignal(() => picks[sceneKey()] ?? null);
+  const [play, setPlay] = createSignal(null);
+  const ui = { trying, setTrying, stats, setStats, setPlay: (fn) => setPlay(() => fn), sweep: () => sweep(), pick: (id) => pick(id) };
+  const scene = createMemo(() => {
+    const key = sceneKey();
+    return key ? untrack(() => buildScene(key, app, ui)) : null;
+  });
+  const items = createMemo(() => scene()?.items() ?? []);
+  const item = createMemo(() => {
+    const list = items();
+    const id = picked() ?? scene()?.start?.();
+    return list.find((i) => i.id === id) ?? list[0] ?? null;
+  });
+  const pick = (id) => {
+    if (id === item()?.id) return;
+    picks[sceneKey()] = id;
+    setPicked(id);
+    if (scene().sweeps) sweep();
+    else tick();
+  };
   const [records, setRecords] = createSignal({});
-  const [viewing, setViewing] = createSignal(null);
+  const [hinting, setViewing] = createSignal(null);
+  const viewing = () => (scene() ? null : hinting());
   const [latest, setLatest] = createSignal(undefined);
   const [skinList, setSkinList] = createSignal([]);
   const [shownSkin, setShownSkin] = createSignal(0);
   const [fitted, setFitted] = createSignal(wide());
   const [zoom, setZoom] = createSignal(scale());
 
-  let root, stage, frame, far, captions, ring, fx, left, right, pboard;
+  let root, stage, frame, far, captions, ring, fx, left, right, pboard, column, under;
   let motion = null;
   let raf = 0;
   let follow = null;
   const wake = () => { if (follow) raf ||= requestAnimationFrame(follow); };
-  const cards = [];
   const tiles = [];
 
   let swept = 0;
@@ -70,6 +112,9 @@ export function Home(props) {
     swept = performance.now();
     motion?.sweep();
     wake();
+    tick();
+  };
+  const tick = () => {
     app.audio.unlock();
     app.audio.play("menu");
   };
@@ -80,18 +125,77 @@ export function Home(props) {
     sweep();
   };
 
+  // The two boards of a match, the one of a solo mode, or neither behind a page that has a view of its own.
+  const duel = createMemo(() => (scene() ? !!scene().duel?.() : versus()));
+  const boards = createMemo(() => duel() || !scene());
   let demos = [];
-  createEffect(() => [selected(), skin()], ([i, sk]) => {
-    const m = MODES[i];
-    demos = [new Attract(left, sk, m.art === "cheese" ? 7 : 0)];
-    if (m.key === "versus") demos.push(new Attract(right, sk, 0));
+  createEffect(() => [boards(), duel(), scene() ? "" : mode().art, skin()], ([shown, two, art, sk]) => {
+    demos = shown ? [new Attract(left, sk, art === "cheese" ? 7 : 0)] : [];
+    if (two) demos.push(new Attract(right, sk, 0));
     return () => demos.forEach((d) => d.stop());
   });
-  createEffect(() => [viewing() !== null, selected(), skin()], ([hidden]) => demos.forEach((d) => { d.paused = hidden; }));
-  createEffect(() => [fitted(), zoom(), mode().key === "versus" || viewing() !== null], ([fit, z, wideFrame]) => {
-    motion?.layout(fit, z, wideFrame ? WIDE : NARROW);
+  createEffect(() => [viewing() !== null, boards(), duel(), selected(), skin()], ([hidden]) => demos.forEach((d) => { d.paused = hidden; }));
+  const width = createMemo(() => (scene() ? scene().width : versus() || viewing() !== null ? WIDE : NARROW));
+  createEffect(() => [fitted(), zoom(), width()], ([fit, z, w]) => {
+    motion?.layout(fit, z, w);
     wake();
   });
+
+  // Which page is open decides what there is to aim at.
+  let shownScene;
+  createEffect(scene, (sc) => {
+    if (shownScene !== undefined) {
+      hovered = null;
+      sweep();
+    }
+    shownScene = sc;
+  });
+  const long = () => items().length > BIG;
+  // Each card steps out of the column's bend by where it is in it, so the list turns like a wheel as it scrolls.
+  const bend = () => {
+    if (!scene()) return;
+    const h = column.clientHeight;
+    for (const el of column.children) {
+      const t = ((el.offsetTop + el.offsetHeight / 2 - column.scrollTop) / h) * 2 - 1;
+      el.style.translate = fitted() ? `${(BEND[0] + BEND[1] * Math.min(1.4, t * t)).toFixed(1)}px 0` : "";
+    }
+    column.classList.toggle("above", column.scrollTop > 2);
+    column.classList.toggle("below", column.scrollTop + h < column.scrollHeight - 2);
+  };
+  const selectedCard = () => column.querySelector(".card.on");
+  const bring = (smooth) => {
+    const el = fitted() && scene() && selectedCard();
+    if (!el) return;
+    column.scrollTo({ top: el.offsetTop + el.offsetHeight / 2 - column.clientHeight / 2, behavior: smooth && !reduced() ? "smooth" : "instant" });
+  };
+  let shownItems = null;
+  createEffect(() => [items(), item()?.id, fitted()], ([list]) => {
+    bring(list === shownItems);
+    shownItems = list;
+    bend();
+    motion?.aim();
+    wake();
+  });
+
+  // Enter on the selected item, or a second click on it.
+  const work = (it = item()) => {
+    const c = it?.control;
+    if (!c || it.careful) return;
+    if (c.type === "acts") {
+      const act = c.acts()[0];
+      if (!act.off) act.run();
+    } else if (c.type === "pick") c.pick((c.current() + 1) % c.labels().length);
+    else if (c.type === "step" || c.type === "text") under.querySelector("input[type=text]")?.focus();
+  };
+  const adjust = (d) => {
+    const c = item()?.control;
+    if (c?.type === "pick") {
+      const i = Math.max(0, Math.min(c.labels().length - 1, c.current() + d));
+      if (i !== c.current()) c.pick(i);
+    } else if (c?.type === "step") under.querySelector(`.stepper > button:${d < 0 ? "first" : "last"}-child`).click();
+    else return false;
+    return true;
+  };
   // The notice is swapped for another when there is a game to resume, which can take the target with it.
   createEffect(resumable, () => wake());
 
@@ -108,15 +212,13 @@ export function Home(props) {
     latestReplay(app).catch(() => null).then((r) => latestFor === version && setLatest(r));
   });
 
-  const settingsTab = (tab) => () => go("settings", { tab });
   const TILES = [
-    ["Handling", "settings", settingsTab("handling")], ["Controls", "controls", settingsTab("controls")],
-    ["Skins", "skins", settingsTab("skins")], ["Sound", "sound", settingsTab("sound")],
-    ["Replays", "replays", () => go("replays")], ["Scoring", "scoring", () => go("scoring")],
-    ["LAN Room", "lan", () => go("lan")], ["About", "about", () => go("about")],
+    ["Handling", "settings", "handling"], ["Controls", "controls", "controls"], ["Skins", "skins", "skins"], ["Sound", "sound", "sound"],
+    ["Replays", "replays", "replays"], ["Scoring", "scoring", "scoring"], ["Cold Clear", "bot", "coldclear"], ["About", "about", "about"],
   ];
+  const open = (key) => (PAGE_SCENES.includes(key) ? go(key) : go("settings", { tab: key }));
+  const title = () => TILES.find((t) => t[2] === scene().key)?.[0] ?? "LAN Room";
   const sdfText = () => (settings.sdf >= SDF_INSTANT ? "Instant" : `${settings.sdf}×`);
-  const bagText = () => ["7-bag", "14-bag", "Random"][settings.randomizer] ?? "7-bag";
   const replayPreview = () => {
     const r = latest();
     if (r === undefined) return { sub: "Watch, export or delete your recent rounds.", board: "wait", rows: [] };
@@ -139,7 +241,7 @@ export function Home(props) {
       sub: "How lines turn into attack.", board: "demo", tag: "Demo", dense: true,
       rows: [...scoring.rows.map(([k, v]) => [k, String(v)]), ["Back-to-back", `+${scoring.b2b}`], ["All clear", `+${scoring.all_clear}`], ["Combo", `up to +${Math.max(...scoring.combo)}`]],
     }),
-    () => ({ sub: "Play a friend on your network. One room code, no server.", board: "demo", tag: "Cold Clear", cc: true, rows: [["Name", settings.name], ["Bag", bagText()], ["Room", "One code, no server"]] }),
+    () => ({ sub: "How the versus bot plays.", board: "demo", tag: "Cold Clear", cc: true, rows: [["Pace", settings.bot_turn_based ? "Turn-based" : "Real-time"], ["Speed", `${settings.bot_pps.toFixed(1)} pps`], ["Think", `${settings.bot_think} ms`]] }),
     () => ({ sub: `${a.name} v${a.version}`, board: null, list: "about" }),
   ];
   const preview = createMemo(() => (viewing() === null ? null : PREVIEWS[viewing()]()));
@@ -186,7 +288,21 @@ export function Home(props) {
   });
   const record = () => records()[mode().key] ?? { runs: 0, last: "" };
   const runs = () => String(Object.values(records()).reduce((n, x) => n + x.runs, 0));
-  const activate = () => (viewing() === null ? app.start(selected()) : tiles[viewing()].click());
+  const activate = () => {
+    if (!scene()) return viewing() === null ? app.start(selected()) : tiles[viewing()].click();
+    if (scene().panel?.()) return;
+    if (play()) play()();
+    else work();
+  };
+  const head = () => (scene() ? item()?.label ?? title() : viewing() === null ? mode().name : TILES[viewing()][0]);
+  const sub = () => (scene() ? read(item()?.hint) ?? "" : preview() ? preview().sub : mode().sub);
+  const retry = () => (settings.keys.restart || [])[0];
+  const prompt = () => {
+    if (!scene()) return viewing() === null ? "Click the board to play" : "Click to open";
+    if (trying()) return `Esc to stop${retry() ? ` · ${keyLabel(retry())} to restart` : ""}`;
+    return play() ? "Click the board to try it" : item()?.prompt?.() ?? "";
+  };
+  const tally = () => (scene() && stats() ? `${(stats().pps ?? 0).toFixed(2)} pps · ${stats().pieces === 1 ? "1 piece" : `${stats().pieces ?? 0} pieces`}` : "");
 
   let avatar;
   createEffect(() => skin(), (sk) => {
@@ -196,16 +312,31 @@ export function Home(props) {
     for (let i = 0; i < t.length; i += 2) drawBlock(ctx, 8 + t[i] * 12, 20 + t[i + 1] * 12, 12, 12, 6, sk);
   });
 
+  let hovered = null;
   onSettled(() => {
     modeRecords().then(setRecords);
-    let hovered = null;
     let laneY = null;
     let back = null;
-    const focused = () => (stage.contains(document.activeElement) && document.activeElement.matches("button, .frame") ? document.activeElement : null);
-    const target = () => (hovered?.isConnected ? hovered : null) || focused() || frame;
+    const AIMS = "button, .frame, .stepper, .ask";
+    const focused = () => (stage.contains(document.activeElement) ? document.activeElement.closest(AIMS) : null);
+    // A card that has been scrolled out of its column is nothing to point at.
+    const seen = (el) => {
+      if (!el?.isConnected) return null;
+      if (!scene() || !fitted() || el.parentElement !== column) return el;
+      const y = el.offsetTop + el.offsetHeight / 2 - column.scrollTop;
+      return y > 0 && y < column.clientHeight ? el : null;
+    };
+    const target = () => (trying() ? frame : seen(hovered) || seen(focused()) || frame);
+    const scrolled = () => {
+      hovered = null;
+      bend();
+      motion.aim();
+      wake();
+    };
+    column.addEventListener("scroll", scrolled, { passive: true });
     const onMove = (e) => {
       if (`${e.screenX},${e.screenY}` === pointerAt || e.pointerType === "touch") return;
-      const over = e.target.closest("button, .frame");
+      const over = e.target.closest(AIMS);
       if (over && stage.contains(over)) hovered = over;
       laneY = null;
       back = null;
@@ -213,15 +344,20 @@ export function Home(props) {
     };
     stage.addEventListener("pointermove", onMove);
     motion = new MenuMotion({ stage, frame, far, captions, fx, ring, still: reduced });
-    motion.layout(fitted(), zoom(), mode().key === "versus" || viewing() !== null ? WIDE : NARROW);
+    motion.layout(fitted(), zoom(), width());
+    bring(false);
+    bend();
     // Runs while something moves, and sleeps until the pointer, the focus or the layout gives it a new aim.
     let last = null;
     follow = (now) => {
       raf = 0;
       const t = target();
-      if (t.classList.contains("tile")) setViewing(Number(t.dataset.tile));
-      else if (t !== frame) setViewing(null);
-      if (t.classList.contains("card") && t === hovered) select(Number(t.dataset.mode));
+      if (scene()) setViewing(null);
+      else {
+        if (t.classList.contains("tile")) setViewing(Number(t.dataset.tile));
+        else if (t !== frame) setViewing(null);
+        if (t.classList.contains("card") && t === hovered) select(Number(t.dataset.mode));
+      }
       const settled = motion.frameAt(last === null ? 1 / 60 : Math.min(0.05, Math.max(0, (now - last) / 1000)), t, t === frame ? laneY : null);
       last = settled ? null : now;
       if (!settled) wake();
@@ -232,19 +368,24 @@ export function Home(props) {
     const fit = () => {
       setFitted(wide());
       setZoom(scale());
+      bend();
     };
     addEventListener("resize", fit);
     const fitRaf = requestAnimationFrame(fit);
 
     const nav = (dir) => {
-      const sel = selected();
-      const cur = (hovered?.isConnected ? hovered : null) || focused() || cards[sel];
+      const cards = [...column.querySelectorAll(".card")];
+      const sel = Math.max(0, cards.findIndex((c) => c.classList.contains("on")));
+      const cur = seen(hovered) || focused() || cards[sel] || frame;
       hovered = null;
       wake();
-      if (dir[0] === 0 && cur.classList.contains("card")) {
-        cards[(sel + (dir[1] > 0 ? 1 : MODES.length - 1)) % MODES.length].focus();
+      const onCard = cur.classList.contains("card");
+      if (onCard && dir[0] === 0) {
+        cards[(sel + (dir[1] > 0 ? 1 : cards.length - 1)) % cards.length].focus({ preventScroll: true });
         return;
       }
+      // Left and right change a setting. Tab leads away from it, and so do they where there is nothing to change.
+      if (onCard && scene() && adjust(dir[0])) return;
       const c = cur.getBoundingClientRect();
       const cx = c.left + c.width / 2;
       const lane = cur === frame && dir[0] !== 0 && laneY !== null;
@@ -252,8 +393,8 @@ export function Home(props) {
       const gap = (lo, hi, v) => (v < lo ? lo - v : v > hi ? v - hi : 0);
       let best = null;
       let bestScore = Infinity;
-      for (const n of [...cards, frame, ...tiles, ...root.querySelectorAll(".under button, .notice")]) {
-        if (n === cur || !n.getClientRects().length) continue;
+      for (const n of [...cards, frame, ...tiles, ...root.querySelectorAll(".under button, .notice, .back")]) {
+        if (n === cur || n.tabIndex < 0 || !n.getClientRects().length || (n.parentElement === column && !seen(n))) continue;
         const r = n.getBoundingClientRect();
         const ahead = dir[0] > 0 ? r.left + r.width / 2 - c.right : dir[0] < 0 ? c.left - (r.left + r.width / 2) : dir[1] > 0 ? r.top + r.height / 2 - c.bottom : c.top - (r.top + r.height / 2);
         if (ahead <= 0) continue;
@@ -262,14 +403,14 @@ export function Home(props) {
         const score = along + 2.5 * perp;
         if (score < bestScore) { bestScore = score; best = n; }
       }
-      if (best?.classList.contains("card") && !cur.classList.contains("card") && !lane) best = cards[sel];
+      if (best?.classList.contains("card") && !onCard && !lane) best = cards[sel];
       const next = best === frame && dir[0] !== 0 ? (back && back.from === cur ? back.lane : cy) : null;
       back = cur === frame && lane && best ? { from: best, lane: laneY } : null;
       laneY = next;
-      best?.focus();
+      best?.focus({ preventScroll: true });
     };
     app.consoleApi = {
-      select: (i) => cards[i].focus(),
+      select: (i) => !scene() && column.children[i].focus(),
       nav,
       keys: (e) => {
         if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return false;
@@ -277,6 +418,7 @@ export function Home(props) {
         if (dir) { nav(dir); return true; }
         if (e.code === "Enter" && hovered?.isConnected && hovered !== document.activeElement) { hovered.click(); return true; }
         if (e.code === "Tab") { hovered = null; wake(); }
+        if (scene()) return false;
         if (e.code === "Enter" && !(document.activeElement?.tagName === "BUTTON" && !document.activeElement.classList.contains("card"))) {
           app.start(selected());
           return true;
@@ -291,6 +433,7 @@ export function Home(props) {
       cancelAnimationFrame(fitRaf);
       document.removeEventListener("focusin", wake);
       document.removeEventListener("focusout", wake);
+      column.removeEventListener("scroll", scrolled);
       removeEventListener("resize", fit);
       showcase?.stop();
       app.consoleApi = null;
@@ -300,9 +443,12 @@ export function Home(props) {
   return (
     <section
       ref={root}
-      class={{ console: true, solo: !versus() && viewing() === null, viewing: viewing() !== null, fitted: fitted() }}
+      class={{
+        console: true, solo: !scene() && !versus() && viewing() === null, viewing: viewing() !== null, fitted: fitted(),
+        scene: !!scene(), mid: !!scene() && width() < WIDE, panelled: !!scene()?.panel?.(), plain: !!scene()?.plain, duel: duel(), silent: !prompt(),
+      }}
     >
-      <div class="stage" ref={stage} style={fitted() ? { transform: `scale(${zoom()})` } : undefined}>
+      <div class="stage" ref={stage} style={{ "--fw": `${width()}px`, transform: fitted() ? `scale(${zoom()})` : undefined }}>
         <div class="fring" aria-hidden="true" ref={ring}><i class="tl" /><i class="tr" /><i class="bl" /><i class="br" /></div>
         <div class="deco" aria-hidden="true" data-z="-1.2">
           <For each={PLUSES}>{([x, y]) => <i class="plus" style={`left:${x}%;top:${y}%`} />}</For>
@@ -315,52 +461,88 @@ export function Home(props) {
             <span>{`v${a.version}`}</span>
           </div>
           <nav class="quick">
-            <button title="Settings" onClick={settingsTab("handling")}><Icon name="settings" /></button>
-            <button title="Replays" onClick={() => go("replays")}><Icon name="replays" /></button>
-            <button title="About" onClick={() => go("about")}><Icon name="about" /></button>
+            <button title="Settings" onClick={() => open("handling")}><Icon name="settings" /></button>
+            <button title="Replays" onClick={() => open("replays")}><Icon name="replays" /></button>
+            <button title="About" onClick={() => open("about")}><Icon name="about" /></button>
             <button title="Search" onClick={() => app.openSearch()}><Icon name="search" /></button>
           </nav>
         </header>
         <div class="pills" data-z="0.6">
-          <span class="pill"><small>Last</small><b>{record().last || "—"}</b></span>
-          <span class="pill"><small>Runs</small><b>{runs()}</b></span>
-          <span class="pill bag"><small>Bag</small><Seg labels={["7", "14", "Rnd"]} current={settings.randomizer} onPick={(i) => app.set("randomizer", i)} /></span>
+          <Show when={scene()} fallback={
+            <>
+              <span class="pill"><small>Last</small><b>{record().last || "—"}</b></span>
+              <span class="pill"><small>Runs</small><b>{runs()}</b></span>
+              <span class="pill bag"><small>Bag</small><Seg labels={["7", "14", "Rnd"]} current={settings.randomizer} onPick={(i) => app.set("randomizer", i)} /></span>
+            </>
+          }>
+            <button class="pill back" onClick={() => app.back()}><i aria-hidden="true" /><b>Menu</b><kbd>Esc</kbd></button>
+            <span class="pill"><b>{title()}</b><Show when={long()}><small>{`${items().indexOf(item()) + 1} / ${items().length}`}</small></Show></span>
+          </Show>
         </div>
         <Show when={resumable()} fallback={
-          <button class="notice" data-z="0.6" onClick={() => go("lan")}><span class="ntag">LAN</span><b>Play a friend</b><span>One room code, no server</span></button>
+          <button class="notice" data-z="0.6" onClick={() => open("lan")}><span class="ntag">LAN</span><b>Play a friend</b><span>One room code, no server</span></button>
         }>
           <button class="notice live" data-z="0.6" onClick={() => app.resume()}><span class="ntag">In progress</span><b>Resume</b><span>{resumable()}</span></button>
         </Show>
         <div class="cables" aria-hidden="true" data-z="1" data-hug="left">
-          <For each={MODES}>{(m, i) => <i class={{ cable: true, on: selected() === i() }} style={{ "--i": i() }} />}</For>
+          <Show when={!scene()}>
+            <For each={MODES}>{(m, i) => <i class={{ cable: true, on: selected() === i() }} style={{ "--i": i() }} />}</For>
+          </Show>
         </div>
-        <nav class="cards" data-z="1" data-hug="left">
-          <For each={MODES}>
-            {(m, i) => (
-              <button
-                ref={(el) => (cards[i()] = el)}
-                class={{ card: true, on: selected() === i() }} style={{ "--i": i() }} data-mode={i()}
-                onClick={() => (selected() === i() ? app.start(i()) : select(i()))}
-                onFocus={() => select(i())}
-              >
-                <Icon name={m.icon} />
-                <span class="cname">{m.short ?? m.name}</span>
-                <kbd>{String(i() + 1)}</kbd>
-              </button>
+        <nav class={{ cards: true, reel: !!scene(), long: long() }} data-z="1" data-hug="left" ref={column}>
+          <Show when={scene()} keyed fallback={
+            <For each={MODES}>
+              {(m, i) => (
+                <button
+                  class={{ card: true, on: selected() === i() }} style={{ "--i": i() }} data-mode={i()}
+                  onClick={() => (selected() === i() ? app.start(i()) : select(i()))}
+                  onFocus={() => select(i())}
+                >
+                  <Icon name={m.icon} />
+                  <span class="cname">{m.short ?? m.name}</span>
+                  <kbd>{String(i() + 1)}</kbd>
+                </button>
+              )}
+            </For>
+          }>
+            {(_) => (
+              <For each={items()} keyed={(it) => it.id}>
+                {(it, i) => {
+                  // A press gives it the focus, which selects it, before the click comes: only a second one works it.
+                  let was = false;
+                  return (
+                    <button
+                      class={{ card: true, item: true, on: item()?.id === it().id }} style={{ "--i": Math.min(i(), 9) }} data-find={read(it().find)}
+                      onPointerDown={() => { was = item()?.id === it().id; }}
+                      onClick={(e) => {
+                        const again = was || e.detail === 0;
+                        was = false;
+                        if (item()?.id === it().id && again) work(it());
+                        else pick(it().id);
+                      }}
+                      onFocus={() => pick(it().id)}
+                    >
+                      {it().lead ? it().lead() : it().icon ? <Icon name={it().icon} /> : <i class="pip" />}
+                      <span class="cname">{it().label}</span>
+                      <span class="cval">{it().value?.() ?? ""}</span>
+                    </button>
+                  );
+                }}
+              </For>
             )}
-          </For>
+          </Show>
         </nav>
-        <div class="frame" data-z="0.3" data-hug="frame" role="button" tabindex="0" aria-label="start the selected mode" ref={frame}
+        <div class="frame" data-z="0.3" data-hug="frame" role={scene() ? "group" : "button"} tabindex={scene() ? -1 : 0} aria-label={scene() ? title() : "start the selected mode"} ref={frame}
           onClick={activate}
-          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { activate(); e.preventDefault(); e.stopPropagation(); } }}>
+          onKeyDown={(e) => { if (e.target === frame && (e.key === "Enter" || e.key === " ")) { activate(); e.preventDefault(); e.stopPropagation(); } }}>
           <i class="corner tl" /><i class="corner tr" /><i class="corner bl" /><i class="corner br" />
           <i class="mark ml" /><i class="mark mr" />
           <div class="well">
             <div class="far" ref={far}>
-              <div class={{ boards: true, solo: !versus() }}>
+              <div class={{ boards: true, solo: !duel() }}>
                 <div class="bslot"><canvas class="attract" width="400" height="800" ref={left} /><span class="btag">{settings.name || "YOU"}</span></div>
                 <span class="vs">VS</span>
-                <div class="bslot two"><canvas class="attract" width="400" height="800" ref={right} /><span class="btag cc">COLD CLEAR</span></div>
+                <div class="bslot two"><canvas class="attract" width="400" height="800" ref={right} /><span class="btag cc">{scene() ? "FRIEND" : "COLD CLEAR"}</span></div>
               </div>
               <div class={{ pview: true, bare: !boardKind() }}>
                 <div class="bslot rich">
@@ -406,25 +588,38 @@ export function Home(props) {
                   </Show>
                 </div>
               </div>
+              <Show when={scene() && !scene().panel?.() ? scene() : null} keyed>
+                {(sc) => <div class="sview"><sc.View item={item()} /></div>}
+              </Show>
             </div>
             <div class="captions" ref={captions}>
               <div class="fhead">
-                <b class="fname">{viewing() === null ? mode().name : TILES[viewing()][0]}</b>
-                <span class="fsub">{preview() ? preview().sub : mode().sub}</span>
+                <b class="fname">{head()}</b>
+                <span class="fsub">{sub()}</span>
               </div>
-              <div class="fplay"><i />{viewing() === null ? "Click the board to play" : "Click to open"}</div>
+              <div class="fstat"><Show when={scene()?.error?.()} fallback={tally()}><b>{scene().error()}</b></Show></div>
+              <div class="fplay" hidden={!prompt()}><i />{prompt()}</div>
             </div>
+            <Show when={scene()?.panel?.() ? scene() : null} keyed>
+              {(sc) => <div class="panel"><sc.View item={item()} /></div>}
+            </Show>
             <canvas class="fx" aria-hidden="true" ref={fx} />
           </div>
         </div>
-        <div class="under" data-z="-0.5" data-hug="under">
-          <button class="go" onClick={() => app.start(selected())}><Icon name={mode().icon} /><span>Start</span><kbd>Enter</kbd></button>
-          <button class="go alt" onClick={() => go("lan")}><Icon name="lan" /><span>LAN Room</span><kbd>L</kbd></button>
+        <div class={["under", item()?.control.type]} data-z="-0.5" data-hug="under" ref={under}>
+          <Show when={scene()} fallback={
+            <>
+              <button class="go" onClick={() => app.start(selected())}><Icon name={mode().icon} /><span>Start</span><kbd>Enter</kbd></button>
+              <button class="go" onClick={() => open("lan")}><Icon name="lan" /><span>LAN Room</span><kbd>L</kbd></button>
+            </>
+          }>
+            <Show when={item() && `${scene().key} ${item().id} ${item().control.type}`} keyed>{(_) => <Control item={untrack(item)} />}</Show>
+          </Show>
         </div>
         <div class="tiles" data-z="1" data-hug="right">
           <For each={TILES}>
-            {([label, ic, open], i) => (
-              <button ref={(el) => (tiles[i()] = el)} class="tile" style={{ "--r": i() >> 1, "--c": i() & 1 }} data-tile={i()} onClick={open}>
+            {([label, ic, key], i) => (
+              <button ref={(el) => (tiles[i()] = el)} class={{ tile: true, on: scene()?.key === key }} style={{ "--r": i() >> 1, "--c": i() & 1 }} data-tile={i()} onClick={() => open(key)}>
                 <Icon name={ic} />
                 <span>{label}</span>
               </button>

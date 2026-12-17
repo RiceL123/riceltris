@@ -6,7 +6,7 @@ import { route } from "../router.js";
 import { DRAWER_TABS } from "../modes.js";
 import { playing, drawerOpen, touchOn, touchHint, brush, setBrush, painting, setPainting, hud, held, settings, skin, pads } from "../state.js";
 import { GESTURES } from "../gestures.js";
-import { Pane } from "./pages.jsx";
+import { Pane } from "./panes.jsx";
 import { Chord } from "./widgets.jsx";
 import { RoomRules } from "./lan.jsx";
 
@@ -65,7 +65,7 @@ function Drawer(props) {
             {([label, id]) => <button class={{ on: tab() === id }} onClick={() => app.openDrawer(id)}>{label}</button>}
           </For>
         </div>
-        <Show when={tab() === "room"} fallback={<Pane app={app} tab={tab()} compact />}>
+        <Show when={tab() === "room"} fallback={<Pane app={app} tab={tab()} />}>
           <RoomRules app={app} />
         </Show>
       </Show>

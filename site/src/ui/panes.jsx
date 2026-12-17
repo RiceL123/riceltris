@@ -1,27 +1,14 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
 import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, SDF_STEPS, SHORTCUT_LABELS, SHORTCUT_ORDER, files, resetKeys } from "../store.js";
 import { ACTION_COLORS } from "../game.js";
 import { drawBlock, drawPiece } from "../blocks.js";
 import { ACTION_GLYPHS, highlight, keyboardSVG, padSVG } from "../devices.js";
 import { RANDOMIZERS } from "../modes.js";
 import { chordParts } from "../shortcuts.js";
-import { settings, capturing, setCapturing, touchOn } from "../state.js";
+import { capture } from "../bindings.js";
+import { settings, capturing, touchOn } from "../state.js";
 import { GESTURES } from "../gestures.js";
 import { Box, Btn, Row, Seg, Stepper, keyLabel, PAD_LABEL } from "./widgets.jsx";
-
-const NODE_LADDER = [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 300000, 500000, 1000000];
-export const BOT_PARAMS = [
-  ["node_limit", "Search limit", 0, 1000000, 1000, "nodes per move"],
-  ["exploration", "Exploration", 0, 5, 0.05, "search breadth"],
-  ["holes", "Holes", -20, 20, 0.1, "penalty"],
-  ["height", "Height", -20, 20, 0.1, "penalty"],
-  ["well_depth", "Well depth", -20, 20, 0.1, "reward"],
-  ["quad", "Quad", -20, 20, 0.1, "reward"],
-  ["tspin_double", "T-spin double", -20, 20, 0.1, "reward"],
-  ["combo", "Combo", -20, 20, 0.1, "reward"],
-  ["back_to_back", "Back-to-back", -20, 20, 0.1, "reward"],
-  ["all_clear", "All clear", -50, 50, 0.5, "reward"],
-];
 
 export function Handling(props) {
   const app = props.app;
@@ -67,33 +54,6 @@ export function Controls(props) {
   const app = props.app;
   const [hover, setHover] = createSignal(null);
   const focus = () => (capturing()?.kind === "chord" ? null : capturing()?.action) ?? hover();
-  const capture = (kind, a) => {
-    setCapturing({ kind, action: a });
-    app.input.capture = {
-      kind,
-      done: (name) => {
-        app.input.capture = null;
-        setCapturing(null);
-        if (!name) return;
-        app.update((s) => {
-          // A key does one thing: whatever had it before gives it up.
-          for (const id of SHORTCUT_ORDER) if (s.shortcuts[id] === name) s.shortcuts[id] = "";
-          if (kind === "chord") {
-            for (const list of Object.values(s.keys)) if (list.includes(name)) list.splice(list.indexOf(name), 1);
-            s.shortcuts[a] = name;
-            return;
-          }
-          const map = kind === "key" ? s.keys : s.pad;
-          for (const other of ACTION_ORDER) {
-            const list = map[other];
-            for (let i = list.length - 1; i >= 0; i--) if (list[i] === name) list.splice(i, 1);
-          }
-          map[a].push(name);
-          while (map[a].length > 4) map[a].shift();
-        });
-      },
-    };
-  };
   const listening = (kind, a) => capturing()?.kind === kind && capturing()?.action === a;
   const caps = (list, label) => (list.length ? list.map((n) => <span class="keycap">{label(n)}</span>) : <span class="muted">—</span>);
   const keyboard = createMemo(() => keyboardSVG(settings.keys, ACTION_COLORS, keyLabel));
@@ -120,30 +80,23 @@ export function Controls(props) {
           <th>Action</th>
           <th>Keyboard</th>
           <th>Controller</th>
-          <Show when={!props.compact}><th /></Show>
         </tr>
         <For each={ACTION_ORDER}>
           {(a) => (
             <tr title={ACTION_LABELS[a]} data-find={`bind-${a}`} onMouseEnter={() => setHover(a)} onMouseLeave={() => setHover(null)}>
               <td style="white-space:nowrap">
                 <span class="icon" style={{ background: ACTION_COLORS[a] }}>{ACTION_GLYPHS[a]}</span>
-                {props.compact ? null : ACTION_LABELS[a]}
               </td>
               <td>
-                <button class={{ bind: true, listening: listening("key", a) }} title="Click, then press a key to add it" onClick={() => capture("key", a)}>
+                <button class={{ bind: true, listening: listening("key", a) }} title="Click, then press a key to add it" onClick={() => capture(app, "key", a)}>
                   {listening("key", a) ? "press a key…" : caps(settings.keys[a], keyLabel)}
                 </button>
               </td>
               <td>
-                <button class={{ bind: true, listening: listening("pad", a) }} title="Click, then press a controller button" onClick={() => capture("pad", a)}>
+                <button class={{ bind: true, listening: listening("pad", a) }} title="Click, then press a controller button" onClick={() => capture(app, "pad", a)}>
                   {listening("pad", a) ? "press a button…" : caps(settings.pad[a], (p) => PAD_LABEL[p] || p)}
                 </button>
               </td>
-              <Show when={!props.compact}>
-                <td style="text-align:right">
-                  <Btn kind="small ghost" onClick={() => app.update((s) => { s.keys[a] = []; s.pad[a] = []; })}>Clear</Btn>
-                </td>
-              </Show>
             </tr>
           )}
         </For>
@@ -156,7 +109,7 @@ export function Controls(props) {
       <For each={SHORTCUT_ORDER}>
         {(id) => (
           <Row label={SHORTCUT_LABELS[id]} find={`shortcut-${id}`} hint={{ search: "jump to a page or a setting, from anywhere", settings: "open and close the panel beside the board" }[id]}>
-            <button class={{ bind: true, listening: listening("chord", id) }} title="Click, then press the keys together" onClick={() => capture("chord", id)}>
+            <button class={{ bind: true, listening: listening("chord", id) }} title="Click, then press the keys together" onClick={() => capture(app, "chord", id)}>
               {listening("chord", id) ? "press keys…" : caps(chordParts(settings.shortcuts[id], keyLabel), (k) => k)}
             </button>
           </Row>
@@ -171,79 +124,16 @@ export function Controls(props) {
       </Row>
     </Box>
   );
-  if (props.compact) {
-    return (
-      <>
-        <Show when={touchOn()}><TouchControls app={app} /></Show>
-        {hud}
-        <Show when={!touchOn()}><TouchControls app={app} /></Show>
-        {shortcuts}
-        <Box title="Bindings">{table}<div class="bar">{reset}</div></Box>
-        <Box title="Keyboard">{kb}</Box>
-        <Box title="Controller">{pad}</Box>
-        {legend}
-      </>
-    );
-  }
   return (
     <>
       <Show when={touchOn()}><TouchControls app={app} /></Show>
       {hud}
       <Show when={!touchOn()}><TouchControls app={app} /></Show>
       {shortcuts}
+      <Box title="Bindings">{table}<div class="bar">{reset}</div></Box>
       <Box title="Keyboard">{kb}</Box>
       <Box title="Controller">{pad}</Box>
       {legend}
-      <Box title="Bindings">
-        {table}
-        <div class="bar">
-          {reset}
-          <span class="muted">Click a binding and press a key or button to add it; up to four each.</span>
-        </div>
-      </Box>
-    </>
-  );
-}
-
-export function ColdClear(props) {
-  const app = props.app;
-  const [params, setParams] = createSignal(JSON.parse(app.session.bot_params()));
-  const fmtFor = (key, step) => (key === "node_limit" ? (v) => (v <= 0 ? "1M (max)" : `${+(v / 1000).toFixed(1)}k`) : (v) => (step < 1 ? Number(v).toFixed(step < 0.1 ? 2 : 1) : String(v)));
-  return (
-    <>
-      <Box title="Pace">
-        <Row label="Pace" find="pace" hint="turn-based: one piece for each of yours">
-          <Seg labels={["Turn-based", "Real-time"]} current={settings.bot_turn_based ? 0 : 1} onPick={(i) => app.set("bot_turn_based", i === 0)} />
-        </Row>
-        <Row label="Speed" find="speed" hint="when real-time">
-          <Stepper label="Speed" value={settings.bot_pps} lo={0.2} hi={10} max={100} step={0.1} fmt={(v) => `${v.toFixed(1)} pps`} onChange={(v) => app.set("bot_pps", v)} />
-        </Row>
-        <Row label="Think" find="think" hint="pause before each move">
-          <Stepper label="Think" value={settings.bot_think} lo={0} hi={5000} max={60000} step={50} fmt={(v) => `${v} ms`} onChange={(v) => app.set("bot_think", v)} />
-        </Row>
-      </Box>
-      <Box title="Engine weights">
-        <For each={BOT_PARAMS}>
-          {([key, label, lo, hi, step, hint]) => (
-            <Row label={label} hint={hint} find={`bot-${key}`}>
-              <Stepper
-                label={label} value={params()[key]} lo={lo} hi={hi} step={step} min={lo < 0 ? -1000 : 0} max={key === "node_limit" ? 1000000 : 1000} words={key === "node_limit" ? { max: 0, "1m (max)": 0 } : undefined} ladder={key === "node_limit" ? NODE_LADDER : null} fmt={fmtFor(key, step)}
-                onChange={(v) => {
-                  app.session.set_bot_param(key, v);
-                  app.update((s) => { s.bot_params[key] = v; });
-                }}
-              />
-            </Row>
-          )}
-        </For>
-        <div class="bar">
-          <Btn kind="small" onClick={() => {
-            app.session.reset_bot_params();
-            app.update((s) => { s.bot_params = {}; });
-            setParams(JSON.parse(app.session.bot_params()));
-          }}>Reset engine</Btn>
-        </div>
-      </Box>
     </>
   );
 }
@@ -362,3 +252,14 @@ export function Skins(props) {
   );
 }
 
+/** One tab of the panel beside the board. */
+export function Pane(props) {
+  return (
+    <Switch>
+      <Match when={props.tab === "handling"}><Handling app={props.app} /></Match>
+      <Match when={props.tab === "controls"}><Controls app={props.app} /></Match>
+      <Match when={props.tab === "sound"}><Sound app={props.app} /></Match>
+      <Match when={props.tab === "skins"}><Skins app={props.app} /></Match>
+    </Switch>
+  );
+}

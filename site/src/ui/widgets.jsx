@@ -56,22 +56,6 @@ export function Row(props) {
   );
 }
 
-export function Head(props) {
-  return (
-    <header class="head">
-      <div class="kicker">
-        <span>{props.section}</span>
-        <span class="rule" />
-        <span>RCL/TRS</span>
-      </div>
-      <h1>{props.title}</h1>
-      <Show when={props.lede}>
-        <p class="lede">{props.lede}</p>
-      </Show>
-    </header>
-  );
-}
-
 export function Stepper(props) {
   const [value, setValue] = createSignal(() => props.value);
   const [draft, setDraft] = createSignal(null);

@@ -10,3 +10,18 @@ export const RANDOMIZERS = ["7-bag", "14-bag", "Random"];
 export const TABS = [["", "play", "Play"], ["lan", "lan", "LAN"], ["replays", "replays", "Replays"], ["scoring", "scoring", "Scoring"], ["settings", "settings", "Settings"], ["about", "about", "About"]];
 export const SETTING_TABS = [["Handling", "handling"], ["Controls", "controls"], ["Cold Clear", "coldclear"], ["Sound", "sound"], ["Skin", "skins"]];
 export const DRAWER_TABS = [["Handling", "handling"], ["Controls", "controls"], ["Sound", "sound"], ["Skin", "skins"]];
+
+// What the weights of Cold Clear's search are called, and how far they go: key, name, low, high, step, what it is.
+export const NODE_LADDER = [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 300000, 500000, 1000000];
+export const BOT_PARAMS = [
+  ["node_limit", "Search limit", 0, 1000000, 1000, "nodes per move"],
+  ["exploration", "Exploration", 0, 5, 0.05, "search breadth"],
+  ["holes", "Holes", -20, 20, 0.1, "penalty"],
+  ["height", "Height", -20, 20, 0.1, "penalty"],
+  ["well_depth", "Well depth", -20, 20, 0.1, "reward"],
+  ["quad", "Quad", -20, 20, 0.1, "reward"],
+  ["tspin_double", "T-spin double", -20, 20, 0.1, "reward"],
+  ["combo", "Combo", -20, 20, 0.1, "reward"],
+  ["back_to_back", "Back-to-back", -20, 20, 0.1, "reward"],
+  ["all_clear", "All clear", -50, 50, 0.5, "reward"],
+];

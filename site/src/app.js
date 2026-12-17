@@ -369,8 +369,8 @@ export class App {
     const scope = document.getElementById(this.drawerOpen ? "drawer" : "page");
     const el = spot && scope.querySelector(`[data-find="${spot}"]`);
     if (!el) return;
-    el.scrollIntoView({ block: "center" });
-    el.querySelector("button:not([tabindex='-1']), input")?.focus({ preventScroll: true });
+    if (this.drawerOpen) el.scrollIntoView({ block: "center" });
+    (el.matches("button") ? el : el.querySelector("button:not([tabindex='-1']), input"))?.focus({ preventScroll: this.drawerOpen });
     el.classList.add("found");
     setTimeout(() => el.classList.remove("found"), FOUND_MS);
   }
@@ -509,8 +509,7 @@ export class App {
   }
 
   padNav(name) {
-    const home = current().page === "";
-    if (home && !this.drawerOpen && this.consoleApi) {
+    if (!this.drawerOpen && this.consoleApi) {
       const dir = { b14: [-1, 0], "a0-": [-1, 0], b15: [1, 0], "a0+": [1, 0], b12: [0, -1], "a1-": [0, -1], b13: [0, 1], "a1+": [0, 1] }[name];
       if (dir) { this.consoleApi.nav(dir); return; }
       if (name === "b0") { (document.activeElement?.closest?.(".console") ? document.activeElement : null)?.click(); return; }
@@ -588,7 +587,7 @@ export class App {
         const n = Number(e.key);
         const home = current().page === "";
         if (home && n >= 1 && n <= MODES.length) this.consoleApi?.select(n - 1);
-        else if (home && this.consoleApi?.keys(e)) e.preventDefault();
+        else if (this.consoleApi?.keys(e)) e.preventDefault();
         return;
       }
       if (this.drawerOpen) {

@@ -1,13 +1,8 @@
-import { createEffect, createMemo, For, Match, onSettled, Show, Switch } from "solid-js";
-import { TABS } from "../modes.js";
-import { base, go, route } from "../router.js";
-import { playing, resumable, searchOpen } from "../state.js";
-import { Home } from "./home.jsx";
-import { Lan } from "./lan.jsx";
-import { About, Replays, Scoring, Settings } from "./pages.jsx";
+import { createEffect, createMemo, onSettled, Show } from "solid-js";
+import { playing, searchOpen } from "../state.js";
+import { Home, sceneKey } from "./home.jsx";
 import { Search } from "./search.jsx";
 import { Stage } from "./stage.jsx";
-import { Chord, Icon } from "./widgets.jsx";
 
 const STOPS = "button, [tabindex='0'], a[href], input, textarea";
 const LIST_WAIT_MS = 1000;
@@ -33,28 +28,24 @@ function focusSpot(spot) {
   return true;
 }
 
-// Not a text field, which would take Esc and the other keys, nor a choice that Enter would change.
-const firstStop = () => selectedCard() ?? pageEl().querySelector("button:not(.seg button), [tabindex='0']") ?? pageEl().querySelector("button, input");
-
 function focusPage(spot) {
   if (spot && focusSpot(spot)) return;
-  firstStop()?.focus({ preventScroll: true });
-  if (!spot) return;
   // A list such as the replays fills in late: wait for it, unless the focus has moved on by then.
   const first = document.activeElement;
   const until = performance.now() + LIST_WAIT_MS;
   const retry = () => {
-    if (document.activeElement !== first || performance.now() > until || focusSpot(spot)) return;
-    requestAnimationFrame(retry);
+    if (document.activeElement !== first) return;
+    if (spot && focusSpot(spot)) return;
+    if (selectedCard() && !spot) selectedCard().focus({ preventScroll: true });
+    else if (performance.now() < until) requestAnimationFrame(retry);
+    else selectedCard()?.focus({ preventScroll: true });
   };
-  requestAnimationFrame(retry);
+  retry();
 }
 
 export function Root(props) {
   const app = props.app;
-  const version = JSON.parse(app.wasm.about_info()).version;
-  const page = createMemo(() => (playing() ? null : route().page));
-  createEffect(() => route().page === "", (on) => { document.body.classList.toggle("console-on", on); });
+  const page = createMemo(() => (playing() ? null : sceneKey()));
   createEffect(() => playing(), (on) => { document.body.classList.toggle("in-game", on); });
   // The menu, and the page a game was started from, take the focus back to the control that was used there.
   const spots = {};
@@ -86,33 +77,8 @@ export function Root(props) {
   });
   return (
     <>
-      <header id="top" inert={playing()}>
-        <a id="logo" href={base} aria-label="riceltris" onClick={(e) => { e.preventDefault(); app.openMenu(""); }}>
-          <span class="mark" aria-hidden="true"><i /><i /><i /><i /></span>
-          <span class="word">RICELTRIS</span>
-          <span class="build" id="build">{`v${version}`}</span>
-        </a>
-        <nav id="nav">
-          <For each={TABS}>
-            {([id, tab, label]) => (
-              <button data-tab={tab} class={{ active: route().page === id }} onClick={() => go(id)}>
-                {label}
-              </button>
-            )}
-          </For>
-        </nav>
-        <button id="find" title="Search pages and settings" onClick={() => app.openSearch()}><Icon name="search" /><Chord id="search" /></button>
-        <button id="resume" class="btn primary" hidden={!resumable()} onClick={() => app.resume()}>Resume</button>
-      </header>
       <main id="page">
-        <Switch>
-          <Match when={page() === ""}><Home app={app} /></Match>
-          <Match when={page() === "lan"}><Lan app={app} /></Match>
-          <Match when={page() === "replays"}><Replays app={app} /></Match>
-          <Match when={page() === "scoring"}><Scoring app={app} /></Match>
-          <Match when={page() === "settings"}><Settings app={app} /></Match>
-          <Match when={page() === "about"}><About app={app} /></Match>
-        </Switch>
+        <Show when={page() !== null}><Home app={app} /></Show>
       </main>
       <Stage app={app} />
       <Show when={searchOpen()}>

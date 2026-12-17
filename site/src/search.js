@@ -1,7 +1,6 @@
 import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, SHORTCUT_LABELS, SHORTCUT_ORDER } from "./store.js";
-import { MODES, RANDOMIZERS, SETTING_TABS, TABS } from "./modes.js";
+import { BOT_PARAMS, MODES, RANDOMIZERS, SETTING_TABS, TABS } from "./modes.js";
 import { resumable, settings } from "./state.js";
-import { BOT_PARAMS } from "./ui/panes.jsx";
 import { keyLabel } from "./ui/widgets.jsx";
 import { chordParts } from "./shortcuts.js";
 

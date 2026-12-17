@@ -129,6 +129,11 @@ export class MenuMotion {
     this.wake();
   }
 
+  // The target has moved where it stands, as a card does when its column scrolls.
+  aim() {
+    this.target = null;
+  }
+
   wake() {
     if (this.moving || !this.fitted) return;
     this.moving = true;
@@ -155,8 +160,9 @@ export class MenuMotion {
     for (let n = t; n && n !== this.stage; n = n.offsetParent) {
       if (n === layer) Object.assign(box, { lx: box.x, ly: box.y });
       box.x += n.offsetLeft;
-      box.y += n.offsetTop;
+      box.y += n.offsetTop - (n === t ? 0 : n.scrollTop);
     }
+    box.x += parseFloat(t.style.translate) || 0;
     box.cx = box.x - box.lx + layer.offsetWidth / 2;
     box.cy = box.y - box.ly + layer.offsetHeight / 2;
     const lift = LIFT[t.classList[0]];
