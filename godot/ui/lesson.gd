@@ -170,7 +170,7 @@ func _draw() -> void:
 	var x := (size.x - bw * 2.0 - between) / 2.0
 	var y := (size.y - bh - 30.0) / 2.0
 	_board(Rect2(x, y, bw, bh), _mine, true, "YOU")
-	_board(Rect2(x + bw + between, y, bw, bh), _theirs, false, "THEM")
+	_board(Rect2(x + bw + between, y, bw, bh), _theirs, false, "OPPONENT")
 	var mid := y + bh / 2.0
 	var big := int(76 * k)
 	Style.text(self, Vector2(x + bw, mid + 10.0), "+%d" % _sent if _sent > 0 else "0", big, Style.YELLOW if _sent > 0 else Color("8a8d94"),

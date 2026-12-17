@@ -208,7 +208,7 @@ export function LessonBoards(props) {
     <div class="pair">
       <div class="bslot"><canvas width="400" height="800" ref={mine} /><span class="btag">You</span></div>
       <b class={{ sent: true, none: !props.sent }}>{props.sent ? `+${props.sent}` : "0"}<small>{props.sent === 1 ? "line" : "lines"}</small></b>
-      <div class="bslot"><canvas width="400" height="800" ref={theirs} /><span class="btag cc">Them</span></div>
+      <div class="bslot"><canvas width="400" height="800" ref={theirs} /><span class="btag cc">Opponent</span></div>
     </div>
   );
 }
