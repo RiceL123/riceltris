@@ -13,6 +13,7 @@ const MONO = '"JetBrains Mono", monospace';
 const FLASH_MS = 150;
 const LAND_MS = 180;
 const CALLOUT_MS = 1300;
+const CALLOUT_UNDER = 2;
 const CALLOUT_TILT = (-8 * Math.PI) / 180;
 const IDLE_REDRAW_MS = 100;
 const SIDE = 12;
@@ -206,14 +207,14 @@ export class GameScreen {
         this.dirty = true;
       }
       if (setBoard(st, o.board())) this.dirty = true;
-      if (st.callout.at === now) st.callout.row = Math.min(st.callout.row ?? this.H, this.stackTop(st.board));
+      if (st.callout.at === now) this.placeCallout(st.callout, st.board);
       st.flashes = st.flashes.filter((f) => now - f[1] < FLASH_MS);
     }
     this.dropOpponents(seen);
     if (opps.length !== this.oppCount) { this.oppCount = opps.length; this.dirty = true; }
     this.opps = opps;
     if (setBoard(this, feed.board())) this.dirty = true;
-    if (this.callout.at === now) this.callout.row = Math.min(this.callout.row ?? this.H, this.stackTop(this.board));
+    if (this.callout.at === now) this.placeCallout(this.callout, this.board);
     this.flashes = this.flashes.filter((f) => now - f[1] < FLASH_MS);
     const due = now - this.drawnAt >= IDLE_REDRAW_MS;
     if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state || feed.inReplay()) this.stats = feed.stats();
@@ -727,6 +728,12 @@ export class GameScreen {
     return this.H;
   }
 
+  /** Notes the rows a callout keeps clear of: the highest one the clear touched, and the top of what it left. */
+  placeCallout(c, board) {
+    c.under = this.stackTop(board);
+    c.row = Math.min(c.row ?? this.H, c.under);
+  }
+
   boardCallout(f, c, now) {
     const age = now - c.at;
     if (!c.lines?.length || age >= CALLOUT_MS || age < 0) return;
@@ -758,10 +765,12 @@ export class GameScreen {
     const edge = f.cell * 0.5;
     const slide = age < 160 ? (left ? -0.25 : 0.25) * w * (1 - ease(age / 160)) : 0;
     const ax = left ? f.x + edge : f.x + w - edge;
-    const line = f.y + ((c.row ?? 12) - this.above) * f.cell - f.cell * 1.7;
-    const extent = height + rise;
-    // With no room over the stack it goes low on the board, over blocks that are buried, and never over the play.
-    const bottom = line - extent < f.y ? f.y + (f.h - 0.5) * f.cell : line;
+    const at = (row) => f.y + (row - this.above) * f.cell;
+    const row = c.row ?? 12;
+    const highest = f.y + height + rise;
+    // It sits over the stack, closer to it when the board's top is near. With no room there it goes just under the
+    // surface: still by the clear, but over blocks that are buried rather than the ones being built on.
+    const bottom = highest <= at(row - 0.3) ? Math.max(highest, at(row - 1.7)) : Math.min(at(this.H - 0.5), highest - f.y + at((c.under ?? row) + CALLOUT_UNDER));
     const lowest = left ? 0 : rise;
     const y0 = bottom - lowest - (height - sizes[0] / 2) - out * f.cell;
     ctx.save();

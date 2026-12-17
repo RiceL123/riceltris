@@ -11,6 +11,7 @@ const SKIN_DIR := "user://skins"
 const SOUND_DIR := "user://sounds"
 const FLASH_TIME := 0.15
 const CALLOUT_TIME := 1.3
+const CALLOUT_UNDER := 2.0
 const STICK_DEADZONE := 0.5
 const TOUCH_SOURCE := 200
 const OVERLAY_FLASH := 0.12
@@ -97,6 +98,8 @@ var bot_callout: Array = []
 var bot_callout_at := -100.0
 var callout_row := 0.0
 var bot_callout_row := 0.0
+var callout_under := 0.0
+var bot_callout_under := 0.0
 var callout_col := 0.0
 var bot_callout_col := 0.0
 var finesse_at := -100.0
@@ -1538,9 +1541,11 @@ func _process(delta: float) -> void:
 	board = new_board
 	bot_board = new_bot
 	if callout_at == now:
-		callout_row = minf(callout_row, _stack_top(board))
+		callout_under = _stack_top(board)
+		callout_row = minf(callout_row, callout_under)
 	if bot_callout_at == now and not bot_board.is_empty():
-		bot_callout_row = minf(bot_callout_row, _stack_top(bot_board))
+		bot_callout_under = _stack_top(bot_board)
+		bot_callout_row = minf(bot_callout_row, bot_callout_under)
 	input_changed = false
 	stats = game.get_stats()
 	if stats.versus:
@@ -1807,10 +1812,11 @@ func _stack_top(bytes: PackedByteArray) -> float:
 
 
 ## Draws a clear's callout above its effects with its bottom 1.7 cells above `row` (exported board rows), so it
-## never covers the stack, on the side of the board away from `col` (the piece's mean column); when that would poke
-## above the field it sits near the bottom of the board instead, over blocks that are buried.
+## never covers the stack, on the side of the board away from `col` (the piece's mean column). Near the top of the
+## board it sits closer to `row`; with no room there either it goes just under `under`, the top of the stack the clear
+## left, over blocks that are buried rather than the ones being built on.
 ## It pops in from the left, holds, then drifts up a row and fades.
-func _callout(f: Dictionary, entries: Array, at: float, row: float, col: float, shake: Vector2) -> void:
+func _callout(f: Dictionary, entries: Array, at: float, row: float, under: float, col: float, shake: Vector2) -> void:
 	var age := Time.get_ticks_msec() / 1000.0 - at
 	if age >= CALLOUT_TIME or entries.is_empty():
 		return
@@ -1835,9 +1841,10 @@ func _callout(f: Dictionary, entries: Array, at: float, row: float, col: float, 
 	var rise := absf(sin(deg_to_rad(8.0))) * wide * 1.12
 	var lowest := 0.0 if left else rise
 	var top: float = f.y - RiceltrisGame.SHOWN_ABOVE * cell
-	var bottom := top + row * cell - cell * 1.7
-	if bottom - height * 1.12 - rise < f.y:
-		bottom = f.y + (f.h - 0.5) * cell
+	var extent := height * 1.12 + rise
+	var bottom := maxf(f.y + extent, top + (row - 1.7) * cell)
+	if bottom > top + (row - 0.3) * cell:
+		bottom = minf(f.y + (f.h - 0.5) * cell, top + (under + CALLOUT_UNDER) * cell + extent)
 	var cy := bottom - lowest - height / 2.0
 	var ax: float = f.x + cell * 0.5 if left else f.x + width - cell * 0.5
 	var pop := 0.18
@@ -2023,7 +2030,8 @@ func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: 
 		next = next.slice(0, 5)
 	seat.next.put(_next_box, [base + NEXT_COL, 1.0, SIDE, next, next_left, _spot() + _skin()])
 	var bottom := next.size() * 2 + 3
-	_callout(field, co, co_at, bot_callout_row if opponent else callout_row, bot_callout_col if opponent else callout_col, shake)
+	_callout(field, co, co_at, bot_callout_row if opponent else callout_row,
+		bot_callout_under if opponent else callout_under, bot_callout_col if opponent else callout_col, shake)
 	var pad := maxf(3.0, roundf(_u * 0.6))
 	seat.graphs.put(_graphs, [next_left + pad, next_right - next_left - 2.0 * pad, bottom + 2.0, hist, _peaks,
 		Style.YELLOW if opponent else Style.TEXT, _spot()])
@@ -2198,7 +2206,7 @@ func _place_table(play: Rect2) -> void:
 		var next: PackedByteArray = stats.next
 		seat.next.put(_next_box, [31.0, 1.0, 9.0, next.slice(0, 4), px0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0, _spot() + _skin()])
 		_fx[0].place(_field, shake)
-		_callout(_field, callout, callout_at, callout_row, callout_col, shake)
+		_callout(_field, callout, callout_at, callout_row, callout_under, callout_col, shake)
 	else:
 		_peaks = _shared_peaks([history, bot_history] if versus else [history])
 		_field = _player(0, stats, board, flashes, callout, callout_at, history, false, title)
