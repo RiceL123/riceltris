@@ -3,33 +3,45 @@ import { drawBlock } from "./blocks.js";
 const W = 10;
 const H = 20;
 const KINDS = { I: 1, J: 2, L: 3, O: 4, S: 5, T: 6, Z: 7, "#": 8 };
-const BASE = ["SS##.####Z", "#####.####"];
+export const BASE = ["SS##.####Z", "#####.####"];
 const RIVAL = ["..T.......", ".TTT...OO.", "LLLSS..OOJ", "L#SSZZ.JJJ", "####ZZ.###"];
 const HOLE = 6;
 const PLACE_MS = 800;
-const FLASH_MS = 260;
+const FLASH_MS = 360;
 const CLEAR_MS = 220;
 const ROW_MS = 70;
 const REST_MS = 2000;
 
-// How each clear looks just before it: the stack, with * where the piece goes.
-const T_SLOT = "JJJL......";
-const PLAYS = {
-  Single: ["L", ["..TT......", "#######.**", "Z#######*S", "S#######*."]],
+// How each clear looks just before it: the stack, with * where the piece goes. The stacks are real setups, and every
+// piece gets in by moves the game allows. The minis are Neo T-spins (polymers), and the triple is a Lucy.
+export const PLAYS = {
+  Single: ["J", ["..TT......", "#######.**", "Z#######*S", "S#######*."]],
   Double: ["O", ["########**", "########**"]],
   Triple: ["J", ["########**", "########*#", "########*#"]],
   Quad: ["I", ["#########*", "#########*", "#########*", "#########*"]],
-  "T-Spin Single": ["T", [T_SLOT, "###***##..", "####*#####"]],
-  "T-Spin Double": ["T", [T_SLOT, "###***####", "####*#####"]],
-  "T-Spin Triple": ["T", ["LL........", "#.........", "#*########", "#**#######", "#*########"]],
-  "T-Spin Mini Single": ["T", ["*.........", "**########", "*######..."]],
-  "T-Spin Mini Double": ["T", ["*.........", "**########", "*#########"]],
-  "Other spin Single": ["S", [T_SLOT, "####**##..", "###**#####"]],
-  "Other spin Double": ["S", [T_SLOT, "####**####", "###**#####"]],
-  "Other spin Triple": ["S", ["LLL.......", "###*######", "###**#####", "####*#####"]],
+  "T-Spin Single": ["T", [".LLL......", "#L#***##..", "####*#####"]],
+  "T-Spin Double": ["T", [".LLL......", "#L#***####", "####*#####"]],
+  "T-Spin Triple": ["T", ["JJ........", "J.........", "J*########", "#**#######", "#*########"]],
+  "T-Spin Mini Single": ["T", [".LLL......", ".L........", "#OO*......", "#OO**###..", "###*######"]],
+  "T-Spin Mini Double": ["T", [".LLL......", ".L........", "#OO*......", "#OO**#####", "###*######"]],
+  "Other spin Single": ["S", ["##LLL**...", "##L#**####"]],
+  "Other spin Double": ["Z", ["###**JJJ##", "####**#J##"]],
+  "Other spin Triple": ["Z", ["......T...", "######TT*J", "######T**J", "#######*JJ"]],
   "All clear": ["O", ["########**", "########**"], true],
 };
 PLAYS["Back-to-back"] = PLAYS.Quad;
+
+// Where each spin is just before the turn that puts it in, as [x, rows below the top of the setup].
+export const TURNS = {
+  "T-Spin Single": [[5, 1], [4, 0], [4, 1], [4, 2]],
+  "T-Spin Double": [[5, 1], [4, 0], [4, 1], [4, 2]],
+  "T-Spin Triple": [[2, 0], [1, 1], [2, 1], [3, 1]],
+  "T-Spin Mini Single": [[2, 1], [3, 1], [4, 1], [3, 2]],
+  "T-Spin Mini Double": [[2, 1], [3, 1], [4, 1], [3, 2]],
+  "Other spin Single": [[4, -2], [4, -1], [5, -1], [5, 0]],
+  "Other spin Double": [[5, -2], [4, -1], [5, -1], [4, 0]],
+  "Other spin Triple": [[6, -1], [7, -1], [7, 0], [8, 0]],
+};
 
 function grid(rows) {
   const out = Array.from({ length: H - rows.length }, () => new Array(W).fill(0));
@@ -52,6 +64,7 @@ export class Lesson {
     this.start = grid(all);
     this.cells = [];
     all.forEach((r, i) => [...r].forEach((c, x) => { if (c === "*") this.cells.push([x, H - all.length + i]); }));
+    this.before = (TURNS[name] ?? []).map(([x, y]) => [x, H - all.length + y]);
     this.sent = sent;
     this.play();
   }
@@ -67,11 +80,11 @@ export class Lesson {
     for (;;) {
       this.grid = this.start.map((r) => r.slice());
       this.rival = grid(RIVAL);
-      this.ghost = true;
+      this.ghost = this.falling = true;
       this.lit = [];
       this.draw();
       await wait(PLACE_MS);
-      this.ghost = false;
+      this.ghost = this.falling = false;
       for (const [x, y] of this.cells) this.grid[y][x] = this.piece;
       this.draw();
       await wait(FLASH_MS);
@@ -107,6 +120,7 @@ export class Lesson {
     rows.forEach((r, y) => r.forEach((k, x) => { if (k) drawBlock(ctx, x * s, y * s, s, s, k, this.skin); }));
     if (!mine) return;
     if (this.ghost) for (const [x, y] of this.cells) drawBlock(ctx, x * s, y * s, s, s, this.piece, this.skin, true);
+    if (this.falling) for (const [x, y] of this.before) drawBlock(ctx, x * s, y * s, s, s, this.piece, this.skin);
     ctx.fillStyle = "rgba(255,255,255,0.8)";
     for (const y of this.lit) ctx.fillRect(0, y * s, canvas.width, s);
   }

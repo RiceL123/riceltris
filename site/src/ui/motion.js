@@ -65,6 +65,24 @@ function bezier(x1, y1, x2, y2) {
   };
 }
 
+// Where `el` is laid out in `outer`, less what anything on the way there has been scrolled by.
+function within(el, outer) {
+  let x = 0;
+  let y = 0;
+  for (let n = el; n && n !== outer; n = n.offsetParent) {
+    const up = n.offsetParent;
+    x += n.offsetLeft - (up?.scrollLeft ?? 0);
+    y += n.offsetTop - (up?.scrollTop ?? 0);
+  }
+  return [x, y];
+}
+
+// What moves `el` from where it is laid out: its own step in the column's bend, and its lift under the pointer.
+function nudge(el) {
+  const lift = LIFT[el.classList[0]] ?? [0, 0];
+  return [lift[0] + (parseFloat(el.style.translate) || 0), lift[1]];
+}
+
 const SWEEP_EASE = bezier(0.3, 0.6, 0.2, 1);
 const EASE = bezier(0.25, 0.1, 0.25, 1);
 
@@ -153,23 +171,17 @@ export class MenuMotion {
   }
 
   // Measure the target where it sits at rest, not where the tilt has moved it: the aim has no feedback that
-  // way, and the ring can be projected from it.
+  // way, and the ring can be projected from it. The layer turns about its own middle, wherever in it the target
+  // is, so the two are measured apart: the layer in the stage, and the target in the layer as it is scrolled.
   measure(t, lane) {
     const layer = t.closest("[data-z]");
-    const box = { x: 0, y: 0, w: t.offsetWidth, h: t.offsetHeight, layer, cx: 0, cy: 0 };
-    for (let n = t; n && n !== this.stage; n = n.offsetParent) {
-      if (n === layer) Object.assign(box, { lx: box.x, ly: box.y });
-      box.x += n.offsetLeft;
-      box.y += n.offsetTop - (n === t ? 0 : n.scrollTop);
-    }
-    box.x += parseFloat(t.style.translate) || 0;
-    box.cx = box.x - box.lx + layer.offsetWidth / 2;
-    box.cy = box.y - box.ly + layer.offsetHeight / 2;
-    const lift = LIFT[t.classList[0]];
-    if (lift) {
-      box.x += lift[0];
-      box.y += lift[1];
-    }
+    const [left, top] = within(layer, this.stage);
+    const [inX, inY] = within(t, layer);
+    const [dx, dy] = nudge(t);
+    const box = {
+      x: left + inX + dx, y: top + inY + dy, w: t.offsetWidth, h: t.offsetHeight,
+      layer, cx: left + layer.offsetWidth / 2, cy: top + layer.offsetHeight / 2,
+    };
     this.box = box;
     if (this.still()) return;
     const y = lane === null ? box.y + box.h / 2 : (lane - this.stage.getBoundingClientRect().top) / this.zoom;

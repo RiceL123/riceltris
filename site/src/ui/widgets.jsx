@@ -26,7 +26,7 @@ const BTN_CLASS = { accent: "btn primary", danger: "btn danger", "": "btn" };
 
 export function Btn(props) {
   return (
-    <button class={BTN_CLASS[props.kind ?? ""] ?? ["btn", props.kind]} onClick={(e) => props.onClick(e)}>
+    <button class={BTN_CLASS[props.kind ?? ""] ?? ["btn", props.kind]} disabled={props.disabled} onClick={(e) => props.onClick(e)}>
       {props.children}
     </button>
   );

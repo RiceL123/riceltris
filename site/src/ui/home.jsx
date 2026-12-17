@@ -5,7 +5,7 @@ import { Attract, Showcase, modeRecords } from "../console.js";
 import { LiveBoard } from "../live.js";
 import { MODES, SETTING_TABS } from "../modes.js";
 import { go, patchSoon, route } from "../router.js";
-import { settings, resumable, skin, replaysChanged } from "../state.js";
+import { settings, resumable, skin, replaysChanged, touchOn } from "../state.js";
 import { MenuMotion } from "./motion.js";
 import { buildScene } from "./scenes.jsx";
 import { Control } from "./under.jsx";
@@ -72,7 +72,7 @@ export function Home(props) {
   const [stats, setStats] = createSignal(null);
   const [picked, setPicked] = createSignal(() => picks[sceneKey()] ?? null);
   const [play, setPlay] = createSignal(null);
-  const ui = { trying, setTrying, stats, setStats, setPlay: (fn) => setPlay(() => fn), sweep: () => sweep(), pick: (id) => pick(id) };
+  const ui = { trying, setTrying, stats, setStats, setPlay: (fn) => setPlay(() => fn), sweep: () => sweep(), pick: (id) => pick(id), toList: () => goTo(selectedCard()), toBar: () => goTo(under.querySelector("button")) };
   const scene = createMemo(() => {
     const key = sceneKey();
     return key ? untrack(() => buildScene(key, app, ui)) : null;
@@ -177,15 +177,30 @@ export function Home(props) {
     wake();
   });
 
-  // Enter on the selected item, or a second click on it.
+  // What there is to use in the frame, such as a board to play or a player to move to another team.
+  const INSIDE = "button, a[href], input, textarea, [tabindex='0']";
+  const inside = () => [...frame.querySelectorAll(INSIDE)].filter((e) => e.tabIndex >= 0 && e.getClientRects().length);
+  // The keys have moved on from wherever the mouse was left.
+  const goTo = (el) => {
+    hovered = null;
+    el?.focus({ preventScroll: true });
+    return !!el;
+  };
+  const enter = () => goTo(inside()[0]);
+  // A second click on the selected item.
   const work = (it = item()) => {
     const c = it?.control;
     if (!c || it.careful) return;
+    if (it.inside) { enter(); return; }
     if (c.type === "acts") {
       const act = c.acts()[0];
       if (!act.off) act.run();
     } else if (c.type === "pick") c.pick((c.current() + 1) % c.labels().length);
     else if (c.type === "step" || c.type === "text") under.querySelector("input[type=text]")?.focus();
+  };
+  // Enter or Space on it. The arrows already change what has values, so there it goes on to what can be used in the frame.
+  const press = (it = item()) => {
+    if (!["pick", "step", "none"].includes(it?.control.type) || !enter()) work(it);
   };
   const adjust = (d) => {
     const c = item()?.control;
@@ -300,7 +315,7 @@ export function Home(props) {
   const prompt = () => {
     if (!scene()) return viewing() === null ? "Click the board to play" : "Click to open";
     if (trying()) return `Esc to stop${retry() ? ` · ${keyLabel(retry())} to restart` : ""}`;
-    return play() ? "Click the board to try it" : item()?.prompt?.() ?? "";
+    return play() ? (touchOn() ? "Tap the board to try it" : "Enter or click to try it") : item()?.prompt?.() ?? "";
   };
   const tally = () => (scene() && stats() ? `${(stats().pps ?? 0).toFixed(2)} pps · ${stats().pieces === 1 ? "1 piece" : `${stats().pieces ?? 0} pieces`}` : "");
 
@@ -317,7 +332,7 @@ export function Home(props) {
     modeRecords().then(setRecords);
     let laneY = null;
     let back = null;
-    const AIMS = "button, .frame, .stepper, .ask";
+    const AIMS = "button:not(.mapper *), .frame, .stepper, .ask";
     const focused = () => (stage.contains(document.activeElement) ? document.activeElement.closest(AIMS) : null);
     // A card that has been scrolled out of its column is nothing to point at.
     const seen = (el) => {
@@ -376,7 +391,9 @@ export function Home(props) {
     const nav = (dir) => {
       const cards = [...column.querySelectorAll(".card")];
       const sel = Math.max(0, cards.findIndex((c) => c.classList.contains("on")));
-      const cur = seen(hovered) || focused() || cards[sel] || frame;
+      const at = document.activeElement;
+      const within = at !== frame && frame.contains(at);
+      const cur = seen(hovered) || (within ? at : focused()) || cards[sel] || frame;
       hovered = null;
       wake();
       const onCard = cur.classList.contains("card");
@@ -393,8 +410,8 @@ export function Home(props) {
       const gap = (lo, hi, v) => (v < lo ? lo - v : v > hi ? v - hi : 0);
       let best = null;
       let bestScore = Infinity;
-      for (const n of [...cards, frame, ...tiles, ...root.querySelectorAll(".under button, .notice, .back")]) {
-        if (n === cur || n.tabIndex < 0 || !n.getClientRects().length || (n.parentElement === column && !seen(n))) continue;
+      for (const n of [...cards, ...(frame.contains(cur) ? [] : [frame]), ...(within ? inside() : []), ...tiles, ...root.querySelectorAll(".under button, .notice, .back")]) {
+        if (n === cur || (n.tabIndex < 0 && n !== frame) || !n.getClientRects().length || (n.parentElement === column && !seen(n))) continue;
         const r = n.getBoundingClientRect();
         const ahead = dir[0] > 0 ? r.left + r.width / 2 - c.right : dir[0] < 0 ? c.left - (r.left + r.width / 2) : dir[1] > 0 ? r.top + r.height / 2 - c.bottom : c.top - (r.top + r.height / 2);
         if (ahead <= 0) continue;
@@ -404,6 +421,7 @@ export function Home(props) {
         if (score < bestScore) { bestScore = score; best = n; }
       }
       if (best?.classList.contains("card") && !onCard && !lane) best = cards[sel];
+      if (best === frame && scene() && enter()) return;
       const next = best === frame && dir[0] !== 0 ? (back && back.from === cur ? back.lane : cy) : null;
       back = cur === frame && lane && best ? { from: best, lane: laneY } : null;
       laneY = next;
@@ -418,7 +436,17 @@ export function Home(props) {
         if (dir) { nav(dir); return true; }
         if (e.code === "Enter" && hovered?.isConnected && hovered !== document.activeElement) { hovered.click(); return true; }
         if (e.code === "Tab") { hovered = null; wake(); }
-        if (scene()) return false;
+        if (scene()) {
+          const at = document.activeElement;
+          if ((e.code === "Enter" || e.code === "Space") && !stage.contains(at)) { press(); return true; }
+          // Digits type a setting's exact value: the key goes on to the field.
+          if (/^[\d.]$/.test(e.key) && item()?.control.type === "step" && !frame.contains(at)) {
+            const field = under.querySelector("input[type=text]");
+            field?.focus();
+            field?.select();
+          }
+          return false;
+        }
         if (e.code === "Enter" && !(document.activeElement?.tagName === "BUTTON" && !document.activeElement.classList.contains("card"))) {
           app.start(selected());
           return true;
@@ -489,7 +517,7 @@ export function Home(props) {
             <For each={MODES}>{(m, i) => <i class={{ cable: true, on: selected() === i() }} style={{ "--i": i() }} />}</For>
           </Show>
         </div>
-        <nav class={{ cards: true, reel: !!scene(), long: long() }} data-z="1" data-hug="left" ref={column}>
+        <nav class={{ cards: true, reel: !!scene(), long: long(), tall: items().some((it) => it.stats) }} data-z="1" data-hug="left" ref={column}>
           <Show when={scene()} keyed fallback={
             <For each={MODES}>
               {(m, i) => (
@@ -517,7 +545,7 @@ export function Home(props) {
                       onClick={(e) => {
                         const again = was || e.detail === 0;
                         was = false;
-                        if (item()?.id === it().id && again) work(it());
+                        if (item()?.id === it().id && again) (e.detail === 0 ? press : work)(it());
                         else pick(it().id);
                       }}
                       onFocus={() => pick(it().id)}
@@ -525,6 +553,9 @@ export function Home(props) {
                       {it().lead ? it().lead() : it().icon ? <Icon name={it().icon} /> : <i class="pip" />}
                       <span class="cname">{it().label}</span>
                       <span class="cval">{it().value?.() ?? ""}</span>
+                      <Show when={it().stats}>
+                        <span class="cstats"><For each={it().stats()}>{(s) => <span><b>{read(s)[0]}</b> {read(s)[1]}</span>}</For></span>
+                      </Show>
                     </button>
                   );
                 }}

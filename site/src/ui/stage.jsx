@@ -1,48 +1,14 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
 import { ACTION_COLORS } from "../game.js";
-import { drawBlock } from "../blocks.js";
 import { TOUCH_LAYOUT } from "../app.js";
 import { route } from "../router.js";
 import { DRAWER_TABS } from "../modes.js";
-import { playing, drawerOpen, touchOn, touchHint, brush, setBrush, painting, setPainting, hud, held, settings, skin, pads } from "../state.js";
+import { playing, drawerOpen, touchOn, touchHint, painting, setPainting, hud, held, settings, pads } from "../state.js";
 import { GESTURES } from "../gestures.js";
+import { Brushes } from "./painter.jsx";
 import { Pane } from "./panes.jsx";
 import { Chord } from "./widgets.jsx";
 import { RoomRules } from "./lan.jsx";
-
-const BRUSHES = [[8, "Garbage (8)"], [1, "I (1)"], [2, "J (2)"], [3, "L (3)"], [4, "O (4)"], [5, "S (5)"], [6, "T (6)"], [7, "Z (7)"], [0, "Erase (0 or right-click)"]];
-
-function Brush() {
-  const canvases = [];
-  createEffect(() => skin(), (sk) => {
-    if (!sk.colors.length) return;
-    BRUSHES.forEach(([k], i) => {
-      const c = canvases[i];
-      const ctx = c.getContext("2d");
-      ctx.clearRect(0, 0, c.width, c.height);
-      if (k) drawBlock(ctx, 4, 4, 32, 32, k, sk);
-      else {
-        ctx.strokeStyle = "#8b8e96";
-        ctx.lineWidth = 3;
-        ctx.strokeRect(6, 6, 28, 28);
-        ctx.beginPath();
-        ctx.moveTo(10, 10); ctx.lineTo(30, 30); ctx.moveTo(30, 10); ctx.lineTo(10, 30);
-        ctx.stroke();
-      }
-    });
-  });
-  return (
-    <div id="brush" hidden={!hud.paint || (touchOn() && !painting())}>
-      <For each={BRUSHES}>
-        {([k, label], i) => (
-          <button title={label} data-k={k} class={{ on: brush() === k }} onClick={() => setBrush(k)}>
-            <canvas width="40" height="40" ref={(el) => (canvases[i()] = el)} />
-          </button>
-        )}
-      </For>
-    </div>
-  );
-}
 
 function Drawer(props) {
   const app = props.app;
@@ -116,7 +82,7 @@ export function Stage(props) {
         <button id="settings-button" class="chip-btn" title="Settings" onClick={() => app.toggleDrawer()}><span>Settings</span><Chord id="settings" /></button>
         <button id="menu-button" class="chip-btn" title="Menu (Esc)" onClick={() => app.openMenu()}><span>Menu</span><kbd>Esc</kbd></button>
       </div>
-      <Brush />
+      <div id="brush" class="brushes" hidden={!hud.paint || (touchOn() && !painting())}><Brushes /></div>
       <div id="finish" hidden={!hud.finish}>
         <button id="watch-button" class="chip-btn" onClick={() => app.watchLast()}><span>Watch replay</span><kbd>W</kbd></button>
         <button id="retry-button" class="chip-btn" onClick={() => app.retry()}><span>Retry</span><kbd>R</kbd></button>

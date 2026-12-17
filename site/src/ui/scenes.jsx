@@ -260,13 +260,48 @@ function skins(app, ui) {
   return { width: BOARD, items, sweeps: true, start: () => settings.skin, View: (props) => <DemoBoard skin={props.item?.skin} /> };
 }
 
+// What each saved round came to. A round never changes, so it is only worked out once.
+const totals = new Map();
+const SLICE_MS = 8;
+
+const span = (ms) => {
+  const tenths = Math.round(ms / 100);
+  return `${Math.floor(tenths / 600)}:${(tenths % 600 / 10).toFixed(1).padStart(4, "0")}`;
+};
+
+function outcome(info) {
+  const said = info.result.split(" · ")[0];
+  return /^\d+:/.test(said) ? "cleared" : said;
+}
+
 function replays(app) {
   const [entries, setEntries] = createSignal(null);
+  const [known, setKnown] = createSignal(0);
   createEffect(replaysChanged, () => { app.replayEntries().then(setEntries); });
+  createEffect(entries, (list) => {
+    let timer;
+    const left = (list ?? []).filter((e) => !totals.has(e.key));
+    const some = () => {
+      const until = performance.now() + SLICE_MS;
+      while (left.length && performance.now() < until) {
+        const { key, text } = left.shift();
+        totals.set(key, app.replayTotals(text));
+      }
+      setKnown(totals.size);
+      if (left.length) timer = setTimeout(some);
+    };
+    if (left.length) timer = setTimeout(some);
+    return () => clearTimeout(timer);
+  });
+  const rates = (key, info) => {
+    known();
+    const t = totals.get(key);
+    return [[span(t?.time_ms ?? info.duration_ms), "time"], [t ? t.apm.toFixed(1) : "–", "APM"], [t ? t.pps.toFixed(2) : "–", "PPS"]];
+  };
   const mode = (name) => MODES.find((m) => name.startsWith(m.name));
   const open = {
     id: "open", label: "Open a file", icon: "replays",
-    hint: () => (entries()?.length ? "The latest 100 rounds are kept in this browser. You can add others from a file." : "Nothing saved yet. Finish a round and it is kept here, or open a replay file."),
+    hint: () => (entries()?.length ? "Your latest 100 rounds. Add others from a file." : "Nothing saved yet. Finish a round, or open a file."),
     control: {
       type: "acts",
       acts: () => [{
@@ -280,7 +315,7 @@ function replays(app) {
   };
   const items = createMemo(() => (entries() ? [
     ...entries().map(({ key, text, info }) => ({
-      id: key, label: mode(info.mode)?.short ?? mode(info.mode)?.name ?? info.mode, icon: mode(info.mode)?.icon ?? "replays", value: () => info.result.split(" · ")[0], text,
+      id: key, label: mode(info.mode)?.short ?? mode(info.mode)?.name ?? info.mode, icon: mode(info.mode)?.icon ?? "replays", value: () => outcome(info), stats: () => rates(key, info), text,
       hint: `${info.result || "No result"} · ${ago(info.date)}`,
       prompt: () => "Click the board to watch",
       control: {

@@ -21,6 +21,8 @@ export const TOUCH_LAYOUT = [
   ["hold", "H", 0, 0, "right"], ["rotate_180", "⟲", 1, 0, "right"], ["rotate_ccw", "↺", 0, 1, "right"], ["rotate_cw", "↻", 1, 1, "right"],
 ];
 
+// What the "forward" replay control skips.
+const REPLAY_SKIP_MS = 5000;
 const TEXT = ["INPUT", "TEXTAREA"];
 const FOUND_MS = 1600;
 // Time for the menu to finish arriving.
@@ -237,6 +239,18 @@ export class App {
       if (!info.error) out.push({ key: k, text, info });
     }
     return out;
+  }
+
+  /** How a saved round ended, played through to its last move: files don't hold the rates. */
+  replayTotals(text) {
+    const s = new this.session.constructor();
+    try {
+      if (s.start_replay(text)) return null;
+      for (let left = JSON.parse(s.replay_info()).duration_ms; left > 0; left -= REPLAY_SKIP_MS) s.replay_control("forward");
+      return JSON.parse(s.stats());
+    } finally {
+      s.free();
+    }
   }
 
   bindPaint(canvas) {
@@ -509,6 +523,12 @@ export class App {
   }
 
   padNav(name) {
+    // What the keys work by themselves, the controller does too.
+    const key = { b14: "ArrowLeft", "a0-": "ArrowLeft", b15: "ArrowRight", "a0+": "ArrowRight", b12: "ArrowUp", "a1-": "ArrowUp", b13: "ArrowDown", "a1+": "ArrowDown", b0: "Space", b2: "Backspace", b1: "Escape" }[name];
+    if (key && document.activeElement?.hasAttribute("data-pad")) {
+      if (document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { code: key, bubbles: true, cancelable: true })) && key === "Escape") this.back();
+      return;
+    }
     if (!this.drawerOpen && this.consoleApi) {
       const dir = { b14: [-1, 0], "a0-": [-1, 0], b15: [1, 0], "a0+": [1, 0], b12: [0, -1], "a1-": [0, -1], b13: [0, 1], "a1+": [0, 1] }[name];
       if (dir) { this.consoleApi.nav(dir); return; }

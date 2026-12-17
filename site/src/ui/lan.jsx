@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
-import { settings } from "../state.js";
+import { settings, touchOn } from "../state.js";
 import { inviteLink } from "../net.js";
+import { MapPainter, hasFullRow } from "./painter.jsx";
 import { Box, Btn, Row, Seg } from "./widgets.jsx";
 
 const ROOM_MODES = [["Free for all", "ffa"], ["Teams", "teams"], ["Knockout", "knockout"]];
@@ -73,11 +74,11 @@ export function RoomRules(props) {
           <Seg labels={o.maps.map((m) => m.name)} current={preset()} onPick={(i) => { setDraft(o.maps[i].text); net.setRules({ map: o.maps[i].text }); }} />
         </Row>
         <div class="mapedit">
-          <textarea class="mapbox" rows="6" spellcheck="false" value={draft()} onInput={(e) => setDraft(e.target.value)}
-            placeholder={"one row per line, bottom row last\n. empty   # garbage   IJLOSTZ coloured\n#########.\n####.#####"} />
+          <MapPainter value={draft()} onChange={setDraft} />
           <div class="bar">
-            <Btn kind="accent" onClick={() => net.setRules({ map: draft() })}>use this map</Btn>
-            <Btn onClick={() => navigator.clipboard?.writeText(s().map || "")}>copy</Btn>
+            <Btn kind="accent" disabled={hasFullRow(draft())} onClick={() => net.setRules({ map: draft() })}>use this map</Btn>
+            <Btn onClick={() => setDraft("")}>clear</Btn>
+            <Btn onClick={() => navigator.clipboard?.writeText(draft())}>copy</Btn>
           </div>
         </div>
         <Show when={net.ui.error}>
@@ -161,15 +162,6 @@ function Invites(props) {
   );
 }
 
-function MapEditor(props) {
-  return (
-    <>
-      <p class="muted">The rows every board starts with, one per line, bottom row last: . empty, # garbage, IJLOSTZ coloured.</p>
-      <textarea class="mapbox" rows="12" spellcheck="false" value={props.draft()} onInput={(e) => props.setDraft(e.target.value)} placeholder={"#########.\n####.#####"} />
-    </>
-  );
-}
-
 function Lobby(props) {
   const net = props.app.net;
   const info = () => net.infoNow() || {};
@@ -202,7 +194,7 @@ const FIRST_TO = [1, 2, 3, 5];
 const KINDS = ["free_for_all", "teams", "knockout"];
 
 // Finding a room, waiting for its host, and the room itself are three sets of items over one page.
-export function lanScene(app) {
+export function lanScene(app, ui) {
   const net = app.net;
   const o = net.options();
   const info = () => net.infoNow() || {};
@@ -296,8 +288,16 @@ export function lanScene(app) {
     rule("garbage", "Garbage", () => garbage()?.name ?? "", () => garbage()?.about ?? "", { labels: () => o.garbage.map((g) => g.name), current: () => o.garbage.indexOf(garbage()), pick: set("garbage", o.garbage.map((g) => g.id)) }),
     rule("map", "Map", () => info().map_name || "Empty", "The rows on every board at the start.", { labels: () => o.maps.map((m) => m.name), current: () => o.maps.findIndex((m) => m.text === rules().map), pick: (i) => { setDraft(o.maps[i].text); net.setRules({ map: o.maps[i].text }); } }),
     ...(host() ? [{
-      id: "draw", label: "Draw a map", hint: "Type the rows yourself.",
-      control: { type: "acts", acts: () => [{ label: "Use this map", run: () => net.setRules({ map: draft() }) }, { label: "Copy", quiet: true, run: () => navigator.clipboard?.writeText(draft()) }] },
+      id: "draw", label: "Draw a map", inside: true, hint: () => `The rows every board starts with.${touchOn() ? "" : " Right-click erases."}`, value: () => (draft() === (rules().map || "") ? "" : "not in use yet"),
+      control: {
+        type: "acts",
+        acts: () => [
+          { label: "Use this map", off: hasFullRow(draft()), run: () => net.setRules({ map: draft() }) },
+          { label: "Clear", quiet: true, run: () => setDraft("") },
+          { label: "Copy", quiet: true, run: () => navigator.clipboard?.writeText(draft()) },
+          { label: "Paste", quiet: true, run: () => navigator.clipboard?.readText().then((t) => setDraft(t.trim())).catch(() => {}) },
+        ],
+      },
     }] : []),
   ];
 
@@ -314,7 +314,7 @@ export function lanScene(app) {
         <Match when={where() === "inside"}>
           <Switch fallback={<Lobby app={app} />}>
             <Match when={props.item?.id === "invites"}><Invites app={app} /></Match>
-            <Match when={props.item?.id === "draw"}><MapEditor draft={draft} setDraft={setDraft} /></Match>
+            <Match when={props.item?.id === "draw"}><MapPainter value={draft()} onChange={setDraft} onLeave={() => ui.toBar()} /></Match>
           </Switch>
         </Match>
       </Switch>

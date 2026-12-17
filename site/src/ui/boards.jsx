@@ -138,6 +138,7 @@ export function TryBoard(props) {
     if (bot() || !board || capturing() || app.input.capture) return;
     if (pressed && e.code === "Escape") {
       canvas.blur();
+      ui.toList();
       e.preventDefault();
       e.stopPropagation();
       return;
