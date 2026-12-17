@@ -26,10 +26,14 @@ const PANEL := NEXT_COL + SIDE
 const GAP := 0
 const PIECE := 0.8
 const STATS_ROW := 15
-const ROWS := 25
 const REPLAY_ROWS := 2
-## Rows of head room above the boards, where a callout goes when the stack is too tall for it on the board.
-const HEAD := 4
+## A player's frame: how far down the grid it starts, and its height. See _panel_frame.
+const FRAME_TOP := 0.74
+const FRAME_ROWS := 22.65
+## Least room over and under the frames: in pixels for the buttons along the edges of the window, and in rows for
+## a piece entering over the frame and the score of a LAN match under it.
+const EDGE := 46.0
+const MARGIN := 1.2
 const BRUSHES := [8, 1, 2, 3, 4, 5, 6, 7, 0]
 const BRUSH_CELL := 34.0
 
@@ -320,10 +324,10 @@ func _place_chips() -> void:
 	_hud.visible = not pages.is_open()
 	var fw := _finish.get_combined_minimum_size()
 	_finish.size = fw
-	_finish.position = Vector2((_stage().x - fw.x) / 2.0, vp.y - 18 - fw.y)
+	_finish.position = Vector2((_stage().x - fw.x) / 2.0, vp.y - 10 - fw.y)
 	var vw := _vod.get_combined_minimum_size()
 	_vod.size = vw
-	_vod.position = Vector2(_stage().x - 18 - vw.x, vp.y - 18 - vw.y)
+	_vod.position = Vector2(_stage().x - 12 - vw.x, vp.y - 10 - vw.y)
 
 
 func can_watch_last() -> bool:
@@ -425,6 +429,7 @@ func _release_inputs() -> void:
 
 func open_pages(page := "play") -> void:
 	_release_inputs()
+	game.rest_bot()
 	if game.in_practice():
 		game.stop_replay()
 	pages.open(page)
@@ -1803,7 +1808,7 @@ func _stack_top(bytes: PackedByteArray) -> float:
 
 ## Draws a clear's callout above its effects with its bottom 1.7 cells above `row` (exported board rows), so it
 ## never covers the stack, on the side of the board away from `col` (the piece's mean column); when that would poke
-## above the field it sits above the whole board instead, in the head room.
+## above the field it sits near the bottom of the board instead, over blocks that are buried.
 ## It pops in from the left, holds, then drifts up a row and fades.
 func _callout(f: Dictionary, entries: Array, at: float, row: float, col: float, shake: Vector2) -> void:
 	var age := Time.get_ticks_msec() / 1000.0 - at
@@ -1832,7 +1837,7 @@ func _callout(f: Dictionary, entries: Array, at: float, row: float, col: float, 
 	var top: float = f.y - RiceltrisGame.SHOWN_ABOVE * cell
 	var bottom := top + row * cell - cell * 1.7
 	if bottom - height * 1.12 - rise < f.y:
-		bottom = top - cell * 0.1
+		bottom = f.y + (f.h - 0.5) * cell
 	var cy := bottom - lowest - height / 2.0
 	var ax: float = f.x + cell * 0.5 if left else f.x + width - cell * 0.5
 	var pop := 0.18
@@ -2161,14 +2166,22 @@ func _place_table(play: Rect2) -> void:
 	var versus: bool = stats.versus and not bot_stats.is_empty() and bot_board.size() == board.size()
 	var portrait := not versus and play.size.y > play.size.x * 1.1
 	var cols := 40.0 if portrait else (2.0 * PANEL + GAP if versus else float(PANEL))
-	var top := float(REPLAY_ROWS) if game.in_replay() else 0.0
-	var rows := (27.0 if portrait else float(ROWS)) + top + HEAD
-	_u = floorf(minf(play.size.x / cols, play.size.y / (rows * 2.0)))
+	var replay: bool = game.in_replay()
+	var top := float(REPLAY_ROWS) if replay else 0.0
+	# The frames sit in the middle of the height, or under the replay bar.
+	var rows := 27.0 + top
+	var deep := play.size.y / rows
+	if not portrait:
+		rows = FRAME_ROWS + (top + FRAME_TOP if replay else 0.0)
+		deep = minf((play.size.y - 2.0 * EDGE) / rows, play.size.y / (rows + 2.0 * MARGIN))
+		if not replay:
+			top = -FRAME_TOP
+	_u = floorf(minf(play.size.x / cols, deep / 2.0))
 	if _u < 3:
 		return
 	_c = _u * 2.0
 	_ox = play.position.x + floorf((play.size.x - cols * _u) / 2.0)
-	_oy = play.position.y + floorf((play.size.y - rows * _c) / 2.0) + (top + HEAD) * _c
+	_oy = play.position.y + floorf((play.size.y - rows * _c) / 2.0 + top * _c)
 	var now := Time.get_ticks_msec() / 1000.0
 	flashes = flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
 	bot_flashes = bot_flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)

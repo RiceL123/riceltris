@@ -765,8 +765,18 @@ impl RiceltrisGame {
     #[func]
     fn bot_engine_restarted(&mut self) {
         let config = self.bot_config.clone();
-        if let Some(bot) = &mut self.bot {
+        // A replay puts the bot aside along with its game, and gives it back when it is left.
+        let aside = [&mut self.replay, &mut self.practice].into_iter().flatten().filter_map(|r| r.saved.1.as_mut());
+        for bot in self.bot.iter_mut().chain(aside) {
             bot.engine_restarted(&config);
+        }
+    }
+
+    /// Gives back the memory of the bot's search while its game is left for the menu or a replay.
+    #[func]
+    fn rest_bot(&mut self) {
+        if let Some(bot) = &mut self.bot {
+            bot.rest();
         }
     }
 
@@ -844,6 +854,7 @@ impl RiceltrisGame {
         self.stop_replay();
         let pb = Playback::new(rep);
         let game = std::mem::replace(&mut self.game, pb.game.clone());
+        self.rest_bot();
         let bot = self.bot.take();
         self.events.clear();
         self.bot_events.clear();
