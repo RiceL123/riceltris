@@ -24,6 +24,7 @@ export function searchItems(app) {
     setting("handling", "arr", "ARR", "auto repeat rate speed", s.arr ? `${s.arr} ms` : "instant"),
     setting("handling", "sdf", "SDF", "soft drop factor speed", s.sdf >= SDF_INSTANT ? "instant" : `${s.sdf}×`),
     setting("handling", "order", "Piece order", "7-bag 14-bag random randomizer", RANDOMIZERS[s.randomizer]),
+    setting("controls", "touch", "Touch controls", "gestures swipe drag tap flick on-screen buttons mobile phone", s.touch === "buttons" ? "Buttons" : "Gestures"),
     setting("controls", "hud", "Input display", "show pressed keys buttons overlay hud", onOff(s.input_hud)),
     ...SHORTCUT_ORDER.map((id) => setting("controls", `shortcut-${id}`, `${SHORTCUT_LABELS[id]} shortcut`, "key binding hotkey", chordParts(s.shortcuts[id], keyLabel).join(" "))),
     ...ACTION_ORDER.map((a) => setting("controls", `bind-${a}`, ACTION_LABELS[a], "key binding keyboard controller button rebind", keys(s.keys[a] ?? []))),

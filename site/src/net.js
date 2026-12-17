@@ -224,7 +224,7 @@ export class Net {
 
   enterGame(push = true) {
     this.app.feed = new RoomFeed(this.app, this.room);
-    this.app.screen.opp = {};
+    this.app.screen.dropOpponents();
     this.put((s) => {
       s.overlay = true;
       s.chat = JSON.parse(this.room.chat_log());

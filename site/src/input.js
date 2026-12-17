@@ -14,6 +14,7 @@ export class Input {
     this.pressedAt = {};
     this.padState = new Map();
     this.capture = null;
+    this.byTouch = true;
     const look = () => setPads([...(navigator.getGamepads?.() ?? [])].some(Boolean));
     addEventListener("gamepadconnected", look);
     addEventListener("gamepaddisconnected", look);
@@ -60,6 +61,7 @@ export class Input {
     if (e.repeat) return this.actionForKey(e.code) !== undefined;
     const action = this.actionForKey(e.code);
     if (action === undefined) return false;
+    this.byTouch = false;
     this.push(action, true, this.source(`k${e.code}`));
     return true;
   }
@@ -107,11 +109,13 @@ export class Input {
       return;
     }
     for (const action of this.actionsForPad(name)) {
+      this.byTouch = false;
       this.push(action, pressed, PAD_SOURCE + ((index * 16 + name.length + name.charCodeAt(1)) % 90));
     }
   }
 
   touch(action, pressed, finger) {
+    this.byTouch = true;
     this.push(action, pressed, TOUCH_SOURCE + (finger % 50));
   }
 

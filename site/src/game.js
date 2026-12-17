@@ -1,6 +1,7 @@
 import { FxLayer, fxCapacity, reducedMotion, rgba } from "./fx.js";
 import { BOMB, BlockSprites, GHOST, GridCache, PLAIN, drawBomb, drawPiece } from "./blocks.js";
 import { Layers } from "./layers.js";
+import { beside, buttonBlock, isSmall, upright } from "./phone.js";
 
 const C = {
   bg: "#0d0e10", panel: "#17181b", line: "#33363d", tick: "#8a8d95", text: "#ecebe6", dim: "#80838b", faint: "#2c2f35",
@@ -19,7 +20,13 @@ const BOARD_COL = SIDE - 1;
 const NEXT_COL = BOARD_COL + 20.75;
 const PANEL = NEXT_COL + SIDE;
 const GAP = 0;
-const HEAD = 4;
+// A player's frame: how far down the grid it starts, which is the room a piece needs to enter over it, and its height.
+const FRAME_TOP = 1.1;
+const FRAME_ROWS = 22.3;
+// Least room over and under the frames, in pixels, for the buttons along the top and bottom of the screen.
+const EDGE = 46;
+// A panel that fills the height, for a phone on its side.
+const TIGHT_ROWS = 23.7;
 const PIECE = 0.8;
 const STATS_ROW = 15;
 const REPLAY_ROWS = 2;
@@ -61,6 +68,7 @@ export class GameScreen {
     this.fields = {};
     this.finesseAt = -1e9;
     this.goAt = -1e9;
+    this.overAt = -1e9;
     Object.assign(this, noBoard());
     this.stats = {};
     this.history = new Float32Array();
@@ -68,7 +76,7 @@ export class GameScreen {
     this.opp = {};
     this.opps = [];
     this.oppCount = 0;
-    this.touchRects = [];
+    this.insets = { top: 0, right: 0, bottom: 0, left: 0 };
     this.W = app.wasm.board_width();
     this.H = app.wasm.board_height();
     this.above = app.wasm.shown_above();
@@ -102,6 +110,9 @@ export class GameScreen {
     this.canvas.width = w;
     this.canvas.height = h;
     this.dpr = dpr;
+    // The notch and the home bar, which the page is drawn under.
+    const css = getComputedStyle(this.canvas.parentElement);
+    for (const side in this.insets) this.insets[side] = parseFloat(css.getPropertyValue(`--inset-${side}`)) || 0;
     this.layer.resize(w, h, r, dpr);
     this.layer.open(this.fx);
   }
@@ -176,7 +187,8 @@ export class GameScreen {
         case "finesse_fault": this.finesseAt = now; break;
         case "lines_cleared": this.flashes.push([ev.rows, now]); if (this.callout.at === now) this.callout.row = Math.min(...ev.rows); break;
         case "started": this.callout = { lines: [], at: -1e9 }; this.goAt = now; break;
-        case "finished": case "top_out": app.roundOver(); break;
+        case "piece_locked": app.gestures.locked(); break;
+        case "finished": case "top_out": this.overAt = now; app.roundOver(); break;
       }
       this.dirty = true;
     }
@@ -197,14 +209,7 @@ export class GameScreen {
       if (st.callout.at === now) st.callout.row = Math.min(st.callout.row ?? this.H, this.stackTop(st.board));
       st.flashes = st.flashes.filter((f) => now - f[1] < FLASH_MS);
     }
-    for (const id of Object.keys(this.opp)) {
-      if (seen.has(isNaN(id) ? id : Number(id))) continue;
-      this.layer.forget(`o${id}`);
-      this.layers.forget(`o${id}`);
-      delete this.fields[`o${id}`];
-      this.opp[id].fx.free();
-      delete this.opp[id];
-    }
+    this.dropOpponents(seen);
     if (opps.length !== this.oppCount) { this.oppCount = opps.length; this.dirty = true; }
     this.opps = opps;
     if (setBoard(this, feed.board())) this.dirty = true;
@@ -224,13 +229,25 @@ export class GameScreen {
       || now < this.meterHold.until + LAND_MS || opps.some((o) => now < this.opp[o.id].meterHold.until + LAND_MS);
     if (this.dirty || animating || due) {
       this.history = feed.history();
-      this.oppHistory = opps.length === 1 ? opps[0].history() : new Float32Array();
+      this.oppHistory = opps.length === 1 && !this.L?.boards ? opps[0].history() : new Float32Array();
       this.peaks = this.sharedPeaks([this.history, this.oppHistory]);
       this.render(now);
       this.dirty = false;
       this.drawnAt = now;
     }
     this.layer.frame(now);
+  }
+
+  /** Frees what is kept for opponents who are not among the ids to `keep`. */
+  dropOpponents(keep = new Set()) {
+    for (const id of Object.keys(this.opp)) {
+      if (keep.has(isNaN(id) ? id : Number(id))) continue;
+      this.layer.forget(`o${id}`);
+      this.layers.forget(`o${id}`);
+      delete this.fields[`o${id}`];
+      this.opp[id].fx.free();
+      delete this.opp[id];
+    }
   }
 
   oppState(id) {
@@ -250,7 +267,7 @@ export class GameScreen {
     const shown = now < hold.until ? Math.min(hold.value, pending) : pending;
     const originX = from.x;
     const originY = from.y - this.above * from.cell;
-    const meterX = to.x - 2 - this.L.cw * 0.24;
+    const meterX = to.x - 2 - (this.L.boards && receiver !== this ? to.cell * 0.4 : this.L.cw * 0.24);
     const meterY = to.y + Math.max(0, to.h - shown - ev.attack / 2) * to.cell;
     const color = this.palette?.[ev.piece] ?? 0xf0503cff;
     const land = fx.launch(this.W / 2, (this.impactTopOf(fromKey) ?? 12) + 0.5, (meterX - originX) / from.cell, (meterY - originY) / from.cell, ev.attack, color, now);
@@ -265,22 +282,41 @@ export class GameScreen {
     const cssW = this.canvas.width / this.dpr;
     const cssH = this.canvas.height / this.dpr;
     const n = this.opps.length;
-    const portrait = cssH > cssW * 1.1 && n === 0;
-    const touch = this.app.touchOn;
-    const reserve = touch ? (portrait ? 0.3 : 0) : 0;
-    const sideL = touch && !portrait ? 0.17 : 0;
-    const usableW = cssW * (1 - 2 * sideL);
-    const usableH = cssH * (1 - reserve);
+    const { touchOn: touch, feed, settings } = this.app;
+    const { dpr, insets } = this;
+    const tall = cssH > cssW * 1.1;
+    const replay = feed.inReplay();
+    const buttons = touch && settings.touch === "buttons" ? buttonBlock(cssW, cssH, insets) : null;
+    const field = { above: this.above, rows: this.H - this.above };
+    const actions = replay || this.app.session.in_practice();
+    if (touch && tall) {
+      const L = upright({ w: cssW, h: cssH, dpr, insets, opponents: n, ...field, replay, actions, buttons });
+      return { cssW, cssH, ...L, cols: 22, rows: this.H, portrait: true, phone: true, tight: true, buttons };
+    }
+    const portrait = tall && n === 0;
+    const tight = touch && isSmall(cssW, cssH);
+    const sideL = touch ? (buttons?.left ?? insets.left) : 0;
+    const usableW = cssW - sideL - (touch ? (buttons?.right ?? insets.right) : 0);
+    const usableH = cssH - insets.top - insets.bottom;
     const gridCols = n >= 2 ? Math.ceil(n / 2) : 0;
-    const cols = n === 1 ? 2 * PANEL + GAP : n >= 2 ? PANEL + 2 + gridCols * 13 : portrait ? 40 : PANEL;
-    const top = this.app.feed.inReplay() ? REPLAY_ROWS : 0;
-    const rows = (portrait ? 27 : 25) + top + HEAD;
-    let cw = Math.floor(Math.min(usableW / cols, usableH / (rows * 2)) * this.dpr) / this.dpr;
-    cw = Math.max(3, cw);
+    let cols = n === 1 ? 2 * PANEL + GAP : n >= 2 ? PANEL + 2 + gridCols * 13 : portrait ? 40 : PANEL;
+    const top = replay ? REPLAY_ROWS : 0;
+    const framed = !tight && !portrait;
+    // The frames sit in the middle of the height, or under the replay bar.
+    const rows = framed ? FRAME_ROWS + (replay ? top + FRAME_TOP : 0) : (tight ? TIGHT_ROWS : 27) + top;
+    const deep = framed ? Math.min((usableH - 2 * EDGE) / rows, usableH / (FRAME_ROWS + 2 * FRAME_TOP)) : usableH / rows;
+    const unit = (across) => Math.max(3, Math.floor(Math.min(usableW / across, deep / 2) * dpr) / dpr);
+    // On a touch screen your board is never smaller for having opponents: they move out beside it instead. On a phone
+    // they always do, so your board stays in the middle.
+    const inset = touch && n > 0 && (tight || unit(PANEL) > unit(cols));
+    if (inset) cols = PANEL;
+    const cw = unit(cols);
     const ch = cw * 2;
-    const ox = cssW * sideL + Math.floor((usableW - cols * cw) / 2);
-    const oy = Math.floor((usableH - rows * ch) / 2) + (top + HEAD) * ch;
-    return { cssW, cssH, cw, ch, ox, oy, cols, rows, portrait, touchTop: cssH * (1 - reserve) };
+    const ox = sideL + Math.floor((usableW - cols * cw) / 2);
+    const oy = insets.top + Math.floor((usableH - rows * ch) / 2 + (framed && !replay ? -FRAME_TOP : top) * ch);
+    const k = Math.max(1, Math.min(1.6, Math.min(cssW, cssH) / 390));
+    const boards = inset ? beside({ w: cssW, h: cssH, dpr, insets, opponents: n, ...field, cell: ch, panelRight: ox + cols * cw, actions, buttons, k }) : null;
+    return { cssW, cssH, cw, ch, ox, oy, cols, rows, portrait, tight, boards, buttons, k };
   }
 
   text(col, row, s, color, opts = {}) {
@@ -299,9 +335,10 @@ export class GameScreen {
     ctx.fillText(s, ox + col * cw, oy + row * ch + ch / 2, opts.fit ? opts.fit * cw : undefined);
   }
 
-  tag(x, y, label, bg, fg, align = "left") {
+  tag(x, y, label, bg, fg, align = "left", unit = this.L.cw) {
     const ctx = this.ctx;
-    const { cw, ch } = this.L;
+    const cw = unit;
+    const ch = unit * 2;
     const size = (cw / 0.6) * 0.95;
     ctx.font = `700 ${size}px ${DISPLAY}`;
     ctx.letterSpacing = `${Math.round(size * 0.12)}px`;
@@ -351,6 +388,12 @@ export class GameScreen {
 
   render(now) {
     const L = (this.L = this.layout());
+    const boardTop = L.oy + this.above * L.ch;
+    if (this.app.touchOn && boardTop !== this.boardTop) {
+      // The paint colours sit just over the board.
+      this.boardTop = boardTop;
+      this.canvas.parentElement.style.setProperty("--board-top", `${boardTop}px`);
+    }
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const s = this.stats;
@@ -365,15 +408,18 @@ export class GameScreen {
     for (const d of sides) d.shift = [Math.round(d.fx.shake_x(now) * L.ch), Math.round(d.fx.shake_y(now) * L.ch)];
     const back = () => this.back(sides, hud);
     if (sides.some((d) => d.shift[0] || d.shift[1])) back();
-    else this.keep("back", 0, 0, this.canvas.width, this.canvas.height, [L.cw, L.ox, L.oy, L.portrait, this.dpr, hud, this.app.skin, ...sides.flatMap((d) => d.inputs)], back);
+    else this.keep("back", 0, 0, this.canvas.width, this.canvas.height, [L.cw, L.ox, L.oy, L.portrait, L.phone, L.count, this.dpr, hud, this.app.skin, ...sides.flatMap((d) => d.inputs)], back);
     for (const d of sides) this.side(d, now);
-    if (!L.portrait && now - this.finesseAt < CALLOUT_MS) this.text(SIDE / 2, 11, "FINESSE", C.bad, { align: "center", bold: true, display: true });
+    // Every column of a drag is a press, so finesse means nothing there.
+    if (!L.portrait && !this.app.gestures.playing && now - this.finesseAt < CALLOUT_MS) this.text(SIDE / 2, 11, "FINESSE", C.bad, { align: "center", bold: true, display: true });
     if (hud) this.overlay(0, 12, (action) => (replay ? s.inputs.includes(action) : this.app.input.lit(action, now)));
-    if (L.portrait) this.portraitLine(s);
+    if (L.phone) this.phoneLine(s);
+    else if (L.portrait) this.portraitLine(s);
     for (const d of sides) this.overlays(d.field, d.s, now, !!d.o);
-    if (this.opps.length >= 2) this.opps.forEach((o, i) => this.miniBoard(PANEL + 2 + Math.floor(i / 2) * 13, (i % 2) * 12 + 0.5, o, now));
-    if (replay) this.replayBar(this.app.feed.replayInfo());
-    if (this.app.touchOn) this.renderTouch(L);
+    if (L.boards) this.opps.forEach((o, i) => this.smallBoard(L.boards[i], o, now));
+    else if (this.opps.length >= 2) this.opps.forEach((o, i) => this.miniBoard(PANEL + 2 + Math.floor(i / 2) * 13, (i % 2) * 12 + 0.5, o, now));
+    if (replay) (L.phone ? this.phoneReplayBar(this.app.feed.replayInfo()) : this.replayBar(this.app.feed.replayInfo()));
+    if (L.buttons) this.app.layoutTouch(L);
   }
 
   /** Draws a part of the screen, given in device pixels, through its layer: `paint` runs only when `inputs` change. */
@@ -394,10 +440,12 @@ export class GameScreen {
   sides(s) {
     const wide = (base) => ({ base, hold: [base, SIDE], col: base + BOARD_COL, queue: [base + NEXT_COL, SIDE] });
     const me = { key: "me", s, fx: this.fx, view: this, title: this.app.feed.title(s), color: C.text, history: this.history, next: s.next };
-    const sides = [this.L.portrait
+    const sides = [this.L.phone
+      ? { ...me, col: 0, next: s.next.slice(0, this.L.count) }
+      : this.L.portrait
       ? { ...me, hold: [1, 9], col: 9, queue: [30.25, 9], next: s.next.slice(0, 4) }
       : { ...me, ...wide(0), lines: this.myLines(s) }];
-    if (this.opps.length === 1) {
+    if (this.opps.length === 1 && !this.L.boards) {
       const o = this.opps[0];
       const st = this.opp[o.id];
       sides.push({
@@ -434,8 +482,9 @@ export class GameScreen {
       const queue = () => this.nextBox(d.queue[0], 1, d.queue[1], d.next);
       this.shaken(d, () => {
         if (d.base !== undefined) this.panelFrame(d.base);
-        this.holdBox(d.hold[0], 1, d.hold[1], d.s);
-        if (this.L.portrait) queue();
+        if (this.L.phone) this.phoneBoxes(d);
+        else this.holdBox(d.hold[0], 1, d.hold[1], d.s);
+        if (this.L.portrait && !this.L.phone) queue();
         this.stack(d);
         if (d.left) this.tag(d.field.x + d.field.cell * this.W + this.L.cw * 0.6, this.finishY(d), `${d.left}`, C.accent, C.ink);
         if (!this.L.portrait) queue();
@@ -502,7 +551,29 @@ export class GameScreen {
     ctx.drawImage(grid, f.x, f.y, w, h);
     const sheets = this.sheets(f);
     view.locked.forEach((c, i) => { if (c) this.cell(f, sheets, i, c); });
-    this.tag(f.x + w / 2, f.y + h + ch * 0.62, String(title).toUpperCase(), color, C.ink, "center");
+    if (this.L.phone) this.tag(f.x + w / 2, this.L.foot, String(title).toUpperCase(), color, C.ink, "center", 7.5 * this.L.k);
+    else this.tag(f.x + w / 2, f.y + h + ch * 0.62, String(title).toUpperCase(), color, C.ink, "center");
+  }
+
+  /** Hold and next on an upright phone, in pixels rather than columns. */
+  phoneBoxes({ s, next }) {
+    const { hold, next: queue, across, piece, k } = this.L;
+    const { skin } = this.app;
+    const sheet = this.sprites.sheet(skin, piece, this.dpr);
+    const box = (rect, title) => {
+      this.ctx.fillStyle = C.panel;
+      this.ctx.fillRect(...rect);
+      this.frame(...rect);
+      this.tag(rect[0] - 1, rect[1], title, C.text, C.ink, "left", 6.4 * k);
+    };
+    const put = (kind, x, y, w, h, used) => drawPiece(this.ctx, this.pieceCells[kind], kind, x + (w - 4 * piece) / 2, y + (h - 2 * piece) / 2, piece, skin, used, sheet);
+    const lip = 5 * k;
+    box(hold, "HOLD");
+    if (s.hold > 0) put(s.hold, hold[0], hold[1] + lip, hold[2], hold[3] - lip, s.hold_used);
+    box(queue, "NEXT");
+    const [x, y, w, h] = queue;
+    const step = (across ? w : h - lip) / next.length;
+    next.forEach((kind, i) => (across ? put(kind, x + i * step, y + lip, step, h - lip) : put(kind, x, y + lip + i * step, w, step)));
   }
 
   /** Blocks for above the field, which need see-through corners, and for inside it. */
@@ -547,26 +618,55 @@ export class GameScreen {
 
   miniBoard(col, row, o, now) {
     const { cw, ch, ox, oy } = this.L;
+    const f = { x: ox + (col + 1) * cw, y: oy + (row + 1) * ch, cell: cw, h: this.H - this.above };
+    const w = this.W * cw;
+    const h = f.h * cw;
+    this.opponent(f, o, now, {
+      area: [f.x - cw, f.y - ch, w + cw * 3, h + ch + cw], letters: this.W, unit: cw, nameY: f.y - ch * 0.45,
+      ko: cw * 1.4, line: Math.max(2, cw * 0.35), meter: [f.x - cw * 0.6, cw * 0.4],
+    });
+  }
+
+  /** An opponent on a touch screen, where `f` came from the layout. */
+  smallBoard(f, o, now) {
+    const { k } = this.L;
+    const name = 14 * k;
+    const room = f.room + (this.L.boards.length === 1 ? 4 * k : 0);
+    // A long name is set smaller before it is cut short. A letter is 0.84 units wide and the tag's ends are 1.8.
+    const letters = Math.max(3, Math.floor((room / (4.5 * k) - 1.8) / 0.84));
+    const unit = Math.min(5.6 * k, room / (Math.min(letters, this.opponentLabel(o).length) * 0.84 + 1.8));
+    this.fields[`o${o.id}`] = f;
+    this.opponent(f, o, now, {
+      area: [f.x - f.cell, f.y - name, Math.max(room, f.cell * (this.W + 1.5)), f.h * f.cell + name + 2], letters, unit,
+      nameY: f.y - name * 0.52, ko: Math.min(unit * 1.8, f.cell * 2), line: Math.max(1.5, f.cell * 0.35), meter: [f.x - Math.max(3, f.cell * 0.6), Math.max(2, f.cell * 0.4)],
+    });
+  }
+
+  opponentLabel(o) {
+    const teamMark = o.team !== undefined && this.app.net.info?.mode?.kind === "teams" ? `T${o.team + 1} ` : "";
+    return `${teamMark}${o.name}`;
+  }
+
+  opponent(f, o, now, { area, letters, unit, nameY, ko, line, meter }) {
     const ctx = this.ctx;
+    const cw = f.cell;
     const st = this.opp[o.id];
     const key = `o${o.id}`;
     const w = this.W * cw;
-    const h = (this.H - this.above) * cw;
-    const f = { x: ox + (col + 1) * cw, y: oy + (row + 1) * ch, cell: cw, h: this.H - this.above };
+    const h = f.h * cw;
     const dead = o.stats.state === "top_out" || o.alive === false;
-    const teamMark = o.team !== undefined && this.app.net.info?.mode?.kind === "teams" ? `T${o.team + 1} ` : "";
-    const label = `${teamMark}${o.name}`.slice(0, this.W).toUpperCase();
+    const label = this.opponentLabel(o).slice(0, letters).toUpperCase();
     const sheets = this.sheets(f);
     const from = (v) => Math.floor(v * this.dpr);
     const size = (v) => Math.ceil(v * this.dpr);
-    this.keep(key, from(f.x - cw), from(f.y - ch), size(w + cw * 3), size(h + ch + cw), [cw, f.x, f.y, this.dpr, this.app.skin, st.locked, label, dead], () => {
+    this.keep(key, from(area[0]), from(area[1]), size(area[2]), size(area[3]), [cw, f.x, f.y, this.dpr, this.app.skin, st.locked, label, dead], () => {
       this.ctx.fillStyle = C.bg;
-      this.ctx.fillRect(f.x - cw * 2, f.y - ch * 2, w + cw * 6, h + ch * 4);
+      this.ctx.fillRect(area[0] - 2, area[1] - 2, area[2] + 4, area[3] + 4);
       this.ctx.fillStyle = C.field;
       this.ctx.fillRect(f.x, f.y, w, h);
       st.locked.forEach((c, i) => { if (c && i >= this.above * this.W) this.cell(f, sheets, i, c); });
       this.frame(f.x - 2, f.y - 2, w + 3, h + 3);
-      this.tag(f.x - 2, f.y - ch * 0.45, label, dead ? C.bad : C.accent, C.ink);
+      this.tag(f.x - 2, nameY, label, dead ? C.bad : C.accent, C.ink, "left", unit);
     });
     for (const i of st.live) {
       const c = st.board[i];
@@ -578,12 +678,18 @@ export class GameScreen {
     this.layer.board(key, st.fx);
     this.layer.place(key, f.x, f.y - this.above * cw, cw);
     st.danger = o.stats.danger;
-    if (dead) this.text(col + 1 + this.W / 2, row + h / ch / 2 + 0.5, "K.O.", C.bad, { align: "center", bold: true, display: true, scale: 1.4 });
-    else if (st.danger) this.danger(f, now, true);
+    if (dead) {
+      const L = this.L;
+      if (L.boards) {
+        ctx.fillStyle = "rgba(8, 9, 10, 0.65)";
+        ctx.fillRect(f.x, f.y, w, h);
+      }
+      this.text((f.x + w / 2 - L.ox) / L.cw, (f.y + h / 2 - L.oy) / L.ch - 0.5, "K.O.", C.bad, { align: "center", bold: true, display: true, scale: ko / L.cw });
+    } else if (st.danger) this.danger(f, now, true, null, line);
     if (o.stats.pending) {
       const bar = Math.min(o.stats.pending * cw, h);
       ctx.fillStyle = C.bad;
-      ctx.fillRect(f.x - cw * 0.6, f.y + h - bar, cw * 0.4, bar);
+      ctx.fillRect(meter[0], f.y + h - bar, meter[1], bar);
     }
   }
 
@@ -608,8 +714,8 @@ export class GameScreen {
   panelFrame(base) {
     const { cw, ch, ox, oy } = this.L;
     const x = ox + (base + 0.1) * cw;
-    const y = oy + 1.1 * ch;
-    this.frame(x, y, (PANEL - 0.2) * cw, (this.H + 0.3) * ch);
+    const y = oy + FRAME_TOP * ch;
+    this.frame(x, y, (PANEL - 0.2) * cw, FRAME_ROWS * ch);
   }
 
   /** The highest row holding a locked block, ignoring the falling piece and its ghost. */
@@ -654,8 +760,8 @@ export class GameScreen {
     const ax = left ? f.x + edge : f.x + w - edge;
     const line = f.y + ((c.row ?? 12) - this.above) * f.cell - f.cell * 1.7;
     const extent = height + rise;
-    let bottom = line;
-    if (line - extent < f.y) bottom = f.y - this.above * f.cell - f.cell * 0.1;
+    // With no room over the stack it goes low on the board, over blocks that are buried, and never over the play.
+    const bottom = line - extent < f.y ? f.y + (f.h - 0.5) * f.cell : line;
     const lowest = left ? 0 : rise;
     const y0 = bottom - lowest - (height - sizes[0] / 2) - out * f.cell;
     ctx.save();
@@ -690,6 +796,19 @@ export class GameScreen {
     return x >= 0 && x < this.W && y >= 0 && y < this.H ? { x, y } : null;
   }
 
+  /** The middle of your board, across the screen. */
+  middle() {
+    return this.mine ? this.mine.x + (this.mine.cell * this.W) / 2 : innerWidth / 2;
+  }
+
+  /** Whether a point is on the hold box. */
+  onHold(px, py) {
+    const { L, mine } = this;
+    if (!L || !mine) return false;
+    const [x, y, w, h] = L.phone ? L.hold : this.boxRect(0, 1, SIDE, 4);
+    return px >= x - 6 && px <= x + w + 4 && py >= y - 10 && py <= y + h + 8;
+  }
+
   finishY({ field: f, left }) {
     return Math.round(f.y + (f.h - left) * f.cell);
   }
@@ -702,7 +821,7 @@ export class GameScreen {
   }
 
   /** The pulsing outline of a board about to top out; it passes behind the box at `behind`. */
-  danger(f, now, small = false, behind = null) {
+  danger(f, now, small = false, behind = null, line = this.L.cw * 0.35) {
     const ctx = this.ctx;
     const k = 0.5 + 0.5 * Math.sin(now / 110);
     const w = f.cell * this.W;
@@ -710,7 +829,7 @@ export class GameScreen {
     ctx.fillStyle = `rgba(240,80,60,${0.06 + 0.08 * k})`;
     ctx.fillRect(f.x, f.y, w, h);
     ctx.strokeStyle = `rgba(240,80,60,${0.55 + 0.45 * k})`;
-    ctx.lineWidth = Math.max(2, this.L.cw * 0.35);
+    ctx.lineWidth = small ? line : Math.max(2, line);
     ctx.save();
     if (behind) {
       ctx.beginPath();
@@ -750,6 +869,17 @@ export class GameScreen {
     this.text(9 + 11, 24.4, `${prog}   ${time}   ${s.pps.toFixed(2)} pps`, C.text, { align: "center", bold: true });
   }
 
+  /** The numbers on an upright phone, either side of the name under the board. */
+  phoneLine(s) {
+    const { cssW, k, foot, ox, oy, cw, ch } = this.L;
+    const prog = s.blitz ? `${s.score} pts` : s.goal > 0 ? `${s.progress}/${s.goal}` : `${s.lines}L`;
+    const time = fmtTime(s.blitz ? s.goal * 1000 - s.time_ms : s.time_ms);
+    const row = (foot - oy) / ch - 0.5;
+    const opts = { bold: true, scale: (11 * k * 0.6) / cw, fit: (cssW * 0.32) / cw };
+    this.text((8 + this.insets.left - ox) / cw, row, `${prog} ${time}`, C.text, opts);
+    this.text((cssW - 8 - this.insets.right - ox) / cw, row, `${s.pps.toFixed(2)} pps`, C.text, { ...opts, align: "right" });
+  }
+
   myLines(s) {
     const lines = [];
     if (s.blitz) {
@@ -766,7 +896,7 @@ export class GameScreen {
     lines.push(["PPS", s.pps.toFixed(2), C.text]);
     lines.push(["APM", s.apm.toFixed(1), C.text]);
     if (!s.blitz) lines.push(["KPP", s.kpp.toFixed(2), C.text]);
-    lines.push(["FINESSE", String(s.finesse), s.finesse ? C.bad : C.text]);
+    if (!this.app.gestures.playing) lines.push(["FINESSE", String(s.finesse), s.finesse ? C.bad : C.text]);
     return this.chains(lines, s);
   }
 
@@ -808,9 +938,9 @@ export class GameScreen {
   graphs(col, row, w, hist, color, peaks) {
     const cur = (idx) => (hist.length >= 3 ? hist[hist.length - 3 + idx] : 0);
     this.text(col, row, `PPS ${cur(1).toFixed(2)}`, C.dim, { display: true, scale: 0.85 });
-    this.chart(col, row + 0.55, w, 1.7, hist, 1, peaks[1], color);
+    this.chart(col, row + 0.95, w, 1.3, hist, 1, peaks[1], color);
     this.text(col, row + 2.75, `APM ${cur(2).toFixed(0)}`, C.dim, { display: true, scale: 0.85 });
-    this.chart(col, row + 3.3, w, 1.7, hist, 2, peaks[2], color);
+    this.chart(col, row + 3.7, w, 1.3, hist, 2, peaks[2], color);
   }
 
   chart(col, row, w, h, hist, idx, max, color) {
@@ -899,11 +1029,17 @@ export class GameScreen {
         this.center(f, mid, fmtTime(s.time_ms), C.text, 1.4, true);
         if (s.cheese) this.center(f, mid + 1.5, `${s.pieces} BLOCKS`, C.accent);
       }
-      this.center(f, mid + 3, net ? "waiting for the next round" : retry, C.dim);
+      this.next(f, mid + 3, net ? "waiting for the next round" : retry);
     } else if (s.state === "top_out") {
       this.banner(f, mid - 1, this.opps.length ? "K.O." : "TOP OUT", C.bad, C.ink);
-      this.center(f, mid + 1, net ? "waiting for the next round" : retry, C.dim);
+      this.next(f, mid + 1, net ? "waiting for the next round" : retry);
     }
+  }
+
+  /** What happens after a round. On a touch screen it is the only thing that says so, and has to be read over the stack. */
+  next(f, row, text) {
+    if (this.app.touchOn) this.tag(f.x + (this.W * f.cell) / 2, f.y + (row + 0.5) * f.cell, text.toUpperCase(), C.text, C.ink, "center", Math.max(7, f.cell * 0.34));
+    else this.center(f, row, text, C.dim);
   }
 
   replayBar(info) {
@@ -924,12 +1060,24 @@ export class GameScreen {
     ctx.fillStyle = C.accent;
     ctx.fillRect(barX, barY, Math.max(0, barR - barX) * Math.min(1, info.position_ms / Math.max(1, info.duration_ms)), ch * 0.2);
     this.text(cols - 1, y, speed, C.accent, { bold: true, align: "right" });
+    // With gestures they are told beside the practice button.
+    if (this.app.gestures.on) return;
     const keys = this.app.touchOn ? "← → seek · ↓ pause · ↻ ↺ speed" : "Space pause · ← → 5 s · ↑ ↓ speed · R restart · Z practice · Esc exit";
     this.text(cols / 2, y + 0.9, keys, C.dim, { align: "center", scale: 0.8 });
   }
 
-  renderTouch(L) {
-    this.app.layoutTouch(L);
+  phoneReplayBar(info) {
+    const { bar: [x, y, w], k, ox, oy, cw, ch } = this.L;
+    const ctx = this.ctx;
+    const line = (px, py, size) => [(px - ox) / cw, (py - oy) / ch - 0.5, (size * 0.6) / cw];
+    const state = info.paused ? "PAUSED" : info.finished ? "END" : "REPLAY";
+    const tagW = this.tag(x, y + 8 * k, state, C.accent, C.ink, "left", 6.4 * k);
+    const [tc, tr, scale] = line(x + tagW + 8 * k, y + 8 * k, 10.5 * k);
+    this.text(tc, tr, `${fmtTime(info.position_ms)} / ${fmtTime(info.duration_ms)}  ${info.speed}×`, C.text, { bold: true, scale });
+    ctx.fillStyle = C.panel;
+    ctx.fillRect(x, y + 18 * k, w, 4 * k);
+    ctx.fillStyle = C.accent;
+    ctx.fillRect(x, y + 18 * k, w * Math.min(1, info.position_ms / Math.max(1, info.duration_ms)), 4 * k);
   }
 }
 

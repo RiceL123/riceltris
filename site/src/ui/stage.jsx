@@ -4,7 +4,8 @@ import { drawBlock } from "../blocks.js";
 import { TOUCH_LAYOUT } from "../app.js";
 import { route } from "../router.js";
 import { DRAWER_TABS } from "../modes.js";
-import { playing, drawerOpen, touchOn, brush, setBrush, hud, held, skin, pads } from "../state.js";
+import { playing, drawerOpen, touchOn, touchHint, brush, setBrush, painting, setPainting, hud, held, settings, skin, pads } from "../state.js";
+import { GESTURES } from "../gestures.js";
 import { Pane } from "./pages.jsx";
 import { Chord } from "./widgets.jsx";
 import { RoomRules } from "./lan.jsx";
@@ -31,7 +32,7 @@ function Brush() {
     });
   });
   return (
-    <div id="brush" hidden={!hud.paint}>
+    <div id="brush" hidden={!hud.paint || (touchOn() && !painting())}>
       <For each={BRUSHES}>
         {([k, label], i) => (
           <button title={label} data-k={k} class={{ on: brush() === k }} onClick={() => setBrush(k)}>
@@ -98,16 +99,20 @@ export function Stage(props) {
   const busy = createMemo(() => playing() || app.net.ui.room || pads());
   createEffect(busy, (on) => (on ? app.run() : undefined));
   return (
-    <div id="stage" hidden={!playing()} class={{ "drawer-open": drawerOpen() }}>
+    <div id="stage" hidden={!playing()} class={{ "drawer-open": drawerOpen(), touch: touchOn(), "touch-buttons": touchOn() && settings.touch === "buttons" }}>
       <canvas id="screen" />
-      <div id="touch" hidden={!touchOn()}>
+      <div id="touch" hidden={!touchOn() || settings.touch !== "buttons"}>
         <For each={TOUCH_LAYOUT}>
           {([action, glyph]) => (
             <button class={{ held: !!held[action] }} style={{ color: ACTION_COLORS[action] }} ref={(el) => app.touchButtons.set(action, el)}>{glyph}</button>
           )}
         </For>
       </div>
+      <div id="gesture-hint" hidden={!touchHint() || settings.touch === "buttons"} aria-hidden="true">
+        <For each={GESTURES}>{([glyph, how, what]) => <p><i>{glyph}</i><span>{how}</span><b>{what}</b></p>}</For>
+      </div>
       <div id="stage-bar">
+        <button id="paint-button" hidden={!touchOn() || !hud.paint} class={{ "chip-btn": true, on: painting() }} onClick={() => setPainting(!painting())}><span>Paint</span></button>
         <button id="settings-button" class="chip-btn" title="Settings" onClick={() => app.toggleDrawer()}><span>Settings</span><Chord id="settings" /></button>
         <button id="menu-button" class="chip-btn" title="Menu (Esc)" onClick={() => app.openMenu()}><span>Menu</span><kbd>Esc</kbd></button>
       </div>
@@ -117,6 +122,7 @@ export function Stage(props) {
         <button id="retry-button" class="chip-btn" onClick={() => app.retry()}><span>Retry</span><kbd>R</kbd></button>
       </div>
       <div id="vod" hidden={!(hud.replay || hud.practice)}>
+        <span class="how" hidden={!hud.replay || !touchOn() || settings.touch === "buttons"}>Tap to pause · swipe ← → 5 s<br />swipe ↑ ↓ for speed</span>
         <button id="practice-button" class="chip-btn" hidden={!hud.replay} onClick={() => app.practice()}><span>Practice from here</span><kbd>Z</kbd></button>
         <button id="back-button" class="chip-btn" hidden={!hud.practice} onClick={() => app.backToReplay()}><span>Back to replay</span><kbd>Esc</kbd></button>
       </div>

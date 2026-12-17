@@ -5,10 +5,11 @@ import { drawBlock, drawPiece } from "../blocks.js";
 import { ACTION_GLYPHS, highlight, keyboardSVG, padSVG } from "../devices.js";
 import { RANDOMIZERS } from "../modes.js";
 import { chordParts } from "../shortcuts.js";
-import { settings, capturing, setCapturing } from "../state.js";
+import { settings, capturing, setCapturing, touchOn } from "../state.js";
+import { GESTURES } from "../gestures.js";
 import { Box, Btn, Row, Seg, Stepper, keyLabel, PAD_LABEL } from "./widgets.jsx";
 
-const NODE_LADDER = [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000];
+const NODE_LADDER = [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 300000, 500000, 1000000];
 export const BOT_PARAMS = [
   ["node_limit", "Search limit", 0, 1000000, 1000, "nodes per move"],
   ["exploration", "Exploration", 0, 5, 0.05, "search breadth"],
@@ -42,6 +43,23 @@ export function Handling(props) {
         <p class="muted" style="margin:10px 0 0;font-size:13px">Applies from the next game.</p>
       </Box>
     </>
+  );
+}
+
+function TouchControls(props) {
+  const { app } = props;
+  const kinds = ["gestures", "buttons"];
+  return (
+    <Box title="Touch">
+      <Row label="Play by" find="touch" hint="on a touch screen: moving your fingers over the board, or buttons under it">
+        <Seg labels={["Gestures", "Buttons"]} current={Math.max(0, kinds.indexOf(settings.touch))} onPick={(i) => app.set("touch", kinds[i])} />
+      </Row>
+      <Show when={touchOn() && settings.touch !== "buttons"}>
+        <div class="gestures">
+          <For each={GESTURES}>{([glyph, how, what]) => <p><i aria-hidden="true">{glyph}</i><span>{how}</span><b>{what}</b></p>}</For>
+        </div>
+      </Show>
+    </Box>
   );
 }
 
@@ -156,7 +174,9 @@ export function Controls(props) {
   if (props.compact) {
     return (
       <>
+        <Show when={touchOn()}><TouchControls app={app} /></Show>
         {hud}
+        <Show when={!touchOn()}><TouchControls app={app} /></Show>
         {shortcuts}
         <Box title="Bindings">{table}<div class="bar">{reset}</div></Box>
         <Box title="Keyboard">{kb}</Box>
@@ -167,7 +187,9 @@ export function Controls(props) {
   }
   return (
     <>
+      <Show when={touchOn()}><TouchControls app={app} /></Show>
       {hud}
+      <Show when={!touchOn()}><TouchControls app={app} /></Show>
       {shortcuts}
       <Box title="Keyboard">{kb}</Box>
       <Box title="Controller">{pad}</Box>

@@ -299,7 +299,9 @@ impl Session {
 
     pub fn bot_engine_restarted(&mut self) {
         let config = self.bot_config.clone();
-        if let Some(bot) = &mut self.bot {
+        // A replay puts the bot aside along with its game, and gives it back when it is left.
+        let aside = [&mut self.replay, &mut self.practice].into_iter().flatten().filter_map(|r| r.saved.1.as_mut());
+        for bot in self.bot.iter_mut().chain(aside) {
             bot.engine_restarted(&config);
         }
     }
@@ -646,4 +648,29 @@ pub fn board_height() -> u32 {
 #[wasm_bindgen]
 pub fn shown_above() -> u32 {
     riceltris_core::SHOWN_ABOVE as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sent(s: &mut Session) -> Vec<String> {
+        let msgs: Vec<String> = serde_json::from_str(&s.bot_take_messages()).unwrap();
+        msgs.iter().map(|m| serde_json::from_str::<Value>(m).unwrap()["type"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn a_bot_put_aside_for_a_replay_survives_a_new_engine() {
+        let mut s = Session::new();
+        s.set_countdown(false);
+        s.reset(7.0, 3, 0, 0);
+        s.tick(0.01);
+        assert!(sent(&mut s).contains(&"start".to_string()));
+        let replay = s.replay_text(0.0);
+        assert_eq!(s.start_replay(&replay), "");
+        s.bot_engine_restarted();
+        s.stop_replay();
+        s.tick(0.01);
+        assert_eq!(sent(&mut s), ["riceltris_config", "rules", "stop", "start"], "the new engine is told about the game");
+    }
 }

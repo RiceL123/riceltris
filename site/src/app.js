@@ -4,6 +4,7 @@ import { chordOf, chordParts } from "./shortcuts.js";
 import { keyLabel } from "./ui/widgets.jsx";
 import { Audio } from "./audio.js";
 import { Input } from "./input.js";
+import { Gestures } from "./gestures.js";
 import { GameScreen } from "./game.js";
 import { Net } from "./net.js";
 import { whenIdle } from "./idle.js";
@@ -12,7 +13,7 @@ import { MODES, URL_MODES, TABS, DRAWER_TABS } from "./modes.js";
 import { go, patch, current, onPop } from "./router.js";
 import {
   settings, setSettings, skin, setSkin, setPlaying, setDrawerOpen, touchOn, setTouchOn,
-  brush, setBrush, capturing, searchOpen, setSearchOpen, hud, setHud, setResumable, bumpReplays, setHeld,
+  brush, setBrush, painting, setPainting, touchHint, setTouchHint, capturing, searchOpen, setSearchOpen, hud, setHud, setResumable, bumpReplays, setHeld,
 } from "./state.js";
 
 export const TOUCH_LAYOUT = [
@@ -24,6 +25,8 @@ const TEXT = ["INPUT", "TEXTAREA"];
 const FOUND_MS = 1600;
 // Time for the menu to finish arriving.
 const WARM_AFTER_MS = 1000;
+const HINT_MS = 15000;
+const HINT_PIECES = 3;
 
 export class App {
   constructor(wasm) {
@@ -36,10 +39,12 @@ export class App {
     this.played = false;
     this.audio = new Audio(wasm, settings);
     this.input = new Input(this);
+    this.gestures = new Gestures(this);
     this.net = new Net(this);
     this.touchButtons = new Map();
     this.fingers = new Map();
     this.drawerOpen = false;
+    this.botRan = false;
     this.consoleApi = null;
     this.searchApi = null;
     this.lastMenu = { page: "", query: {} };
@@ -162,11 +167,19 @@ export class App {
   startWorker() {
     this.worker = new Worker("cc-worker.js");
     this.worker.onmessage = (e) => this.session.bot_deliver(e.data);
-    this.worker.onerror = () => {
-      this.worker.terminate();
-      this.startWorker();
-      this.session.bot_engine_restarted();
-    };
+    this.worker.onerror = () => this.replaceWorker();
+  }
+
+  replaceWorker() {
+    this.worker.terminate();
+    this.startWorker();
+    this.session.bot_engine_restarted();
+    this.botRan = false;
+  }
+
+  /** Gives the bot's memory back once it isn't playing: a search takes hundreds of megabytes, and a worker's memory only grows. A game that is resumed has it search again. */
+  restBot() {
+    if (this.botRan) this.replaceWorker();
   }
 
   apply() {
@@ -227,22 +240,22 @@ export class App {
   }
 
   bindPaint(canvas) {
-    let painting = null;
+    let color = null;
     const paintAt = (e) => {
       const r = canvas.getBoundingClientRect();
       const cell = this.screen.cellAt(e.clientX - r.left, e.clientY - r.top);
-      if (cell && this.session.paint(cell.x, cell.y, painting)) this.screen.dirty = true;
+      if (cell && this.session.paint(cell.x, cell.y, color)) this.screen.dirty = true;
       return cell;
     };
     canvas.addEventListener("pointerdown", (e) => {
-      if (!this.canPaint() || (e.button !== 0 && e.button !== 2)) return;
-      painting = e.button === 2 ? 0 : brush();
-      if (!paintAt(e)) { painting = null; return; }
+      if (!this.canPaint() || (e.button !== 0 && e.button !== 2) || (e.pointerType === "touch" && !painting())) return;
+      color = e.button === 2 ? 0 : brush();
+      if (!paintAt(e)) { color = null; return; }
       canvas.setPointerCapture(e.pointerId);
       e.preventDefault();
     });
-    canvas.addEventListener("pointermove", (e) => { if (painting !== null) paintAt(e); });
-    const stop = () => { painting = null; };
+    canvas.addEventListener("pointermove", (e) => { if (color !== null) paintAt(e); });
+    const stop = () => { color = null; };
     canvas.addEventListener("pointerup", stop);
     canvas.addEventListener("pointercancel", stop);
     canvas.addEventListener("contextmenu", (e) => { if (this.canPaint()) e.preventDefault(); });
@@ -255,6 +268,7 @@ export class App {
   syncBrush() {
     const v = this.canPaint();
     if (hud.paint !== v) setHud((h) => { h.paint = v; });
+    if (!v && painting()) setPainting(false);
   }
 
   start(i, nav = "push") {
@@ -262,6 +276,7 @@ export class App {
     const m = MODES[i];
     this.set("mode", i);
     this.session.reset(Math.random() * 2 ** 52, m.mode, m.goal, settings.randomizer);
+    if (!this.session.versus()) this.restBot();
     this.played = true;
     this.watching = null;
     this.enterStage({ page: "play", query: { mode: m.key } }, nav);
@@ -288,6 +303,8 @@ export class App {
     this.audio.unlock();
     this.playing = true;
     setPlaying(true);
+    this.gestures.reset();
+    this.showHint();
     flush();
     this.screen.resize();
     this.screen.dirty = true;
@@ -375,7 +392,10 @@ export class App {
     this.input.releaseAll();
     if (this.playing && this.session.in_replay()) this.session.stop_replay();
     this.playing = false;
+    this.restBot();
     setPlaying(false);
+    clearTimeout(this.hintTimer);
+    setTouchHint(false);
     this.syncResume();
   }
 
@@ -478,6 +498,7 @@ export class App {
       alert(err);
       return;
     }
+    this.restBot();
     this.watching = key ?? null;
     this.enterStage({ page: "replays", query: key ? { watch: key } : {} }, nav);
   }
@@ -595,7 +616,7 @@ export class App {
     addEventListener("keyup", (e) => {
       if (this.playing && !searchOpen() && !this.session.in_replay() && this.input.keyup(e)) e.preventDefault();
     });
-    addEventListener("blur", () => this.input.releaseAll());
+    addEventListener("blur", () => { this.gestures.reset(); this.input.releaseAll(); });
   }
 
   bindTouch(stage) {
@@ -629,6 +650,10 @@ export class App {
       this.audio.unlock();
       for (const t of e.changedTouches) {
         if (t.target.closest?.("#stage-bar, #drawer, #finish, #brush, #vod")) return;
+        if (this.gestures.on) {
+          if (!painting()) this.gestures.start(t, e.timeStamp);
+          continue;
+        }
         const action = hit(t.clientX, t.clientY);
         if (!action && ["finished", "top_out"].includes(this.screen.stats.state) && !this.session.in_replay()) {
           this.input.touch("restart", true, t.identifier);
@@ -641,6 +666,10 @@ export class App {
     stage.addEventListener("touchmove", (e) => {
       if (e.target.closest?.("#drawer")) return;
       for (const t of e.changedTouches) {
+        if (this.gestures.on) {
+          this.gestures.move(t, e.timeStamp);
+          continue;
+        }
         const action = hit(t.clientX, t.clientY);
         if (action !== this.fingers.get(t.identifier)) {
           release(t.identifier);
@@ -649,7 +678,12 @@ export class App {
       }
       e.preventDefault();
     }, { passive: false });
-    const end = (e) => { for (const t of e.changedTouches) release(t.identifier); };
+    const end = (e) => {
+      for (const t of e.changedTouches) {
+        this.gestures.end(t, e.timeStamp, e.type === "touchcancel");
+        release(t.identifier);
+      }
+    };
     stage.addEventListener("touchend", end);
     stage.addEventListener("touchcancel", end);
   }
@@ -658,15 +692,35 @@ export class App {
     return this.fingers.size > 0;
   }
 
+  /** Says how to play by touch until the first hard drop, a few pieces, or a while. After that it never comes back. */
+  showHint() {
+    clearTimeout(this.hintTimer);
+    const show = this.gestures.on && !settings.touch_learnt && !this.session.in_replay();
+    setTouchHint(show);
+    this.hintPieces = HINT_PIECES;
+    if (show) this.hintTimer = setTimeout(() => this.hintDone(), HINT_MS);
+  }
+
+  hintDone() {
+    if (settings.touch_learnt || !touchHint()) return;
+    clearTimeout(this.hintTimer);
+    setTouchHint(false);
+    this.set("touch_learnt", true);
+  }
+
   layoutTouch(L) {
-    const size = Math.max(48, Math.min(92, Math.min(L.cssW, L.cssH) * 0.14));
-    const gap = size * 0.14;
-    const bottom = L.cssH - gap * 2;
+    const { size, gap } = L.buttons;
+    const { insets } = this.screen;
+    const key = `${L.cssW}x${L.cssH}/${size}/${Object.values(insets)}`;
+    if (this.touchLaid === key) return;
+    this.touchLaid = key;
+    this.stage.style.setProperty("--buttons-h", `${L.buttons.height - insets.bottom}px`);
+    const bottom = L.cssH - insets.bottom - gap * 2;
     for (const [action, , cx, cy, side] of TOUCH_LAYOUT) {
       const b = this.touchButtons.get(action);
       if (!b) continue;
       const width = side === "left" ? 3 : 2;
-      const x0 = side === "left" ? gap * 2 : L.cssW - gap * 2 - width * size - (width - 1) * gap;
+      const x0 = side === "left" ? insets.left + gap * 2 : L.cssW - insets.right - gap * 2 - width * size - (width - 1) * gap;
       b.style.left = `${x0 + cx * (size + gap)}px`;
       b.style.top = `${bottom - (2 - cy) * size - (1 - cy) * gap}px`;
       b.style.width = b.style.height = `${size}px`;
@@ -681,8 +735,12 @@ export class App {
     if (this.net.room) this.net.tick(dt);
     else if (this.playing && !this.paused()) {
       this.session.tick(dt);
-      for (const msg of JSON.parse(this.session.bot_take_messages())) this.worker.postMessage(msg);
+      for (const msg of JSON.parse(this.session.bot_take_messages())) {
+        this.worker.postMessage(msg);
+        this.botRan = true;
+      }
     }
+    if (!this.paused()) this.gestures.ticked();
     if (this.playing) this.screen.update(t);
     else this.syncResume();
   }

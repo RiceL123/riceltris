@@ -8,6 +8,9 @@ export const [drawerOpen, setDrawerOpen] = createSignal(false);
 export const [searchOpen, setSearchOpen] = createSignal(false);
 export const [touchOn, setTouchOn] = createSignal(matchMedia("(pointer: coarse)").matches);
 export const [brush, setBrush] = createSignal(8);
+// On a touch screen painting has to be turned on, as touching the board plays.
+export const [painting, setPainting] = createSignal(false);
+export const [touchHint, setTouchHint] = createSignal(false);
 export const [capturing, setCapturing] = createSignal(null);
 export const [hud, setHud] = createStore({ finish: false, replay: false, practice: false, paint: false });
 export const [resumable, setResumable] = createSignal(null);
