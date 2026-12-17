@@ -39,6 +39,10 @@ const ACTION_IDS := {
 }
 const ACTION_ORDER := InputDiagram.ACTION_ORDER
 const ACTION_LABELS := InputDiagram.ACTION_LABELS
+## Key combinations that work anywhere, in or out of a game.
+const SHORTCUTS := ["search", "settings"]
+const SHORTCUT_LABELS := {"search": "Search", "settings": "In-game settings"}
+const MODIFIER_KEYS := [KEY_NONE, KEY_CTRL, KEY_SHIFT, KEY_ALT, KEY_META]
 const MODES := [
 	{"name": "40L Sprint", "short": "Sprint", "sub": "Clear 40 lines as fast as you can.", "mode": RiceltrisGame.MODE_SPRINT, "goal": 40, "tint": 1,
 		"art": "sprint", "icon": "sprint", "key": "sprint"},
@@ -71,6 +75,8 @@ var cfg := {
 	"input_hud": true, "shake": true, "effects": true,
 }
 var bot_params := {}
+## Shortcut id to its key, or null when it has none.
+var shortcuts := {}
 var pages: Pages
 var played := false
 var reduced_motion := false
@@ -254,11 +260,13 @@ func _build_hud() -> void:
 func _refresh_chips() -> void:
 	for c in _chips.get_children():
 		c.queue_free()
-	var settings := Pages.chip("Settings", "" if touch_on or _tab_bound() else "Tab", toggle_drawer)
+	var settings := Pages.chip("Settings", "" if touch_on else shortcut_text("settings"), toggle_drawer)
 	var menu := Pages.chip("Menu", "" if touch_on else "Esc", func() -> void: _leave_game())
 	for b in [settings, menu]:
 		b.focus_mode = Control.FOCUS_NONE
 		_chips.add_child(b)
+	if pages:
+		pages.refresh_keys()
 	_place_chips.call_deferred()
 
 
@@ -328,10 +336,6 @@ func _after_vod_switch() -> void:
 	queue_redraw()
 
 
-func _tab_bound() -> bool:
-	return _key_bound(KEY_TAB)
-
-
 func _key_bound(key: Key) -> bool:
 	for action in ACTION_ORDER:
 		for e in InputMap.action_get_events(action):
@@ -398,6 +402,7 @@ func _leave_game() -> void:
 
 
 func resume() -> void:
+	pages.close_search()
 	pages.close()
 	get_viewport().gui_release_focus()
 	_place_chips()
@@ -409,7 +414,7 @@ func open_drawer() -> void:
 		return
 	_release_inputs()
 	pages.open_drawer()
-	pages.set_drawer_live(drawer_pauses())
+	pages.set_drawer_live(game_paused())
 	_place_chips()
 	queue_redraw()
 
@@ -430,8 +435,41 @@ func toggle_drawer() -> void:
 		open_drawer()
 
 
-func drawer_pauses() -> bool:
-	return pages.drawer_open and not net.get("active", false) and not game.in_replay()
+func open_search() -> void:
+	_release_inputs()
+	pages.open_search()
+	queue_redraw()
+
+
+func close_search() -> void:
+	pages.close_search()
+	queue_redraw()
+
+
+## Open a page, or the in-game panel when the game is up and the panel has that tab, and point out one setting on it.
+func jump(page: String, tab := "", spot := "") -> void:
+	var drawer_at := Pages.DRAWER_TABS.find_custom(func(t: Array) -> bool: return t[1] == tab)
+	if not pages.is_open() and page == "settings" and drawer_at >= 0:
+		pages.drawer_tab = drawer_at
+		if pages.drawer_open:
+			pages.rebuild()
+		else:
+			open_drawer()
+	else:
+		if tab != "":
+			pages.settings_tab = Pages.SETTING_TABS.find_custom(func(t: Array) -> bool: return t[1] == tab)
+		if pages.is_open():
+			pages.show_page(page)
+		else:
+			if game.in_replay():
+				game.stop_replay()
+			open_pages(page)
+	if spot != "":
+		pages.spotlight(spot)
+
+
+func game_paused() -> bool:
+	return (pages.drawer_open or pages.search_open()) and not net.get("active", false) and not game.in_replay()
 
 
 func has_game_to_resume() -> bool:
@@ -523,7 +561,99 @@ func _controller_ui() -> void:
 			InputMap.action_add_event(pair[0], e)
 
 
+func _chord(code: Key, ctrl: bool, alt := false, shift := false) -> InputEventKey:
+	var e := _key(code)
+	e.ctrl_pressed = ctrl
+	e.alt_pressed = alt
+	e.shift_pressed = shift
+	return e
+
+
+## A key press as a shortcut, or null for a modifier on its own. Ctrl also stands for Cmd.
+func chord_of(event: InputEvent) -> InputEventKey:
+	if not (event is InputEventKey and event.pressed):
+		return null
+	var code: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+	if code in MODIFIER_KEYS:
+		return null
+	return _chord(code, event.ctrl_pressed or event.meta_pressed, event.alt_pressed, event.shift_pressed)
+
+
+func _same_chord(a: InputEventKey, b: InputEventKey) -> bool:
+	return a != null and b != null and a.physical_keycode == b.physical_keycode and a.ctrl_pressed == b.ctrl_pressed \
+		and a.alt_pressed == b.alt_pressed and a.shift_pressed == b.shift_pressed
+
+
+func shortcut_parts(id: String) -> Array[String]:
+	var out: Array[String] = []
+	var e: InputEventKey = shortcuts.get(id)
+	if e:
+		for m in [[e.ctrl_pressed, "⌘" if OS.get_name() == "macOS" else "Ctrl"], [e.alt_pressed, "Alt"], [e.shift_pressed, "Shift"]]:
+			if m[0]:
+				out.append(m[1])
+		out.append(event_label(e))
+	return out
+
+
+func shortcut_text(id: String) -> String:
+	return " ".join(shortcut_parts(id))
+
+
+## The shortcut an event triggers, or "".
+func _shortcut_for(event: InputEvent) -> String:
+	var chord := chord_of(event)
+	if chord == null:
+		return ""
+	for id in SHORTCUTS:
+		if not _same_chord(chord, shortcuts.get(id)):
+			continue
+		var plain := not (chord.ctrl_pressed or chord.alt_pressed)
+		if plain and get_viewport().gui_get_focus_owner() is LineEdit:
+			return ""
+		# While playing, keys that are all game keys belong to the game.
+		if not pages.is_open() and not pages.drawer_open and not pages.search_open() and _key_bound(chord.physical_keycode) \
+				and (not chord.ctrl_pressed or _key_bound(KEY_CTRL) or _key_bound(KEY_META)) and (not chord.alt_pressed or _key_bound(KEY_ALT)):
+			return ""
+		return id
+	return ""
+
+
+func _run_shortcut(id: String) -> void:
+	if id == "search":
+		if pages.search_open():
+			close_search()
+		else:
+			open_search()
+		return
+	close_search()
+	if not pages.is_open():
+		toggle_drawer()
+	elif pages.current != "settings":
+		pages.show_page("settings")
+
+
+func bind_shortcut(id: String, chord: InputEventKey) -> void:
+	_release_key(chord)
+	shortcuts[id] = chord
+	save_settings()
+	_refresh_chips()
+
+
+## A key does one thing: whatever had it before gives it up.
+func _release_key(e: InputEvent) -> void:
+	for id in SHORTCUTS:
+		if e is InputEventKey and _same_chord(e, shortcuts.get(id)):
+			shortcuts[id] = null
+	if e is InputEventKey and (e.ctrl_pressed or e.alt_pressed or e.shift_pressed):
+		return
+	for a in ACTION_ORDER:
+		for existing in InputMap.action_get_events(a):
+			if event_label(existing) == event_label(e):
+				InputMap.action_erase_event(a, existing)
+
+
 func default_bindings() -> void:
+	shortcuts = {"search": _chord(KEY_K, true), "settings": _chord(KEY_O, true)}
 	var defaults := _default_events()
 	for action in ACTION_ORDER:
 		if InputMap.has_action(action):
@@ -560,6 +690,10 @@ func _load_settings() -> void:
 			for e in events:
 				if e is InputEvent:
 					InputMap.action_add_event(action, e)
+	for id in SHORTCUTS:
+		if f.has_section_key("shortcuts", id):
+			var e = f.get_value("shortcuts", id)
+			shortcuts[id] = e if e is InputEventKey else null
 
 
 func save_settings() -> void:
@@ -569,6 +703,8 @@ func save_settings() -> void:
 	f.set_value("cold_clear", "params", bot_params)
 	for action in ACTION_ORDER:
 		f.set_value("bindings", action, InputMap.action_get_events(action))
+	for id in SHORTCUTS:
+		f.set_value("shortcuts", id, shortcuts[id] if shortcuts[id] else false)
 	var err := f.save(SETTINGS_PATH)
 	if err != OK:
 		push_error("could not save settings: %s" % error_string(err))
@@ -629,10 +765,7 @@ func bindable(e: InputEvent) -> InputEvent:
 
 
 func bind(action: String, e: InputEvent) -> void:
-	for a in ACTION_ORDER:
-		for existing in InputMap.action_get_events(a):
-			if event_label(existing) == event_label(e):
-				InputMap.action_erase_event(a, existing)
+	_release_key(e)
 	InputMap.action_add_event(action, e)
 	var events := InputMap.action_get_events(action)
 	var kinds := events.filter(func(x: InputEvent) -> bool: return is_pad(x) == is_pad(e))
@@ -1024,17 +1157,13 @@ func _replay_input(event: InputEvent) -> void:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch or event is InputEventScreenDrag:
-		_touch_input(event)
+		if not pages.search_open():
+			_touch_input(event)
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_TAB \
-			and pages.capture_action == "" and not pages.is_open() and not stats.is_empty() \
-			and not get_viewport().gui_get_focus_owner() is LineEdit:
-		if pages.drawer_open:
-			close_drawer()
-		elif not _tab_bound():
-			open_drawer()
-		else:
-			return
+	var id := _shortcut_for(event) if pages.capture_action == "" else ""
+	if id != "":
+		if not event.echo:
+			_run_shortcut(id)
 		get_viewport().set_input_as_handled()
 
 
@@ -1052,6 +1181,8 @@ func _shoulder(event: InputEvent) -> int:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if pages.search_open():
+		return
 	if pages.is_open():
 		if event.is_action_pressed("menu") or event.is_action_pressed("ui_cancel"):
 			pages.back()
@@ -1303,13 +1434,13 @@ func _process(delta: float) -> void:
 	if net_role == "host" and RiceltrisGame.net_native() and game.net_poll_host():
 		pages.refresh("lan")
 	var live: bool = net.get("active", false)
-	if live or (not pages.is_open() and not drawer_pauses()):
+	if live or (not pages.is_open() and not game_paused()):
 		game.tick(delta)
 	_net_web_send()
 	_net_follow()
 	_poll_web_import()
 	if pages.drawer_open:
-		pages.set_drawer_live(drawer_pauses())
+		pages.set_drawer_live(game_paused())
 	var now := Time.get_ticks_msec() / 1000.0
 	_fx_now = Time.get_ticks_usec() / 1000.0
 	game.fx_react(_fx_now)
@@ -1839,9 +1970,11 @@ func _overlays(f: Dictionary, s: Dictionary, now: float, opponent: bool, versus:
 		retry = retry.replace("RETRY", "REMATCH")
 	if online:
 		retry = "WAITING FOR THE NEXT ROUND"
-	if not opponent and drawer_pauses() and s.state in ["playing", "countdown"]:
+	if not opponent and game_paused() and s.state in ["playing", "countdown"]:
 		_banner(f, mid, "PAUSED", Style.YELLOW)
-		_center(f, mid + 2, "TAB OR ESC TO CLOSE SETTINGS", Style.DIM, 0.9)
+		if pages.drawer_open:
+			var keys := "+".join(shortcut_parts("settings")).to_upper()
+			_center(f, mid + 2, ("%s OR ESC" % keys if keys != "" else "ESC") + " TO CLOSE SETTINGS", Style.DIM, 0.9)
 	elif s.state == "countdown":
 		_center(f, mid - 1, str(s.get("countdown", stats.countdown)), Style.TEXT, 5.0)
 	elif s.state == "playing" and now - go_at < 0.5:

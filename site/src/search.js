@@ -19,7 +19,7 @@ export function searchItems(app) {
   const items = [
     ...TABS.map(([id, , label]) => page(id, label, { "": "home menu main", lan: "multiplayer friend room online host join", replays: "watch history", scoring: "attack table damage", about: "credits license version" }[id])),
     ...SETTING_TABS.map(([label, tab]) => ({ label, path: "Settings", words: "settings tab", run: () => app.jump("settings", { tab }) })),
-    ...MODES.map((m, i) => ({ label: m.name, path: "Start a game", words: `play mode ${m.key}`, run: () => app.start(i) })),
+    ...MODES.map((m, i) => ({ label: m.name, path: "Start a game", words: `play mode ${m.key}`, run: () => { app.closeDrawer(); app.start(i); } })),
     setting("handling", "das", "DAS", "delayed auto shift delay before auto-shift", `${s.das} ms`),
     setting("handling", "arr", "ARR", "auto repeat rate speed", s.arr ? `${s.arr} ms` : "instant"),
     setting("handling", "sdf", "SDF", "soft drop factor speed", s.sdf >= SDF_INSTANT ? "instant" : `${s.sdf}×`),
@@ -40,7 +40,7 @@ export function searchItems(app) {
     setting("skins", "skin", "Block skin", "theme colors colours import image tetr.io jstris", s.skin.replace(/^file:/, "")),
     { label: "Player name", path: "Play", words: "nickname username", value: s.name, run: () => app.jump("", {}, "name") },
   ];
-  if (resumable()) items.unshift({ label: "Resume", path: "Game in progress", words: "continue back", value: "", run: () => app.resume() });
+  if (resumable() && !app.playing) items.unshift({ label: "Resume", path: "Game in progress", words: "continue back", value: "", run: () => app.resume() });
   return items;
 }
 

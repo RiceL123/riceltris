@@ -43,6 +43,9 @@ var _rules_error := ""
 var _map_draft := ""
 var _map_seen := ""
 var _bot_steppers := {}
+var _search: SearchBox
+var _find_slot: HBoxContainer
+var _close_slot: HBoxContainer
 
 
 func _init(owner_app: Node) -> void:
@@ -74,6 +77,10 @@ func _ready() -> void:
 	_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.add_child(_margin)
 	_build_drawer(theme)
+	_search = SearchBox.new(app)
+	_search.theme = theme
+	add_child(_search)
+	refresh_keys()
 	get_viewport().size_changed.connect(_on_resize)
 	_on_resize()
 
@@ -120,6 +127,9 @@ func _top_bar() -> Control:
 		b.pressed.connect(func() -> void: show_page(tab))
 		row.add_child(b)
 		_nav[tab] = b
+	_find_slot = HBoxContainer.new()
+	_find_slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_find_slot)
 	var gap := Control.new()
 	gap.custom_minimum_size.x = 14
 	_resume = Kit.btn("Resume", func() -> void: app.resume(), Kit.PRIMARY)
@@ -132,7 +142,65 @@ func _top_bar() -> Control:
 	return _bar
 
 
+func search_open() -> bool:
+	return _search.visible
+
+
+func open_search() -> void:
+	_search.open()
+
+
+func close_search() -> void:
+	_search.close()
+
+
+## The buttons that show a shortcut, after it changed.
+func refresh_keys() -> void:
+	for pair in [[_find_slot, "Search", "search", app.open_search], [_close_slot, "Close", "settings", app.close_drawer]]:
+		for c in pair[0].get_children():
+			pair[0].remove_child(c)
+			c.queue_free()
+		pair[0].add_child(chip(pair[1], "" if app.touch_on else app.shortcut_text(pair[2]), pair[3]))
+
+
+## Scroll to the setting marked `spot` on the page or panel that was just opened, focus it and light it up.
+func spotlight(spot: String) -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if spot == "name":
+		if _console:
+			_console.focus_name()
+		return
+	var scope := _surface()
+	if scope == null:
+		return
+	for c in scope.find_children("*", "Container", true, false):
+		if c.get_meta("find", "") != spot:
+			continue
+		var glow := ColorRect.new()
+		glow.color = Color(Style.YELLOW, 0.5)
+		glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		c.add_child(glow)
+		c.move_child(glow, 0)
+		var fade := glow.create_tween()
+		fade.tween_interval(0.9)
+		fade.tween_property(glow, "color:a", 0.0, 0.7)
+		fade.tween_callback(glow.queue_free)
+		var stops := c.find_children("*", "Control", true, false).filter(func(f: Control) -> bool: return f.focus_mode == Control.FOCUS_ALL)
+		var picked := stops.filter(func(f: Control) -> bool: return f is Button and f.button_pressed)
+		if not stops.is_empty():
+			(picked[0] if not picked.is_empty() else stops[0]).grab_focus()
+		(_drawer_scroll if scope == _drawer_body else _scroll).ensure_control_visible(c)
+		return
+
+
+static func found(c: Control, spot: String) -> Control:
+	c.set_meta("find", spot)
+	return c
+
+
 func _nav_sizes() -> void:
+	_find_slot.visible = get_viewport().get_visible_rect().size.x >= 1040
 	for tab in _nav:
 		var b: Button = _nav[tab]
 		var w := Style.text_width(TAB_LABELS[tab].to_upper(), 16, Style.DISPLAY, 600, 0.1) + 32
@@ -353,7 +421,9 @@ func _build_drawer(theme: Theme) -> void:
 	_drawer_live = Style.label("GAME PAUSED", 10, Style.YELLOW, Style.MONO, 500, 0.14)
 	_drawer_live.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hrow.add_child(_drawer_live)
-	hrow.add_child(chip("Close", "Tab", func() -> void: app.close_drawer()))
+	_close_slot = HBoxContainer.new()
+	_close_slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hrow.add_child(_close_slot)
 	column.add_child(head)
 	var tabs_margin := MarginContainer.new()
 	for side in ["left", "right"]:
@@ -414,6 +484,7 @@ func open_drawer() -> void:
 	_drawer.visible = true
 	_build_drawer_body()
 	_drawer_scroll.scroll_vertical = 0
+	focus_drawer()
 
 
 func close_drawer() -> void:
@@ -522,7 +593,9 @@ func _draw_tab_rule() -> void:
 
 
 func _build_settings() -> void:
-	_head("Configuration", "Settings", "Saved on this computer. Everything except Cold Clear can also be changed mid-game with Tab, in a panel beside the board.")
+	var keys: String = "+".join(app.shortcut_parts("settings"))
+	_head("Configuration", "Settings", "Saved on this computer. Everything except Cold Clear can also be changed mid-game%s, in a panel beside the board."
+		% (" with " + keys if keys != "" else ""))
 	var strip := HBoxContainer.new()
 	strip.add_theme_constant_override("separation", 0)
 	strip.draw.connect(func() -> void: strip.draw_rect(Rect2(0, strip.size.y - 2, strip.size.x, 2), Style.INK))
@@ -567,14 +640,14 @@ func _stepper(lo: float, hi: float, value: float, step: float, fmt: Callable, on
 func _build_handling(body: Control, compact: bool) -> void:
 	var box := Box.new("Handling", false, compact)
 	var ms := func(v: float) -> String: return "%d ms" % int(v)
-	box.body.add_child(Kit.row("DAS", _stepper(0, 500, app.cfg.das, 1, ms, func(v: float) -> void: app.set_setting("das", v)),
-		"delay before auto-shift", compact))
-	box.body.add_child(Kit.row("ARR", _stepper(0, 100, app.cfg.arr, 1, func(v: float) -> String: return "instant" if v <= 0 else "%d ms" % int(v),
-		func(v: float) -> void: app.set_setting("arr", v), _word_or_number(["instant"], 0.0)), "time per column while shifting", compact))
+	box.body.add_child(found(Kit.row("DAS", _stepper(0, 500, app.cfg.das, 1, ms, func(v: float) -> void: app.set_setting("das", v)),
+		"delay before auto-shift", compact), "das"))
+	box.body.add_child(found(Kit.row("ARR", _stepper(0, 100, app.cfg.arr, 1, func(v: float) -> String: return "instant" if v <= 0 else "%d ms" % int(v),
+		func(v: float) -> void: app.set_setting("arr", v), _word_or_number(["instant"], 0.0)), "time per column while shifting", compact), "arr"))
 	var sdf := _stepper(1, app.SDF_INSTANT, app.cfg.sdf, 1, func(v: float) -> String: return "instant" if v >= app.SDF_INSTANT else "%d×" % int(v),
 		func(v: float) -> void: app.set_setting("sdf", v), _word_or_number(["instant", "inf", "∞"], app.SDF_INSTANT), app.SDF_INSTANT)
 	sdf.ladder = app.SDF_STEPS
-	box.body.add_child(Kit.row("SDF", sdf, "soft drop speed", compact))
+	box.body.add_child(found(Kit.row("SDF", sdf, "soft drop speed", compact), "sdf"))
 	body.add_child(box)
 	var order := Box.new("Piece order", false, compact)
 	order.body.add_child(Kit.seg(RANDOMIZERS, int(app.cfg.randomizer), func(i: int) -> void:
@@ -582,16 +655,23 @@ func _build_handling(body: Control, compact: bool) -> void:
 		rebuild()))
 	order.body.add_child(Kit.gap(10))
 	order.body.add_child(Kit.muted("Applies from the next game."))
-	body.add_child(order)
+	body.add_child(found(order, "order"))
 
 
 func _build_controls(body: Control, compact: bool) -> void:
 	var hud := Box.new("Input display", false, compact)
-	hud.body.add_child(Kit.row("Show", Kit.seg(["Off", "On"], 1 if app.cfg.input_hud else 0, func(i: int) -> void:
+	hud.body.add_child(found(Kit.row("Show", Kit.seg(["Off", "On"], 1 if app.cfg.input_hud else 0, func(i: int) -> void:
 		app.set_setting("input_hud", i == 1)
 		app.queue_redraw()
-		rebuild()), "the buttons you press, beside the board in solo play and replays", compact))
+		rebuild()), "the buttons you press, beside the board in solo play and replays", compact), "hud"))
 	body.add_child(hud)
+	var shortcuts := Box.new("Shortcuts", false, compact)
+	var uses := {"search": "jump to any page or setting", "settings": "in a panel beside the board"}
+	for id in app.SHORTCUTS:
+		var b := _bind_button(id, "chord", "Click, then press the keys together")
+		b.custom_minimum_size.x = 150
+		shortcuts.body.add_child(found(Kit.row(app.SHORTCUT_LABELS[id], b, uses[id], compact), "shortcut-" + id))
+	body.add_child(shortcuts)
 	var keyboard := InputDiagram.new(false)
 	var controller := InputDiagram.new(true)
 	_diagrams = [keyboard, controller]
@@ -623,7 +703,9 @@ func _build_controls(body: Control, compact: bool) -> void:
 		app.default_bindings()
 		app.save_settings()
 		_refresh_binds(), "", true)
-	var bar_items: Array = [reset]
+	var reset_slot := MarginContainer.new()
+	reset_slot.add_child(reset)
+	var bar_items: Array = [found(reset_slot, "reset")]
 	if not compact:
 		bar_items.append(Kit.muted("Click a binding and press a key or button to add it; up to four each."))
 	bindings.body.add_child(Kit.bar(bar_items))
@@ -660,6 +742,7 @@ func _bindings_table(compact: bool) -> Control:
 	table.add_child(hm)
 	for action in app.ACTION_ORDER:
 		var m := MarginContainer.new()
+		found(m, "bind-" + action)
 		m.add_theme_constant_override("margin_left", 10)
 		m.add_theme_constant_override("margin_top", 6)
 		m.add_theme_constant_override("margin_bottom", 6)
@@ -691,44 +774,14 @@ func _bindings_table(compact: bool) -> Control:
 		row.add_child(name_row)
 		for k in 2:
 			var kind := "key" if k == 0 else "pad"
-			var b := Button.new()
+			var b := _bind_button(action, kind, "Click, then press a %s to add it" % ("key" if kind == "key" else "controller button"))
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			b.size_flags_stretch_ratio = ratios[1 + k]
-			b.focus_mode = Control.FOCUS_ALL
-			for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
-				b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-			b.custom_minimum_size.y = 30
-			b.tooltip_text = "Click, then press a %s to add it" % ("key" if kind == "key" else "controller button")
-			var caps := HFlowContainer.new()
-			caps.add_theme_constant_override("h_separation", 4)
-			caps.add_theme_constant_override("v_separation", 4)
-			caps.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			caps.set_anchors_preset(Control.PRESET_FULL_RECT)
-			caps.offset_left = 4
-			caps.offset_top = 3
-			caps.offset_right = -4
-			b.add_child(caps)
-			b.set_meta("caps", caps)
-			b.draw.connect(func() -> void:
-				var listening: bool = capture_action == action and capture_kind == kind
-				var r := Rect2(Vector2(0.5, 0.5), b.size - Vector2(1, 1))
-				if listening:
-					b.draw_rect(r, Style.YELLOW)
-					b.draw_rect(r, Style.INK, false, 1.0)
-				elif b.is_hovered() or b.has_focus():
-					for side in [[r.position, Vector2(r.end.x, r.position.y)], [Vector2(r.position.x, r.end.y), r.end],
-							[r.position, Vector2(r.position.x, r.end.y)], [Vector2(r.end.x, r.position.y), r.end]]:
-						b.draw_dashed_line(side[0], side[1], Style.INK, 1.0, 3.0))
-			b.pressed.connect(func() -> void:
-				capture_action = action
-				capture_kind = kind
-				_refresh_binds())
 			for sig in [b.mouse_entered, b.focus_entered]:
 				sig.connect(func() -> void: _highlight(action))
 			for sig in [b.mouse_exited, b.focus_exited]:
 				sig.connect(func() -> void: _highlight(capture_action))
 			row.add_child(b)
-			_bind_buttons[action + ":" + kind] = b
 		if not compact:
 			var clear := Kit.btn("Clear", func() -> void:
 				InputMap.action_erase_events(action)
@@ -744,6 +797,41 @@ func _bindings_table(compact: bool) -> Control:
 	return table
 
 
+func _bind_button(action: String, kind: String, tip: String) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_ALL
+	for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+		b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	b.custom_minimum_size.y = 30
+	b.tooltip_text = tip
+	var caps := HFlowContainer.new()
+	caps.add_theme_constant_override("h_separation", 4)
+	caps.add_theme_constant_override("v_separation", 4)
+	caps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	caps.set_anchors_preset(Control.PRESET_FULL_RECT)
+	caps.offset_left = 4
+	caps.offset_top = 3
+	caps.offset_right = -4
+	b.add_child(caps)
+	b.set_meta("caps", caps)
+	b.draw.connect(func() -> void:
+		var listening: bool = capture_action == action and capture_kind == kind
+		var r := Rect2(Vector2(0.5, 0.5), b.size - Vector2(1, 1))
+		if listening:
+			b.draw_rect(r, Style.YELLOW)
+			b.draw_rect(r, Style.INK, false, 1.0)
+		elif b.is_hovered() or b.has_focus():
+			for side in [[r.position, Vector2(r.end.x, r.position.y)], [Vector2(r.position.x, r.end.y), r.end],
+					[r.position, Vector2(r.position.x, r.end.y)], [Vector2(r.end.x, r.position.y), r.end]]:
+				b.draw_dashed_line(side[0], side[1], Style.INK, 1.0, 3.0))
+	b.pressed.connect(func() -> void:
+		capture_action = action
+		capture_kind = kind
+		_refresh_binds())
+	_bind_buttons[action + ":" + kind] = b
+	return b
+
+
 func _highlight(action: String) -> void:
 	for d in _diagrams:
 		if is_instance_valid(d):
@@ -755,33 +843,35 @@ func _highlight(action: String) -> void:
 
 
 func _refresh_binds() -> void:
-	_highlight(capture_action)
+	_highlight("" if capture_kind == "chord" else capture_action)
 	for d in _diagrams:
 		if is_instance_valid(d):
 			d.queue_redraw()
-	for action in app.ACTION_ORDER:
-		for kind in ["key", "pad"]:
-			var key: String = action + ":" + kind
-			if not _bind_buttons.has(key):
-				return
-			var b: Button = _bind_buttons[key]
-			var caps: HFlowContainer = b.get_meta("caps")
-			for c in caps.get_children():
-				caps.remove_child(c)
-				c.queue_free()
-			if capture_action == action and capture_kind == kind:
-				var l := Style.label("press a %s…" % ("button" if kind == "pad" else "key"), 13, Style.INK, Style.SANS, 600)
-				caps.add_child(l)
+	for key in _bind_buttons:
+		var action: String = key.get_slice(":", 0)
+		var kind: String = key.get_slice(":", 1)
+		var b: Button = _bind_buttons[key]
+		var caps: HFlowContainer = b.get_meta("caps")
+		for c in caps.get_children():
+			caps.remove_child(c)
+			c.queue_free()
+		if capture_action == action and capture_kind == kind:
+			var l := Style.label({"pad": "press a button…", "key": "press a key…", "chord": "press keys…"}[kind], 13, Style.INK, Style.SANS, 600)
+			caps.add_child(l)
+		else:
+			var labels: Array[String] = []
+			if kind == "chord":
+				labels = app.shortcut_parts(action)
 			else:
-				var any := false
 				for e in InputMap.action_get_events(action):
 					if app.is_pad(e) == (kind == "pad"):
-						caps.add_child(Kit.keycap(app.event_label(e)))
-						any = true
-				if not any:
-					caps.add_child(Style.label("—", 14, Style.MUTE))
-			b.custom_minimum_size.y = maxf(30, caps.get_combined_minimum_size().y + 6)
-			b.queue_redraw()
+						labels.append(app.event_label(e))
+			for text in labels:
+				caps.add_child(Kit.keycap(text))
+			if labels.is_empty():
+				caps.add_child(Style.label("—", 14, Style.MUTE))
+		b.custom_minimum_size.y = maxf(30, caps.get_combined_minimum_size().y + 6)
+		b.queue_redraw()
 
 
 func _input(event: InputEvent) -> void:
@@ -792,10 +882,16 @@ func _input(event: InputEvent) -> void:
 		_refresh_binds()
 		get_viewport().set_input_as_handled()
 		return
-	var b: InputEvent = app.bindable(event)
-	if b == null or app.is_pad(b) != (capture_kind == "pad"):
-		return
-	app.bind(capture_action, b)
+	if capture_kind == "chord":
+		var chord: InputEventKey = app.chord_of(event)
+		if chord == null:
+			return
+		app.bind_shortcut(capture_action, chord)
+	else:
+		var b: InputEvent = app.bindable(event)
+		if b == null or app.is_pad(b) != (capture_kind == "pad"):
+			return
+		app.bind(capture_action, b)
 	capture_action = ""
 	_refresh_binds()
 	get_viewport().set_input_as_handled()
@@ -803,13 +899,13 @@ func _input(event: InputEvent) -> void:
 
 func _build_bot(body: Control) -> void:
 	var pace := Box.new("Pace")
-	pace.body.add_child(Kit.row("Pace", Kit.seg(["Turn-based", "Real-time"], 0 if app.cfg.bot_turn_based else 1, func(i: int) -> void:
+	pace.body.add_child(found(Kit.row("Pace", Kit.seg(["Turn-based", "Real-time"], 0 if app.cfg.bot_turn_based else 1, func(i: int) -> void:
 		app.set_setting("bot_turn_based", i == 0)
-		rebuild()), "turn-based: one piece for each of yours"))
-	pace.body.add_child(Kit.row("Speed", _stepper(0.2, 10, app.cfg.bot_pps, 0.1, func(v: float) -> String: return "%.1f pps" % v,
-		func(v: float) -> void: app.set_setting("bot_pps", v)), "when real-time"))
-	pace.body.add_child(Kit.row("Think", _stepper(0, 5000, app.cfg.bot_think, 50, func(v: float) -> String: return "%d ms" % int(v),
-		func(v: float) -> void: app.set_setting("bot_think", v)), "pause before each move"))
+		rebuild()), "turn-based: one piece for each of yours"), "pace"))
+	pace.body.add_child(found(Kit.row("Speed", _stepper(0.2, 10, app.cfg.bot_pps, 0.1, func(v: float) -> String: return "%.1f pps" % v,
+		func(v: float) -> void: app.set_setting("bot_pps", v)), "when real-time"), "speed"))
+	pace.body.add_child(found(Kit.row("Think", _stepper(0, 5000, app.cfg.bot_think, 50, func(v: float) -> String: return "%d ms" % int(v),
+		func(v: float) -> void: app.set_setting("bot_think", v)), "pause before each move"), "think"))
 	body.add_child(pace)
 	var engine := Box.new("Engine weights")
 	var current_params: Dictionary = app.game.get_bot_params()
@@ -830,7 +926,7 @@ func _build_bot(body: Control) -> void:
 		if key == "node_limit":
 			s.ladder = NODE_LADDER
 		_bot_steppers[key] = s
-		engine.body.add_child(Kit.row(p[1], s, p[5]))
+		engine.body.add_child(found(Kit.row(p[1], s, p[5]), "bot-" + key))
 	engine.body.add_child(Kit.bar([Kit.btn("Reset engine", func() -> void:
 		app.reset_bot_params()
 		var defaults: Dictionary = app.game.get_bot_params()
@@ -841,10 +937,10 @@ func _build_bot(body: Control) -> void:
 
 func _build_sound(body: Control, compact: bool) -> void:
 	var box := Box.new("Sound", false, compact)
-	box.body.add_child(Kit.row("Volume", _stepper(0, 100, app.cfg.volume, 5, func(v: float) -> String: return "muted" if v <= 0 else "%d%%" % int(v),
+	box.body.add_child(found(Kit.row("Volume", _stepper(0, 100, app.cfg.volume, 5, func(v: float) -> String: return "muted" if v <= 0 else "%d%%" % int(v),
 		func(v: float) -> void:
 			app.set_setting("volume", v)
-			app.play_cue("rotate", 0), _word_or_number(["muted", "mute", "off"], 0.0), 100.0), "", compact))
+			app.play_cue("rotate", 0), _word_or_number(["muted", "mute", "off"], 0.0), 100.0), "", compact), "volume"))
 	var voices := Array(RiceltrisGame.sound_voices())
 	var pack: String = app.cfg.sound_pack
 	var voice_now := -1
@@ -852,20 +948,20 @@ func _build_sound(body: Control, compact: bool) -> void:
 		voice_now = voices.find("Classic")
 	elif pack.begins_with("voice:"):
 		voice_now = voices.find(pack.trim_prefix("voice:"))
-	box.body.add_child(Kit.row("Voice", Kit.seg(voices, voice_now, func(i: int) -> void:
+	box.body.add_child(found(Kit.row("Voice", Kit.seg(voices, voice_now, func(i: int) -> void:
 		app.set_setting("sound_pack", "" if voices[i] == "Classic" else "voice:" + voices[i])
 		app.load_sound_pack()
 		app.play_cue("line_clear", 4)
-		rebuild()), "built-in synthesized sounds", compact))
+		rebuild()), "built-in synthesized sounds", compact), "voice"))
 	var packs := ["None"]
 	if DirAccess.dir_exists_absolute(app.SOUND_DIR):
 		packs.append_array(Array(DirAccess.get_directories_at(app.SOUND_DIR)))
 	var pack_now := packs.find(pack) if voice_now < 0 else 0
-	box.body.add_child(Kit.row("Pack", Kit.seg(packs, pack_now, func(i: int) -> void:
+	box.body.add_child(found(Kit.row("Pack", Kit.seg(packs, pack_now, func(i: int) -> void:
 		app.set_setting("sound_pack", "" if i == 0 else packs[i])
 		app.load_sound_pack()
 		app.play_cue("line_clear", 4)
-		rebuild()), "a folder of files named like TETR.IO PLUS packs: harddrop.ogg, clearquad.wav…", compact))
+		rebuild()), "a folder of files named like TETR.IO PLUS packs: harddrop.ogg, clearquad.wav…", compact), "pack"))
 	box.body.add_child(Kit.bar([_folder_button("sounds", app.SOUND_DIR)]))
 	body.add_child(box)
 
@@ -880,12 +976,12 @@ func _folder_button(kind: String, dir: String) -> Button:
 
 func _build_skin(body: Control, compact: bool) -> void:
 	var fx := Box.new("Effects", false, compact)
-	fx.body.add_child(Kit.row("Board shake", Kit.seg(["Off", "On"], 1 if app.cfg.shake else 0, func(i: int) -> void:
+	fx.body.add_child(found(Kit.row("Board shake", Kit.seg(["Off", "On"], 1 if app.cfg.shake else 0, func(i: int) -> void:
 		app.set_setting("shake", i == 1)
-		rebuild()), "on clears, spins and incoming garbage", compact))
-	fx.body.add_child(Kit.row("Clear effects", Kit.seg(["Off", "On"], 1 if app.cfg.effects else 0, func(i: int) -> void:
+		rebuild()), "on clears, spins and incoming garbage", compact), "shake"))
+	fx.body.add_child(found(Kit.row("Clear effects", Kit.seg(["Off", "On"], 1 if app.cfg.effects else 0, func(i: int) -> void:
 		app.set_setting("effects", i == 1)
-		rebuild()), "pixel bursts on clears and spins", compact))
+		rebuild()), "pixel bursts on clears and spins", compact), "effects"))
 	body.add_child(fx)
 	var box := Box.new("Skin", false, compact)
 	var grid := GridContainer.new()
@@ -899,7 +995,7 @@ func _build_skin(body: Control, compact: bool) -> void:
 	var hint := Kit.muted("Jstris (9:1) or TETR.IO legacy (372×30) strips")
 	hint.custom_minimum_size.x = 280
 	box.body.add_child(Kit.bar([_folder_button("skin" if OS.has_feature("web") else "skins", app.SKIN_DIR), hint]))
-	body.add_child(box)
+	body.add_child(found(box, "skin"))
 
 
 func _skin_card(value: String, d: Dictionary, selected: bool) -> Button:

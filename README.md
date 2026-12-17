@@ -25,10 +25,10 @@ teams, or a knockout bracket of 1v1 matches the others watch, and have a chat
 (Enter to type while playing).
 
 The host sets the room's rules in the lobby, or mid-round from the in-game
-settings (Tab on the web) where they apply from the next round: the piece bag
-(7-bag, 14-bag or random), damage from 0% to 300%, garbage style (clean, messy,
-or bombs, where the gap holds a bomb and clearing that row sends one extra line),
-and a starting map. Pick a preset or paste your own, one row per line or `/`
+settings (Ctrl+O on the web and desktop) where they apply from the next round:
+the piece bag (7-bag, 14-bag or random), damage from 0% to 300%, garbage style
+(clean, messy, or bombs, where the gap holds a bomb and clearing that row sends
+one extra line), and a starting map. Pick a preset or paste your own, one row per line or `/`
 between rows, bottom row last: `.` empty, `#` garbage, `IJLOSTZ` coloured cells,
 up to 16 rows.
 

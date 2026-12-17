@@ -248,6 +248,7 @@ export class App {
   }
 
   enterStage(r, nav) {
+    this.closeSearch();
     if (nav === "push") {
       const now = current();
       if (!this.playing && now.page !== "play" && !now.query.watch) this.lastMenu = { page: now.page, query: now.query };

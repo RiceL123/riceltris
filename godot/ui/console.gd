@@ -213,15 +213,18 @@ func _build_brand() -> void:
 			_brand.draw_rect(Rect2(7 + cell[0] * 10, top + 7 + cell[1] * 10, 8, 8), Style.INK)
 		var fs := 26 if fitted else 20
 		Style.text(_brand, Vector2(54, h / 2.0 + Style.baseline(fs, Style.DISPLAY, 700)), "RICELTRIS", fs, Color("eceef0"), Style.DISPLAY, 700, 0.16)
+		if size.x < 560:
+			return
 		var x := 54 + Style.text_width("RICELTRIS", fs, Style.DISPLAY, 700, 0.16) + 12
 		Style.text(_brand, Vector2(x, h / 2.0 + Style.baseline(11, Style.MONO, 500)), "v" + version, 11, DIM, Style.MONO, 500, 0.1))
-	for q in [["settings", "settings:0", "Settings"], ["replays", "replays", "Replays"], ["about", "about", "About"]]:
+	for q in [["settings", "settings:0", "Settings"], ["replays", "replays", "Replays"], ["about", "about", "About"],
+			["search", "", "Search"]]:
 		var b := _button(func(btn: Button) -> void:
 			var col := Style.YELLOW if _hot(btn) else Color("f2f2ee")
 			var k := btn.size.x * 34.0 / 52.0
 			Icons.line(btn, q[0], Rect2((btn.size - Vector2(k, k)) / 2.0, Vector2(k, k)), col, STROKE)
 			btn.draw_rect(Rect2(0, btn.size.y - 2, btn.size.x, 2), Style.YELLOW if _hot(btn) else Color(1, 1, 1, 0.35)),
-			func() -> void: _go(q[1]))
+			func() -> void: app.open_search() if q[0] == "search" else _go(q[1]))
 		b.tooltip_text = q[2]
 		_quick.append(b)
 
@@ -835,6 +838,11 @@ func _draw_deep() -> void:
 			_deep.draw_polygon(pts, white, uv, tex)
 
 
+func focus_name() -> void:
+	_name.grab_focus()
+	_name.select_all()
+
+
 func focus_selected() -> void:
 	_cards[selected].grab_focus()
 	var wrap := get_parent() as ScrollContainer
@@ -932,7 +940,7 @@ func _layout_stacked(w: float) -> float:
 	_brand.size = Vector2(_brand_width(), 40)
 	for i in _quick.size():
 		_quick[i].size = Vector2(40, 40)
-		_quick[i].position = Vector2(w - 16 - (3 - i) * 40 - (2 - i) * 6, y)
+		_quick[i].position = Vector2(w - 16 - (_quick.size() - i) * 46 + 6, y)
 	y += 40 + 18 + 14 + 12
 	var fw := w - 28
 	_frame.position = Vector2(14, y)
@@ -1029,7 +1037,7 @@ func _wrap(text: String, fs: int, width: float) -> Array[String]:
 
 
 func _input(e: InputEvent) -> void:
-	if not is_visible_in_tree():
+	if not is_visible_in_tree() or pages.search_open():
 		return
 	if e is InputEventMouseMotion:
 		var mm := e as InputEventMouseMotion
