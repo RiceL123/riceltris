@@ -43,7 +43,7 @@ var selected := 0
 var records := {}
 var fitted := true
 var _stage: Control
-var _brand: Control
+var _brand: Button
 var _quick: Array[Button] = []
 var _pills: Control
 var _bag: Control
@@ -444,19 +444,23 @@ func _dashed(r: Rect2, col: Color) -> void:
 
 func _build_brand() -> void:
 	var version: String = RiceltrisGame.about().version
-	_brand = _child(Control.new())
-	_brand.draw.connect(func() -> void:
-		var h := _brand.size.y
+	# On a page it leads back to the menu; on the menu itself there is nowhere for it to go, and `_layout` makes it
+	# inert there. Not a `_button`: the menu would try to give the focus back to it.
+	_brand = _art_button(func(ci: Control, _b: Button) -> void:
+		var h := ci.size.y
 		var top := (h - 32) / 2.0
-		_brand.draw_rect(Rect2(0, top, 42, 32), Style.YELLOW)
+		ci.draw_rect(Rect2(0, top, 42, 32), Style.YELLOW)
 		for cell in [[1, 0], [0, 1], [1, 1], [2, 1]]:
-			_brand.draw_rect(Rect2(7 + cell[0] * 10, top + 7 + cell[1] * 10, 8, 8), Style.INK)
+			ci.draw_rect(Rect2(7 + cell[0] * 10, top + 7 + cell[1] * 10, 8, 8), Style.INK)
 		var fs := 26 if fitted else 20
-		Style.text(_brand, Vector2(54, h / 2.0 + Style.baseline(fs, Style.DISPLAY, 700)), "RICELTRIS", fs, Color("eceef0"), Style.DISPLAY, 700, 0.16)
+		Style.text(ci, Vector2(54, h / 2.0 + Style.baseline(fs, Style.DISPLAY, 700)), "RICELTRIS", fs, Color("eceef0"), Style.DISPLAY, 700, 0.16)
 		if size.x < 560:
 			return
 		var x := 54 + Style.text_width("RICELTRIS", fs, Style.DISPLAY, 700, 0.16) + 12
-		Style.text(_brand, Vector2(x, h / 2.0 + Style.baseline(11, Style.MONO, 500)), "v" + version, 11, DIM, Style.MONO, 500, 0.1))
+		Style.text(ci, Vector2(x, h / 2.0 + Style.baseline(11, Style.MONO, 500)), "v" + version, 11, DIM, Style.MONO, 500, 0.1),
+		func() -> void: pages.open_scene(""))
+	_brand.tooltip_text = "Menu"
+	_stage.add_child(_brand)
 	for q in [["settings", "handling", "Settings"], ["replays", "replays", "Replays"], ["about", "about", "About"],
 			["search", "", "Search"]]:
 		var b := _button(func(ci: Control, btn: Button) -> void:
@@ -1754,6 +1758,8 @@ func _layout() -> void:
 		c.visible = not page
 	for c: Control in [_reel, _under, _back]:
 		c.visible = page
+	_brand.mouse_filter = Control.MOUSE_FILTER_STOP if page else Control.MOUSE_FILTER_IGNORE
+	_brand.focus_mode = Control.FOCUS_ALL if page else Control.FOCUS_NONE
 	for c: Control in [_tiles, _notice, _badge, _foot]:
 		c.visible = fitted or not page
 	if fitted:
@@ -2119,7 +2125,7 @@ func _gap(lo: float, hi: float, v: float) -> float:
 ## What there is to focus, zone by zone, in the order of Tab. The list is one stop, the selected card; the frame is one
 ## where a click on it does something, unless it has controls of its own in it.
 func _zones() -> Dictionary:
-	var top: Array = _quick + [_back] + _bag.get_child(0).get_children() + [_notice]
+	var top: Array = [_brand] + _quick + [_back] + _bag.get_child(0).get_children() + [_notice]
 	var bar: Array = _under.stops if _page != "" else [_start, _lan]
 	var out := {"top": top, "list": [_card()], "centre": _centre_stops(), "bar": bar, "tiles": _tile_nodes, "badge": [_name]}
 	for z: String in out:
