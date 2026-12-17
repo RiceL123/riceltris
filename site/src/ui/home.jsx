@@ -6,6 +6,7 @@ import { LiveBoard } from "../live.js";
 import { MODES, SETTING_TABS } from "../modes.js";
 import { go, patchSoon, route } from "../router.js";
 import { settings, resumable, skin, replaysChanged, touchOn } from "../state.js";
+import { Rates } from "./rates.jsx";
 import { MenuMotion } from "./motion.js";
 import { MenuFocus } from "./focus.js";
 import { buildScene } from "./scenes.jsx";
@@ -497,7 +498,7 @@ export function Home(props) {
                       <span class="cname">{it().label}</span>
                       <span class="cval">{it().value?.() ?? ""}</span>
                       <Show when={it().stats}>
-                        <span class="cstats"><For each={it().stats()}>{(s) => <span><b>{read(s)[0]}</b> {read(s)[1]}</span>}</For></span>
+                        <Rates of={it().stats()} />
                       </Show>
                     </button>
                   );

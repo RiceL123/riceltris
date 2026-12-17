@@ -298,7 +298,12 @@ function replays(app) {
   const rates = (key, info) => {
     known();
     const t = totals.get(key);
-    return [[span(t?.time_ms ?? info.duration_ms), "time"], [t ? t.apm.toFixed(1) : "–", "APM"], [t ? t.pps.toFixed(2) : "–", "PPS"]];
+    const ms = t?.time_ms ?? info.duration_ms;
+    return [
+      { text: span(ms), name: "time", as: "clock", css: { "--exact": ms / 1000 } },
+      { text: t ? t.apm.toFixed(1) : "–", name: "APM", as: "whole", css: t && { "--exact": t.apm } },
+      { text: t ? t.pps.toFixed(2) : "–", name: "PPS" },
+    ];
   };
   const mode = (name) => MODES.find((m) => name.startsWith(m.name));
   const open = {

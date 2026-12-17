@@ -777,6 +777,20 @@ table.t td.n.zero { color: var(--hair); }
 .console .reel.tall .item:has(.cstats) { grid-template-rows: auto auto; align-content: center; gap: 7px 14px; }
 .console .reel.tall .item:has(.cstats) > :first-child { grid-row: 1 / -1 !important; }
 .console .reel.tall .item .cstats { grid-column: 2 / -1; grid-row: 2 !important; display: flex; justify-self: stretch; gap: 16px; font: 500 11px/1 var(--mono); color: #5f6269; white-space: nowrap; }
+/* Numbers that round where they don't fit. The row is as high as one line: the exact numbers share that line with .spare
+   while there is room for them, and else they wrap onto the next, out of sight. Only then .spare is as wide as all of
+   it, which is what lets the rounded ones show. An <integer> property rounds what it is given, and a counter writes it. */
+@property --whole { syntax: "<integer>"; inherits: false; initial-value: 0; }
+@property --mins { syntax: "<integer>"; inherits: false; initial-value: 0; }
+.console .reel.tall .item .rates { flex-flow: row-reverse wrap; gap: 0; height: 15px; line-height: 15px; overflow: hidden; container-type: inline-size; }
+.rates .spare { flex: 1 1 0; min-width: 0; }
+.rates :is(.exact, .rounded) { display: flex; flex: none; gap: 10px; }
+.rates .rounded { max-width: max(0px, (100% - 100cqi + 1px) * 9999); overflow: hidden; }
+.rates .rounded b::before { --whole: calc(var(--exact)); --mins: round(down, var(--whole) / 60, 1); }
+/* A clock says what it is without its name. */
+@container (width < 222px) { .rates .rounded { gap: 8px; } .rates .rounded .clock + span { display: none; } }
+.rates .whole::before { counter-reset: n var(--whole); content: counter(n); }
+.rates .clock::before { counter-reset: m var(--mins) s calc(var(--whole) - 60 * var(--mins)); content: counter(m) ":" counter(s, decimal-leading-zero); }
 .console .reel.tall .cstats b { font-size: 14px; color: #25272c; }
 .console .item.on :is(.cstats, .cstats b) { color: var(--c-ink); }
 .console.fitted .reel { display: flex; flex-flow: column nowrap; justify-content: center; gap: 12px; left: calc(360px - var(--fw) / 2); width: 460px; }
