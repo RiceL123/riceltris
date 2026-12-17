@@ -18,7 +18,6 @@ var _panel: Control
 var _field: LineEdit
 var _scroll: ScrollContainer
 var _list: Control
-var _stick := 0
 
 
 func _init(owner_app: Node) -> void:
@@ -62,7 +61,6 @@ func open() -> void:
 		return
 	_from = get_viewport().gui_get_focus_owner()
 	_items = _all_items()
-	_stick = 0
 	visible = true
 	_field.text = ""
 	_refresh()
@@ -310,17 +308,13 @@ func _input(e: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+func steer(d: int) -> void:
+	if d != 0:
+		_move(d)
+
+
 func _pad(e: InputEvent) -> void:
-	if e is InputEventJoypadMotion:
-		if e.axis == JOY_AXIS_LEFT_Y:
-			var dir := int(signf(e.axis_value)) if absf(e.axis_value) > 0.5 else 0
-			if dir != _stick:
-				_stick = dir
-				if dir != 0:
-					_move(dir)
-	elif e.pressed:
+	if e is InputEventJoypadButton and e.pressed:
 		match e.button_index:
-			JOY_BUTTON_DPAD_UP: _move(-1)
-			JOY_BUTTON_DPAD_DOWN: _move(1)
 			JOY_BUTTON_A: _choose(_at)
 			JOY_BUTTON_B, JOY_BUTTON_START: app.close_search()

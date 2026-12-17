@@ -115,8 +115,6 @@ var _fresh := false
 var _was_typing := false
 ## Whether the focus was last in the frame, for when what had it there goes.
 var _was_inside := false
-## The directions a stick is pushed in: it sends many events for one push.
-var _stick := {}
 ## The page's items, in a column that bends like a wheel and scrolls when they don't fit.
 var _reel: Control
 var _reel_cards: Array[Button] = []
@@ -2039,16 +2037,18 @@ func _try_input(e: InputEvent) -> bool:
 	return ["ui_left", "ui_right", "ui_up", "ui_down", "ui_accept", "ui_cancel"].any(func(a: String) -> bool: return e.is_action(a))
 
 
-## Whether this pushes a direction. Held keys repeat; a stick only counts once for each push.
-func _pushes(e: InputEvent, action: String) -> bool:
-	if not e is InputEventJoypadMotion:
-		return e.is_action_pressed(action, true)
-	if not e.is_action(action):
-		return false
-	var down := e.is_action_pressed(action)
-	var was: bool = _stick.get(action, false)
-	_stick[action] = down
-	return down and not was
+## Whether the controllers move about in here: not while the try board has them.
+func steering() -> bool:
+	return not _trying and is_visible_in_tree()
+
+
+## A direction of a controller, `again` while it is held.
+func steer(way: Vector2, again: bool) -> void:
+	var f := get_viewport().gui_get_focus_owner()
+	if f is Painter:
+		(f as Painter).step(Vector2i(way))
+	else:
+		_move(way, again)
 
 
 func _key_input(e: InputEvent, f: Control) -> bool:
@@ -2060,18 +2060,19 @@ func _key_input(e: InputEvent, f: Control) -> bool:
 		if key.physical_keycode == KEY_TAB:
 			_tab(-1 if key.shift_pressed else 1)
 			return true
+	# Those of a controller come in through steer().
+	if app.is_pad(e) and ARROWS.keys().any(func(a: String) -> bool: return e.is_action(a)):
+		return true
 	if f is Painter:
 		return false
 	for action: String in ARROWS:
-		if _pushes(e, action):
+		if e.is_action_pressed(action, true):
 			var dir: Vector2 = ARROWS[action]
 			# A line of text has no up or down of its own.
 			if typing and key != null and dir.x != 0:
 				return false
 			_move(dir, e.is_echo())
 			return true
-	if e is InputEventJoypadMotion and ARROWS.keys().any(func(a: String) -> bool: return e.is_action(a)):
-		return true
 	if typing:
 		return _in_frame(f) and e.is_action_pressed("ui_cancel") and step_back()
 	if _page == "":
@@ -2198,11 +2199,11 @@ func _go_in(lane := INF) -> bool:
 	return true
 
 
-func _step_card(d: int) -> void:
+func _step_card(d: int, from := -1) -> void:
 	if _page == "":
 		_focus(_cards[posmod(selected + d, _cards.size())])
 		return
-	_pick(posmod(_item + d, _items.size()))
+	_pick(posmod((from if from >= 0 else _item) + d, _items.size()))
 	_focus_card()
 
 
@@ -2236,10 +2237,16 @@ func _move(dir: Vector2, echo := false) -> void:
 		if cur in (zones[z] as Array):
 			zone = z
 	if zone == "list":
-		cur = _card()
+		# The card that is pointed at may not be the one that is selected, and the arrows go on from there.
+		var at := _reel_cards.find(_aimed) if _aimed != null else -1
 		if dir.x == 0:
-			_step_card(int(dir.y))
+			_step_card(int(dir.y), at)
 			return
+		if at >= 0 and at != _item:
+			_pick(at)
+			_focus_card()
+			return
+		cur = _card()
 		if _page != "" and _adjust(int(dir.x), echo):
 			return
 		# In a narrow window the frame is over the list, not beside it.

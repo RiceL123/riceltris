@@ -74,6 +74,34 @@ func close_search() -> void:
 	_search.close()
 
 
+## Whether the controllers move about in here, and not a piece.
+func steering() -> bool:
+	if capture_action != "":
+		return false
+	if search_open():
+		return true
+	if is_open():
+		return _console != null and _console.steering()
+	return drawer_open
+
+
+## A direction of a controller, `again` while it is held. Only while `steering()`.
+func steer(way: Vector2, again: bool) -> void:
+	if search_open():
+		_search.steer(int(way.y))
+	elif is_open():
+		_console.steer(way, again)
+	elif again:
+		# The engine takes the first press itself. A value that is held goes on by itself too.
+		var f := get_viewport().gui_get_focus_owner()
+		if f == null or (f is Stepper and way.x != 0.0):
+			return
+		var side := SIDE_LEFT if way.x < 0.0 else SIDE_RIGHT if way.x > 0.0 else SIDE_TOP if way.y < 0.0 else SIDE_BOTTOM
+		var next := f.find_valid_focus_neighbor(side)
+		if next != null:
+			next.grab_focus()
+
+
 ## The button that shows a shortcut, after it changed.
 func refresh_keys() -> void:
 	for c in _close_slot.get_children():

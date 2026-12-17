@@ -116,6 +116,7 @@ var _shown := []
 var _moved := false
 var input_at := {}
 var stick_held := {}
+var _steers := {}
 var touch_on := false
 var touch_buttons: Array = []
 var touch_held := {}
@@ -1489,7 +1490,20 @@ func _touch_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+## The controllers steer in the menus, all in one place.
+func _steer_menus() -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	for device in Input.get_connected_joypads():
+		if not _steers.has(device):
+			_steers[device] = Steer.new(device)
+		var steer: Steer = _steers[device]
+		var way := steer.poll(now, pages.steering())
+		if way != Vector2.ZERO:
+			pages.steer(way, steer.again)
+
+
 func _process(delta: float) -> void:
+	_steer_menus()
 	_net_web_receive()
 	if net_role == "host" and RiceltrisGame.net_native() and game.net_poll_host():
 		pages.refresh("lan")

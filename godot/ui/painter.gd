@@ -182,12 +182,17 @@ func _key(e: InputEventKey) -> void:
 		_act(e)
 
 
+## Moves the cursor, from the keys or a controller.
+func step(way: Vector2i) -> void:
+	_at = (_at + way).clamp(Vector2i.ZERO, Vector2i(W - 1, ROWS - 1))
+	_light()
+
+
 ## What the arrows, the accept and the cancel of a keyboard or a controller do.
 func _act(e: InputEvent) -> void:
 	for pair: Array in [["ui_left", Vector2i.LEFT], ["ui_right", Vector2i.RIGHT], ["ui_up", Vector2i.UP], ["ui_down", Vector2i.DOWN]]:
 		if e.is_action_pressed(pair[0], true):
-			_at = (_at + (pair[1] as Vector2i)).clamp(Vector2i.ZERO, Vector2i(W - 1, ROWS - 1))
-			_light()
+			step(pair[1])
 			accept_event()
 			return
 	if e.is_action_pressed("ui_accept"):
