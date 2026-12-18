@@ -1,4 +1,4 @@
-//! Line-clear, spin and damage effects, shared by every frontend.
+//! Hard-drop, line-clear, spin and damage effects, shared by every frontend.
 //!
 //! Effects are a fixed pool of quads whose motion is a closed-form function of time, so a renderer
 //! uploads each quad once when it spawns and draws the whole pool in one instanced call; nothing is
@@ -6,7 +6,7 @@
 //! top-left of the exported board; times are milliseconds on the pool's own clock.
 
 use crate::board::WIDTH;
-use crate::events::{ClearInfo, GameEvent, Impact, Spin};
+use crate::events::{ClearInfo, GameEvent, Impact, SoundEvent, Spin};
 use crate::rng::Rng;
 
 /// Floats per quad: x0 y0 vx vy ay t0 life fade w0 h0 dw dh r g b a.
@@ -29,6 +29,11 @@ const GRAVITY: f32 = 38.0;
 const LIFE_MS: f32 = 520.0;
 const BAND_MS: f32 = 340.0;
 const RING_MS: f32 = 420.0;
+/// A hard-dropped piece flashes where it lands: this long, at full strength for this share of it, and
+/// its colour this far towards white.
+const DROP_FLASH_MS: f32 = 120.0;
+const DROP_FLASH_HOLD: f32 = 0.3;
+const DROP_FLASH_WHITE: f32 = 0.6;
 /// Flight time of an attack from the sender's clear to the receiver's garbage meter.
 pub const FLIGHT_MS: f32 = 420.0;
 const TRAIL_STEP_MS: f32 = 16.0;
@@ -64,6 +69,8 @@ pub struct Fx {
     shake: Shake,
     rng: Rng,
     pending: Option<Impact>,
+    /// A hard drop came, and the piece it locked is next.
+    dropped: bool,
     pub shake_on: bool,
     pub effects_on: bool,
     pub reduced: bool,
@@ -107,6 +114,7 @@ impl Fx {
             shake: Shake { at: f64::NEG_INFINITY, amp: 0.0, kick: 0.0 },
             rng: Rng::new(seed),
             pending: None,
+            dropped: false,
             shake_on: true,
             effects_on: true,
             reduced: false,
@@ -175,13 +183,20 @@ impl Fx {
         self.alive_until = f64::NEG_INFINITY;
         self.shake.at = f64::NEG_INFINITY;
         self.pending = None;
+        self.dropped = false;
     }
 
     /// Spawns effects for a batch of game events.
     pub fn react(&mut self, events: &[GameEvent], now_ms: f64) {
         for ev in events {
             match ev {
-                GameEvent::Impact(i) => self.pending = Some(i.clone()),
+                GameEvent::Sound(SoundEvent::HardDrop) => self.dropped = true,
+                GameEvent::Impact(i) => {
+                    if std::mem::take(&mut self.dropped) {
+                        self.drop_flash(i, now_ms);
+                    }
+                    self.pending = Some(i.clone());
+                }
                 GameEvent::Clear(c) => {
                     let impact = self.pending.take();
                     self.clear_burst(c, impact.as_ref(), now_ms);
@@ -190,6 +205,18 @@ impl Fx {
                 GameEvent::Started | GameEvent::Restarted => self.clear(),
                 _ => {}
             }
+        }
+    }
+
+    /// Every cell of a piece that was hard-dropped lights up as it lands, and fades at once.
+    fn drop_flash(&mut self, i: &Impact, now: f64) {
+        if !self.effects_on {
+            return;
+        }
+        let strength = if self.reduced { 0.5 } else { 0.9 };
+        let rgba = alpha(whiten(self.palette[i.kind as usize & 15], DROP_FLASH_WHITE), strength);
+        for &(x, y) in &i.cells {
+            self.push(Quad { fade: DROP_FLASH_HOLD, ..Quad::square(x as f32 + 0.5, y as f32 + 0.5, 1.0, DROP_FLASH_MS, rgba) }, now);
         }
     }
 
@@ -443,6 +470,13 @@ pub fn shift(rgba: u32, hue: f32, sat: f32) -> u32 {
     (q(r) << 24) | (q(g) << 16) | (q(b) << 8) | (a * 255.0).round() as u32
 }
 
+/// `rgba` taken a share `k` of the way to white, alpha kept.
+fn whiten(rgba: u32, k: f32) -> u32 {
+    let [r, g, b, a] = rgba.to_be_bytes();
+    let w = |v: u8| (v as f32 + (255.0 - v as f32) * k).round() as u32;
+    (w(r) << 24) | (w(g) << 16) | (w(b) << 8) | a as u32
+}
+
 fn alpha(rgba: u32, a: f32) -> u32 {
     (rgba & !0xff) | ((a * 255.0) as u32 & 0xff)
 }
@@ -485,6 +519,34 @@ mod tests {
         assert!(fx.alive(1300.0));
         assert!(!fx.busy(3000.0));
         assert_eq!(fx.shake_offset(3000.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_hard_drop_flashes_its_cells_near_white() {
+        let mut fx = Fx::new(256, 1);
+        fx.set_palette(&[0, 0x50dc_e6ff, 0x5a6e_f0ff, 0xf5a0_3cff, 0xf0d7_46ff, 0x6ed7_5aff, 0xb95a_dcff, 0xeb50_5fff]);
+        let t = impact(&[]);
+        fx.react(&[GameEvent::Sound(SoundEvent::HardDrop), GameEvent::Impact(t.clone())], 1000.0);
+        let (first, end) = fx.take_dirty().unwrap();
+        assert_eq!(end - first, t.cells.len());
+        let flash = whiten(fx.palette[PieceKind::T as usize], DROP_FLASH_WHITE);
+        let [r, g, b, _] = flash.to_be_bytes().map(|v| v as f32 / 255.0);
+        for (q, &(x, y)) in fx.data().as_chunks::<STRIDE>().0[first..end].iter().zip(&t.cells) {
+            assert_eq!((q[X0], q[Y0], q[W0], q[H0]), (x as f32 + 0.5, y as f32 + 0.5, 1.0, 1.0));
+            assert_eq!((q[LIFE], q[FADE]), (DROP_FLASH_MS, DROP_FLASH_HOLD));
+            assert!((q[RGBA] - r).abs() < 1e-3 && (q[RGBA + 1] - g).abs() < 1e-3 && (q[RGBA + 2] - b).abs() < 1e-3);
+        }
+        assert!(!fx.alive(1000.0 + DROP_FLASH_MS as f64));
+        // A piece that locks by itself, without a hard drop, doesn't flash.
+        fx.react(&[GameEvent::Impact(t)], 2000.0);
+        assert!(fx.take_dirty().is_none());
+    }
+
+    #[test]
+    fn whitening_keeps_the_hue_and_alpha() {
+        assert_eq!(whiten(0xff00_0080, 0.0), 0xff00_0080);
+        assert_eq!(whiten(0xff00_0080, 1.0), 0xffff_ff80);
+        assert_eq!(whiten(0x0080_ffff, 0.5), 0x80c0_ffff);
     }
 
     #[test]
