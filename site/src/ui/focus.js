@@ -7,6 +7,8 @@
 // One thing is current: what the pointer is on or what has the focus, whichever moved last. Scrolling with the pointer
 // moves it too, over what is scrolled under it. The selector is drawn around it, and Enter and the arrows start from it. Tab follows the markup, which is in the order
 // top, list, centre, bar, tiles. Esc goes back to the list before it leaves the page.
+// What a mouse pressed can slide out from under it, as a card does when the list brings it to the middle. Until the
+// mouse moves, a press there is for what it pressed before, while the selector is still on that.
 //
 // A control made of several parts is marked data-group, and the selector takes it as one. In a group of "centre",
 // such as a board to play, that one is the frame.
@@ -15,7 +17,7 @@ const STOP = "button, a[href], input, textarea, [tabindex='0']";
 // What the pointer can be on.
 const HIT = `${STOP}, [data-group], [data-zone="centre"]`;
 const DIRS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-// A mouse has to move this far to take over from the keys, so a knock doesn't.
+// A mouse has to move this far to take over from the keys, or to press somewhere new, so a knock doesn't.
 const TAKEOVER_PX = 8;
 // How far a panel scrolls for one press, and what it shows past a control it has brought into view.
 const SCROLL_STEP = 80;
@@ -79,11 +81,17 @@ export class MenuFocus {
     this.lane = null;
     // Something has scrolled since the view last came to rest.
     this.drifted = false;
+    // What a mouse pressed last, and where; and what a press was sent on to, for the click that follows it.
+    this.pressed = null;
+    this.sent = null;
 
     const off = new AbortController();
     const on = (el, type, fn, opts) => el.addEventListener(type, fn, { signal: off.signal, ...opts });
     on(this.stage, "pointermove", (e) => this.pointed(e));
     on(this.stage, "wheel", (e) => this.point(e.target, e.clientY), { passive: true });
+    // Before anything in the page sees the press.
+    on(this.stage, "pointerdown", (e) => this.pressing(e), { capture: true });
+    on(this.stage, "click", (e) => this.clicking(e), { capture: true });
     // Scroll events don't bubble, and the list and the panels in the frame both scroll.
     on(this.stage, "scroll", () => this.scrolled(), { capture: true, passive: true });
     on(document, "focusin", (e) => this.focused(e.target));
@@ -122,6 +130,40 @@ export class MenuFocus {
   // Between two cards it is on the nearer one.
   hit(el, y) {
     return el.closest(HIT) ?? (this.list.contains(el) ? this.card((r) => Math.abs((r.top + r.bottom) / 2 - y)) : null);
+  }
+
+  /** A press of the mouse where it pressed before, for what it pressed then, if that is still what is current. */
+  pressing(e) {
+    if (!e.isTrusted) return;
+    this.sent = null;
+    const last = this.pressed;
+    this.pressed = null;
+    if (e.pointerType !== "mouse" || e.button !== 0) return;
+    const still = last && Math.hypot(e.screenX - last.at[0], e.screenY - last.at[1]) < TAKEOVER_PX;
+    if (still && last.el.isConnected && !last.el.contains(e.target) && this.current() === last.el) {
+      this.pressed = last;
+      this.sent = last.el;
+      this.pass(e, last.el);
+      // Kept from the browser too, which would give the focus to what is there now.
+      last.el.focus({ preventScroll: true });
+      return;
+    }
+    const el = e.target.closest(HIT);
+    if (el) this.pressed = { el, at: [e.screenX, e.screenY] };
+  }
+
+  clicking(e) {
+    if (!this.sent || !e.isTrusted || !e.detail) return;
+    const el = this.sent;
+    this.sent = null;
+    this.pass(e, el);
+  }
+
+  /** `e` goes to `el` in its place. */
+  pass(e, el) {
+    e.stopPropagation();
+    e.preventDefault();
+    el.dispatchEvent(new e.constructor(e.type, e));
   }
 
   card(far) {
