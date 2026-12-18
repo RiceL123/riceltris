@@ -1,5 +1,5 @@
 import { For, Match, Show, Switch } from "solid-js";
-import { Icon, Seg, Stepper } from "./widgets.jsx";
+import { Icon, Seg, Stepper, Swatches } from "./widgets.jsx";
 
 export function Act(props) {
   const a = () => props.act;
@@ -44,6 +44,9 @@ export function Control(props) {
       </Match>
       <Match when={c().type === "pick"}>
         <Seg labels={c().labels()} current={c().current()} onPick={(i) => c().pick(i)} />
+      </Match>
+      <Match when={c().type === "swatch"}>
+        <Swatches label={props.item.label} colors={c().colors} current={c().current()} onPick={(hex) => c().pick(hex)} onTry={(hex) => c().try?.(hex)} />
       </Match>
       <Match when={c().type === "step"}>
         <Stepper label={c().label} value={c().value()} lo={c().lo} hi={c().hi} min={c().min} max={c().max} step={c().step} ladder={c().ladder} words={c().words} fmt={c().fmt} done={props.done} onChange={(v) => c().onChange(v)} />

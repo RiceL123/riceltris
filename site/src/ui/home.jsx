@@ -29,6 +29,8 @@ const BIG = 5;
 const BEND = [38, 40];
 // How quickly the column comes to the card that was selected.
 const GLIDE_S = 0.08;
+// How long the menu is marked data-intro as it comes: a theme's intro has to be over by then.
+const INTRO_MS = 2600;
 
 const PAGE_SCENES = ["replays", "scoring", "about", "lan", "search"];
 
@@ -149,6 +151,19 @@ export function Home(props) {
     motion?.layout(fit, z, w);
     wake();
   });
+
+  // The menu comes in: as it opens (back from a game too) and on Esc there, but not back from a page, where it was all
+  // along. Marked data-intro for a while, which starts the animations of a theme over.
+  let introTimer = 0;
+  const intro = (again = true) => {
+    clearTimeout(introTimer);
+    if (again) {
+      delete root.dataset.intro;
+      void root.offsetWidth;
+      root.dataset.intro = "";
+    }
+    introTimer = setTimeout(() => delete root.dataset.intro, INTRO_MS);
+  };
 
   // Which page is open decides what there is to aim at.
   let shownScene;
@@ -344,6 +359,13 @@ export function Home(props) {
 
   onSettled(() => {
     modeRecords().then(setRecords);
+    intro(false);
+    // Another theme sizes things its own way: aim at the focused item again where it now stands.
+    const relook = () => {
+      motion?.aim();
+      wake();
+    };
+    document.addEventListener("theme-change", relook);
     focus = new MenuFocus({
       stage, list: column, centre: frame, key: sceneKey, selected: selectedCard, adjust: (d) => !!scene() && adjust(d), busy: trying, changed: wake,
       step: (d, from) => {
@@ -398,6 +420,7 @@ export function Home(props) {
       move: (dir) => focus.move(dir),
       press: () => focus.press(),
       leave: () => (scene()?.leave ? (scene().leave(), true) : focus.leave()),
+      intro: () => intro(),
       keydown: (e) => {
         if (e.code === "Escape" && scene()?.leave) { scene().leave(); return true; }
         if (focus.keydown(e)) return true;
@@ -422,12 +445,15 @@ export function Home(props) {
       removeEventListener("resize", fit);
       showcase?.stop();
       app.consoleApi = null;
+      clearTimeout(introTimer);
+      document.removeEventListener("theme-change", relook);
     };
   });
 
   return (
     <section
       ref={root}
+      data-intro=""
       class={{
         console: true, solo: !scene() && !versus() && viewing() === null, viewing: viewing() !== null, fitted: fitted(),
         scene: !!scene(), searching: scene()?.key === "search", mid: !!scene() && width() < WIDE, panelled: !!scene()?.panel?.(), plain: !!scene()?.plain, duel: duel(), silent: !prompt(),

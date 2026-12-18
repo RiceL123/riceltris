@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=target/site
+# The menu's themes place nothing the menu's motion measures (site/src/themes.js): checked first, as it is quick.
+node site/scripts/check-themes.mjs
 rm -rf "$out"
 mkdir -p "$out"
 cargo build --release -p riceltris-web --target wasm32-unknown-unknown

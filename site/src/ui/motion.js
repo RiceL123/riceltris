@@ -127,6 +127,8 @@ export class MenuMotion {
     this.aimAt = [0, 0];
     this.tilted = [0, 0];
     this.fw = new Spring();
+    // How far the tiles reach in over the board's edge: a theme's --lean while one of them has the focus, else 0.
+    this.lean = new Spring();
     this.ring = null;
     this.layers = [];
     this.fitted = false;
@@ -184,6 +186,7 @@ export class MenuMotion {
 
   clear() {
     this.rest();
+    this.lean.jump(0);
     for (const { el } of this.layers) {
       el.style.transform = "";
       el.style.removeProperty("--fw");
@@ -206,6 +209,7 @@ export class MenuMotion {
     };
     this.box = box;
     if (this.still()) return;
+    this.lean.to = layer.dataset.hug === "right" ? parseFloat(getComputedStyle(this.stage).getPropertyValue("--lean")) || 0 : 0;
     const y = lane === null ? box.y + box.h / 2 : (lane - this.stage.getBoundingClientRect().top) / this.zoom;
     this.aimAt = [(box.x + box.w / 2) / this.stage.offsetWidth - 0.5, y / this.stage.offsetHeight - 0.5];
     this.retarget();
@@ -234,8 +238,9 @@ export class MenuMotion {
     this.sx.step(dt, SWING);
     this.sy.step(dt, SWING);
     this.fw.step(dt, HUG);
-    const settled = this.sx.resting(0.0003) && this.sy.resting(0.0003) && this.fw.resting(0.1);
-    if (settled) for (const s of [this.sx, this.sy, this.fw]) s.jump(s.to);
+    this.lean.step(dt, SWING);
+    const settled = this.sx.resting(0.0003) && this.sy.resting(0.0003) && this.fw.resting(0.1) && this.lean.resting(0.1);
+    if (settled) for (const s of [this.sx, this.sy, this.fw, this.lean]) s.jump(s.to);
     this.place();
     if (this.placeRing(dt) && settled) this.rest();
   }
@@ -249,7 +254,7 @@ export class MenuMotion {
     const grow = this.fw.x - this.fw.to;
     const turn = `rotateY(${(sx * TURN[0]).toFixed(3)}deg) rotateX(${(sy * TURN[1]).toFixed(3)}deg)`;
     for (const l of this.layers) {
-      l.x = l.z * sx * SHIFT[0] + (l.hug === "left" || l.hug === "frame" ? -grow / 2 : l.hug === "right" ? grow / 2 : 0);
+      l.x = l.z * sx * SHIFT[0] + (l.hug === "left" || l.hug === "frame" ? -grow / 2 : l.hug === "right" ? grow / 2 - this.lean.x : 0);
       l.y = l.z * sy * SHIFT[1];
       l.el.style.transform = `translate3d(${l.x.toFixed(2)}px,${l.y.toFixed(2)}px,0) ${turn}`;
       // The row under the board keeps to the frame's drawn width while it springs: laid out again at that width,

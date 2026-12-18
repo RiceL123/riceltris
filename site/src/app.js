@@ -1,6 +1,7 @@
 import { flush, snapshot } from "solid-js";
 import { setAccent } from "./accent.js";
 import { isScuffed, setScuffed } from "./scuffed.js";
+import { showTheme, themeFor } from "./themes.js";
 import { saveSettings, files, REPLAY_KEEP, SDF_INSTANT, SHORTCUT_ORDER } from "./store.js";
 import { chordOf, chordParts } from "./shortcuts.js";
 import { keyLabel } from "./ui/widgets.jsx";
@@ -189,6 +190,7 @@ export class App {
     const s = settings;
     setAccent(s.accent);
     setScuffed(isScuffed());
+    showTheme(themeFor(s.theme));
     this.session.set_handling(s.das, s.arr, s.sdf, SDF_INSTANT);
     this.session.set_bot(s.bot_turn_based, s.bot_pps, s.bot_think);
     this.net?.room?.set_handling(s.das, s.arr, s.sdf, SDF_INSTANT);
@@ -571,6 +573,7 @@ export class App {
     else if (this.consoleApi?.leave()) return;
     else if (current().page !== "") go("");
     else if (this.canResume()) this.resume();
+    else this.consoleApi?.intro();
   }
 
   shortcutFor(e) {

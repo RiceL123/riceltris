@@ -12,6 +12,8 @@ import { DemoBoard, Devices, LessonBoards, ReplayBoard, TryBoard } from "./board
 import { lanScene } from "./lan.jsx";
 import { searchScene } from "./search.jsx";
 import { isScuffed, scuff } from "../scuffed.js";
+import { ACCENTS, accentName, setAccent, visible } from "../accent.js";
+import { THEMES, pickTheme, themeName, themeNow } from "../themes.js";
 import { PAD_LABEL, ago, download, keyLabel } from "./widgets.jsx";
 
 // A page of the menu. Its items take the place of the mode cards, its view the place of the boards in the
@@ -31,6 +33,7 @@ import { PAD_LABEL, ago, download, keyLabel } from "./widgets.jsx";
 // A control is one of:
 //   { type: "step", ...the props of a Stepper }
 //   { type: "pick", labels(), current(), pick(i) }
+//   { type: "swatch", colors: [[hex, name]], current(), pick(hex), try?(hex) }: those, or any from a picker
 //   { type: "acts", acts() } of { label, run, quiet?, off? }: Enter does the first that isn't quiet
 //   { type: "text", value(), set(v), placeholder, act? }
 //   { type: "none", text }
@@ -250,9 +253,18 @@ function skins(app, ui) {
   });
   const add = { label: "Add your own", quiet: true, run: bring };
   const extras = [
+    {
+      id: "theme", label: "Theme", value: () => themeName(themeNow()), hint: "How the menu is drawn, in your accent.",
+      control: { type: "pick", labels: () => THEMES.map(([, name]) => name), current: () => THEMES.findIndex(([id]) => id === themeNow()), pick: (i) => pickTheme(app, THEMES[i][0]) },
+    },
+    {
+      id: "accent", label: "Accent", lead: () => <i class="chip" style={{ background: settings.accent }} />, value: () => accentName(settings.accent),
+      hint: "The colour of what is selected, everywhere.",
+      control: { type: "swatch", colors: ACCENTS, current: () => settings.accent, pick: (hex) => app.set("accent", visible(hex)), try: setAccent },
+    },
+    { id: "scuffed", label: "Scuffed", value: () => (isScuffed() ? "On" : "Off"), hint: "A bad upload: crunchy sound, a blocky picture, explosions and far more shake.", control: onOff(isScuffed, (on) => scuff(app, on)) },
     { id: "shake", label: "Board shake", value: () => (settings.shake ? "On" : "Off"), hint: "On clears, spins and incoming garbage.", control: onOff(() => settings.shake, (on) => app.set("shake", on)) },
     { id: "effects", label: "Clear effects", value: () => (settings.effects ? "On" : "Off"), hint: "Pixel bursts on clears and spins.", control: onOff(() => settings.effects, (on) => app.set("effects", on)) },
-    { id: "scuffed", label: "Scuffed", value: () => (isScuffed() ? "On" : "Off"), hint: "A bad upload: crunchy sound, a blocky picture, explosions and far more shake.", control: onOff(isScuffed, (on) => scuff(app, on)) },
     { id: "import", label: "Add a skin", hint: "An image strip: Jstris (9:1) or TETR.IO legacy (372×30).", control: { type: "acts", acts: () => [{ label: "Choose an image", run: bring }] } },
   ];
   const items = createMemo(() => (choices().length ? [

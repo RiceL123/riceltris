@@ -1,0 +1,6 @@
+Textures of the Vector theme. Each is a greyscale map from the asset, turned into white with its alpha (levelled
+luminance), resized to the tile size given, and saved as WebP. All are CC0 (public domain).
+
+glass-dust.webp       512 px   SurfaceImperfections015 (Opacity map)   https://ambientcg.com/view?id=SurfaceImperfections015   CC0
+glass-scratches.webp  1024 px  Scratches003 (Opacity map)              https://ambientcg.com/view?id=Scratches003              CC0
+glass-smear.webp      512 px   Smear004 (Roughness map)                https://ambientcg.com/view?id=Smear004                  CC0

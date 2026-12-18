@@ -46,6 +46,46 @@ export function Seg(props) {
   );
 }
 
+// The page's one colour field, behind the Custom segment: a colour input under it, opened with its picker.
+let any = null;
+
+/**
+ * Picks a colour: a segment for each of props.colors ([hex, name]), and one more, Custom, for any other from the
+ * system's picker. props.onTry gets each colour as it is tried there, and props.onPick the one picked.
+ */
+export function Swatches(props) {
+  const preset = () => props.colors.some(([hex]) => hex === props.current);
+  const custom = (e) => {
+    any ??= Object.assign(document.createElement("input"), { type: "color", tabIndex: -1, className: "any-colour" });
+    const r = e.currentTarget.getBoundingClientRect();
+    Object.assign(any.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    document.body.append(any);
+    any.value = props.current;
+    any.oninput = () => props.onTry?.(any.value);
+    any.onchange = () => props.onPick(any.value);
+    try {
+      any.showPicker();
+    } catch {
+      any.click();
+    }
+  };
+  return (
+    <span class="seg swatches" role="radiogroup" aria-label={props.label}>
+      <For each={props.colors}>
+        {([hex, name]) => (
+          <button class={{ on: hex === props.current }} role="radio" aria-checked={hex === props.current ? "true" : "false"} aria-label={name} title={name} onClick={() => props.onPick(hex)}>
+            <i class="sw" style={{ background: hex }} />
+          </button>
+        )}
+      </For>
+      <button class={{ on: !preset(), any: true }} role="radio" aria-checked={preset() ? "false" : "true"} title="Any colour" onClick={custom}>
+        <i class={{ sw: true, wheel: preset() }} style={{ background: preset() ? undefined : props.current }} />
+        <span>Custom</span>
+      </button>
+    </span>
+  );
+}
+
 export function Row(props) {
   return (
     <div class="row">

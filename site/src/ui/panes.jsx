@@ -9,7 +9,9 @@ import { capture } from "../bindings.js";
 import { settings, capturing, touchOn } from "../state.js";
 import { GESTURES } from "../gestures.js";
 import { isScuffed, scuff } from "../scuffed.js";
-import { Box, Btn, Row, Seg, Stepper, keyLabel, PAD_LABEL } from "./widgets.jsx";
+import { ACCENTS, setAccent, visible } from "../accent.js";
+import { THEMES, pickTheme, themeNow } from "../themes.js";
+import { Box, Btn, Row, Seg, Stepper, Swatches, keyLabel, PAD_LABEL } from "./widgets.jsx";
 
 export function Handling(props) {
   const app = props.app;
@@ -222,6 +224,14 @@ export function Skins(props) {
   let skinInput;
   return (
     <>
+    <Box title="Theme">
+      <Row label="Theme" hint="how the menu is drawn">
+        <Seg labels={THEMES.map(([, name]) => name)} current={THEMES.findIndex(([id]) => id === themeNow())} onPick={(i) => pickTheme(app, THEMES[i][0])} />
+      </Row>
+      <Row label="Accent" hint="what is picked or selected, everywhere">
+        <Swatches label="Accent" colors={ACCENTS} current={settings.accent} onPick={(hex) => app.set("accent", visible(hex))} onTry={setAccent} />
+      </Row>
+    </Box>
     <Box title="Effects">
       <Row label="Board shake" hint="on clears, spins and incoming garbage">
         <Seg labels={["Off", "On"]} current={settings.shake ? 1 : 0} onPick={(i) => app.set("shake", i === 1)} />

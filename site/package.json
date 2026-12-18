@@ -7,7 +7,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "check-themes": "node scripts/check-themes.mjs"
   },
   "dependencies": {
     "@solidjs/web": "2.0.5",
