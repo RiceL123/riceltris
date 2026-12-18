@@ -183,7 +183,10 @@ export class MenuMotion {
 
   clear() {
     this.rest();
-    for (const { el } of this.layers) el.style.transform = "";
+    for (const { el } of this.layers) {
+      el.style.transform = "";
+      el.style.removeProperty("--fw");
+    }
     this.far.style.transform = this.captions.style.transform = this.frame.style.width = "";
     this.layers = [];
   }
@@ -243,13 +246,14 @@ export class MenuMotion {
     const sx = this.sx.x;
     const sy = this.sy.x;
     const grow = this.fw.x - this.fw.to;
-    const under = (w) => Math.max(580, w - 100);
-    const stretch = ` scaleX(${(under(this.fw.x) / under(this.fw.to)).toFixed(4)})`;
     const turn = `rotateY(${(sx * TURN[0]).toFixed(3)}deg) rotateX(${(sy * TURN[1]).toFixed(3)}deg)`;
     for (const l of this.layers) {
       l.x = l.z * sx * SHIFT[0] + (l.hug === "left" || l.hug === "frame" ? -grow / 2 : l.hug === "right" ? grow / 2 : 0);
       l.y = l.z * sy * SHIFT[1];
-      l.el.style.transform = `translate3d(${l.x.toFixed(2)}px,${l.y.toFixed(2)}px,0) ${turn}${l.hug === "under" ? stretch : ""}`;
+      l.el.style.transform = `translate3d(${l.x.toFixed(2)}px,${l.y.toFixed(2)}px,0) ${turn}`;
+      // The row under the board keeps to the frame's drawn width while it springs: laid out again at that width,
+      // not stretched to it, so its words keep their shape.
+      if (l.hug === "under") l.el.style.setProperty("--fw", grow ? `${this.fw.x.toFixed(2)}px` : "");
     }
     this.frame.style.width = grow ? `${this.fw.x.toFixed(2)}px` : "";
     // Seen through a parallel window, a plane behind it is only moved and scaled, so neither needs a turn of its own.
