@@ -8,6 +8,7 @@ import { go, patchSoon, route } from "../router.js";
 import { settings, resumable, skin, replaysChanged, touchOn } from "../state.js";
 import { Rates } from "./rates.jsx";
 import { MenuMotion } from "./motion.js";
+import { followTilt } from "./tilt.js";
 import { MenuFocus } from "./focus.js";
 import { buildScene } from "./scenes.jsx";
 import { Control } from "./under.jsx";
@@ -383,6 +384,7 @@ export function Home(props) {
       else wake();
     };
     wake();
+    const stopTilt = followTilt((x, y) => motion.tilt(x, y) && wake(), fitted);
     const fit = () => {
       setFitted(wide());
       setZoom(scale());
@@ -410,6 +412,7 @@ export function Home(props) {
     };
     return () => {
       follow = null;
+      stopTilt();
       cancelAnimationFrame(raf);
       cancelAnimationFrame(fitRaf);
       focus.stop();

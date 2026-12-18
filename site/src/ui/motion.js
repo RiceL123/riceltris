@@ -122,6 +122,9 @@ export class MenuMotion {
     this.corners = [...ring.children];
     this.sx = new Spring();
     this.sy = new Spring();
+    // Where the target puts the aim, and what the device's tilt adds to it (ui/tilt.js).
+    this.aimAt = [0, 0];
+    this.tilted = [0, 0];
     this.fw = new Spring();
     this.ring = null;
     this.layers = [];
@@ -138,6 +141,7 @@ export class MenuMotion {
   layout(fitted, zoom, width) {
     this.target = null;
     if (!fitted && this.fitted) this.clear();
+    if (!fitted) this.tilted = [0, 0];
     if (!this.fitted || this.still()) this.fw.jump(width);
     this.fw.to = width;
     this.fitted = fitted;
@@ -150,6 +154,20 @@ export class MenuMotion {
   // The target has moved where it stands, as a card does when its column scrolls.
   aim() {
     this.target = null;
+  }
+
+  // A little more turn on top of the aim, from the device's tilt; true if the menu has to move for it.
+  tilt(x, y) {
+    if (!this.fitted || this.still()) return false;
+    this.tilted = [x, y];
+    this.retarget();
+    this.wake();
+    return true;
+  }
+
+  retarget() {
+    this.sx.to = this.aimAt[0] + this.tilted[0];
+    this.sy.to = this.aimAt[1] + this.tilted[1];
   }
 
   wake() {
@@ -185,8 +203,8 @@ export class MenuMotion {
     this.box = box;
     if (this.still()) return;
     const y = lane === null ? box.y + box.h / 2 : (lane - this.stage.getBoundingClientRect().top) / this.zoom;
-    this.sx.to = (box.x + box.w / 2) / this.stage.offsetWidth - 0.5;
-    this.sy.to = y / this.stage.offsetHeight - 0.5;
+    this.aimAt = [(box.x + box.w / 2) / this.stage.offsetWidth - 0.5, y / this.stage.offsetHeight - 0.5];
+    this.retarget();
   }
 
   sweep() {
