@@ -36,10 +36,10 @@ const DROP_WHITE: f32 = 0.6;
 const DROP_FLASH_MS: f32 = 120.0;
 const DROP_FLASH_HOLD: f32 = 0.3;
 const DROP_TRAIL_MS: f32 = 150.0;
-const DROP_TRAIL_W: f32 = 0.84;
-/// The trail is layered over its lower part, so it is brightest at the piece: how far up each layer
-/// reaches, as a share of the fall, and how opaque it is.
-const DROP_TRAIL_LAYERS: [(f32, f32); 5] = [(1.0, 0.16), (0.72, 0.16), (0.48, 0.2), (0.28, 0.24), (0.12, 0.32)];
+/// How opaque the trail is at the piece; it fades evenly to nothing where the piece was. Quads are one
+/// colour each, so the fade is a stack of thin layers: four to a row it fell, up to this many.
+const DROP_TRAIL_ALPHA: f32 = 0.55;
+const DROP_TRAIL_LAYERS: usize = 32;
 /// Flight time of an attack from the sender's clear to the receiver's garbage meter.
 pub const FLIGHT_MS: f32 = 420.0;
 const TRAIL_STEP_MS: f32 = 16.0;
@@ -209,8 +209,9 @@ impl Fx {
         }
     }
 
-    /// A piece hard-dropped `rows`: every column of it trails down from where it was, and it flashes as
-    /// it lands. The trail pulls in after it, down into the piece, as it fades.
+    /// A piece hard-dropped `rows`: every column of it trails down from where it was, a cell wide so the
+    /// columns meet, and it flashes as it lands. The trail pulls in after it, down into the piece, as
+    /// it fades.
     fn hard_drop(&mut self, i: &Impact, rows: u8, now: f64) {
         if !self.effects_on || i.cells.is_empty() {
             return;
@@ -225,24 +226,15 @@ impl Fx {
                 None => tops.push((x, y)),
             }
         }
-        let secs = DROP_TRAIL_MS / 1000.0;
+        let pull = if self.reduced { 0.0 } else { 1000.0 / DROP_TRAIL_MS };
         for (x, top) in tops {
             let land = top as f32;
-            let fall = land - (land - rows as f32).max(0.0);
-            for (reach, a) in DROP_TRAIL_LAYERS {
-                let h = fall * reach;
-                if h <= 0.0 {
-                    continue;
-                }
-                let pull = if self.reduced { 0.0 } else { 1.0 / secs };
-                self.push(Quad {
-                    vy: h / 2.0 * pull,
-                    w: DROP_TRAIL_W,
-                    h,
-                    dw: -DROP_TRAIL_W * 0.5 * pull,
-                    dh: -h * pull,
-                    ..Quad::square(x as f32 + 0.5, land - h / 2.0, 1.0, DROP_TRAIL_MS, alpha(light, a * strength))
-                }, now);
+            let fall = land.min(rows as f32);
+            let layers = trail_layers(fall, DROP_TRAIL_ALPHA * strength);
+            let n = layers.len() as f32;
+            for (k, a) in layers.into_iter().enumerate() {
+                let h = fall * (k + 1) as f32 / n;
+                self.push(Quad { vy: h / 2.0 * pull, h, dh: -h * pull, ..Quad::square(x as f32 + 0.5, land - h / 2.0, 1.0, DROP_TRAIL_MS, alpha(light, a)) }, now);
             }
         }
     }
@@ -497,6 +489,19 @@ pub fn shift(rgba: u32, hue: f32, sat: f32) -> u32 {
     (q(r) << 24) | (q(g) << 16) | (q(b) << 8) | (a * 255.0).round() as u32
 }
 
+/// The opacities of the layers of a trail `fall` rows long, shortest first: the n-th shortest reaches
+/// n of their number's shares up the trail, and together they make it `peak` opaque at the bottom and
+/// fade it in even steps to nothing at the top.
+fn trail_layers(fall: f32, peak: f32) -> Vec<f32> {
+    if fall <= 0.0 {
+        return Vec::new();
+    }
+    let n = ((fall * 4.0).ceil() as usize).clamp(1, DROP_TRAIL_LAYERS);
+    // Band k, counted from the bottom, is under layers k and up and should be peak * (1 - k / n).
+    let band = |k: usize| peak * (1.0 - k as f32 / n as f32);
+    (0..n).map(|k| 1.0 - (1.0 - band(k)) / (1.0 - band(k + 1))).collect()
+}
+
 /// `rgba` taken a share `k` of the way to white, alpha kept.
 fn whiten(rgba: u32, k: f32) -> u32 {
     let [r, g, b, a] = rgba.to_be_bytes();
@@ -505,7 +510,7 @@ fn whiten(rgba: u32, k: f32) -> u32 {
 }
 
 fn alpha(rgba: u32, a: f32) -> u32 {
-    (rgba & !0xff) | ((a * 255.0) as u32 & 0xff)
+    (rgba & !0xff) | ((a * 255.0).round() as u32 & 0xff)
 }
 
 #[cfg(test)]
@@ -556,8 +561,8 @@ mod tests {
         fx.react(&[GameEvent::Impact(t.clone())], 1000.0);
         let (first, end) = fx.take_dirty().unwrap();
         let quads = &fx.data().as_chunks::<STRIDE>().0[first..end];
-        // A flash on each of its four cells, then a layered trail over each of its three columns.
-        assert_eq!(quads.len(), 4 + 3 * DROP_TRAIL_LAYERS.len());
+        // A flash on each of its four cells, then the layers of a trail over each of its three columns.
+        assert_eq!(quads.len(), 4 + 3 * DROP_TRAIL_LAYERS);
         let light = whiten(fx.palette[PieceKind::T as usize], DROP_WHITE);
         let [r, g, b, _] = light.to_be_bytes().map(|v| v as f32 / 255.0);
         assert!(quads.iter().all(|q| (q[RGBA] - r).abs() < 1e-3 && (q[RGBA + 1] - g).abs() < 1e-3 && (q[RGBA + 2] - b).abs() < 1e-3));
@@ -566,10 +571,17 @@ mod tests {
             assert_eq!(q[LIFE], DROP_FLASH_MS);
         }
         let trail = &quads[4..];
-        let middle: Vec<_> = trail.iter().filter(|q| q[X0] == 5.5).collect();
-        let longest = middle.iter().max_by(|a, b| a[H0].total_cmp(&b[H0])).unwrap();
+        // A cell wide all the way, so neighbouring columns meet with nothing between them.
+        assert!(trail.iter().all(|q| q[W0] == 1.0 && q[DW] == 0.0 && q[X0].fract() == 0.5));
         // The middle column's top cell is on row 19: its trail runs from row 7 down to there.
-        assert_eq!((longest[Y0] - longest[H0] / 2.0, longest[Y0] + longest[H0] / 2.0), (7.0, 19.0));
+        let middle: Vec<_> = trail.iter().filter(|q| q[X0] == 5.5).collect();
+        assert!(middle.iter().all(|q| q[Y0] + q[H0] / 2.0 == 19.0));
+        assert_eq!(middle.iter().map(|q| q[Y0] - q[H0] / 2.0).fold(f32::MAX, f32::min), 7.0);
+        // Stacked, the layers are the trail's full strength at the piece and fade to nothing above it.
+        let at = |row: f32| 1.0 - middle.iter().filter(|q| (q[Y0] - q[H0] / 2.0) <= row).map(|q| 1.0 - q[RGBA + 3]).product::<f32>();
+        assert!((at(18.9) - DROP_TRAIL_ALPHA).abs() < 0.02, "{}", at(18.9));
+        assert!((at(13.0) - DROP_TRAIL_ALPHA / 2.0).abs() < 0.04, "{}", at(13.0));
+        assert!(at(7.05) < 0.04 && at(6.9) == 0.0);
         for q in trail {
             let secs = q[LIFE] / 1000.0;
             let (bottom, height) = (q[Y0] + q[VY] * secs + (q[H0] + q[DH] * secs) / 2.0, q[H0] + q[DH] * secs);
@@ -584,6 +596,18 @@ mod tests {
         let (first, end) = fx.take_dirty().unwrap();
         let top = fx.data().as_chunks::<STRIDE>().0[first..end].iter().map(|q| q[Y0] - q[H0] / 2.0).fold(f32::MAX, f32::min);
         assert_eq!(top, 0.0);
+    }
+
+    #[test]
+    fn a_short_drop_has_fewer_layers_and_the_same_fade() {
+        assert!(trail_layers(0.0, 0.5).is_empty());
+        for fall in [0.5, 1.0, 3.0, 20.0] {
+            let layers = trail_layers(fall, 0.5);
+            assert_eq!(layers.len(), ((fall * 4.0).ceil() as usize).min(DROP_TRAIL_LAYERS));
+            let bottom = 1.0 - layers.iter().map(|a| 1.0 - a).product::<f32>();
+            assert!((bottom - 0.5).abs() < 1e-4);
+            assert!(layers.iter().all(|&a| a > 0.0 && a < 0.5));
+        }
     }
 
     #[test]
