@@ -8,14 +8,20 @@ import { accent } from "./accent.js";
 // is the base's too (--at), so a theme only decides how.
 // Picked on the Skins page and kept in the settings; ?theme=<id> picks one for the visit. A theme picked once the
 // page is drawn wipes in over the old one along a slanted edge, the old held as a picture until the edge has passed.
+// In the order of a light/dark/system switch, which the button on the menu steps through: the one it starts in, the
+// light one, the dark one.
 export const THEMES = [
-  ["original", "Original"],
-  ["vector", "Vector"],
-  ["volt", "Volt"],
+  ["original", "Original", "system"],
+  ["volt", "Volt", "sun"],
+  ["vector", "Vector", "moon"],
 ];
 
 const known = (id) => THEMES.some(([k]) => k === id);
-export const themeName = (id) => THEMES.find(([k]) => k === id)?.[1] ?? THEMES[0][1];
+const entry = (id) => THEMES.find(([k]) => k === id) ?? THEMES[0];
+export const themeName = (id) => entry(id)[1];
+export const themeIcon = (id) => entry(id)[2];
+/** The theme after `id` on the button that steps through them. */
+export const nextTheme = (id) => THEMES[(THEMES.indexOf(entry(id)) + 1) % THEMES.length][0];
 let link = null;
 // Counts the picks, so a theme that finishes loading after a later pick is dropped.
 let picks = 0;

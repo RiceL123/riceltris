@@ -19,6 +19,10 @@ export const ICONS = {
   search: "M13 4a9 9 0 1 0 0 18a9 9 0 1 0 0-18M20 20l8 8",
   bot: "M6 10h20v16H6zM16 10V5M13 5h6M11 16h3v3h-3zM18 16h3v3h-3zM12 22.5h8",
   about: "M16 3l13 13-13 13L3 16zM16 13v9M16 9v1",
+  // The themes, as a light/dark/system switch: Volt the light one, Vector the dark, Original the one it starts in.
+  sun: "M16 9a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16 2v3.5M16 26.5V30M2 16h3.5M26.5 16H30M6.1 6.1l2.5 2.5M23.4 23.4l2.5 2.5M6.1 25.9l2.5-2.5M23.4 8.6l2.5-2.5",
+  moon: "M27 18.5A11.5 11.5 0 1 1 13.5 5a9 9 0 0 0 13.5 13.5z",
+  system: "M4 6h24v16H4zM10 27h12M16 22v5",
 };
 
 export async function modeRecords() {
