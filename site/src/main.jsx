@@ -1,8 +1,11 @@
 import { render } from "@solidjs/web";
 import { App } from "./app.js";
 import { Root } from "./ui/root.jsx";
+import { setAccent } from "./accent.js";
+import { settings } from "./state.js";
 
 async function main() {
+  setAccent(settings.accent);
   const wasm = await import(/* @vite-ignore */ new URL("pkg/riceltris_web.js", document.baseURI).href);
   const exports = await wasm.default();
   const app = new App(wasm);

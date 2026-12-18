@@ -1,3 +1,4 @@
+import { accent } from "./accent.js";
 import { ACTION_IDS, SDF_INSTANT } from "./store.js";
 import { BlockSprites, GHOST as GHOST_ROW, GridCache, PLAIN, drawBomb, drawPiece } from "./blocks.js";
 
@@ -185,7 +186,7 @@ export class LiveBoard {
     ctx.fillStyle = "#4a4d55";
     ctx.fillRect(x - t, y, t, h + t);
     ctx.fillRect(x + w, y, t, h + t);
-    ctx.fillStyle = this.kind === "bot" ? "#ffe100" : "#ecebe6";
+    ctx.fillStyle = this.kind === "bot" ? accent.hex : "#ecebe6";
     ctx.fillRect(x - t, y + h, w + t * 2, Math.round(t * 1.5));
     ctx.fillStyle = "#8a8d95";
     ctx.fillRect(x - t, y - 1, cell, 1);

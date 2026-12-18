@@ -1,3 +1,4 @@
+import { accent } from "./accent.js";
 import { FxLayer, fxCapacity, reducedMotion, rgba } from "./fx.js";
 import { BOMB, BlockSprites, GHOST, GridCache, PLAIN, drawBomb, drawPiece } from "./blocks.js";
 import { Layers } from "./layers.js";
@@ -5,7 +6,7 @@ import { beside, buttonBlock, isSmall, upright } from "./phone.js";
 
 const C = {
   bg: "#0d0e10", panel: "#17181b", line: "#33363d", tick: "#8a8d95", text: "#ecebe6", dim: "#80838b", faint: "#2c2f35",
-  accent: "#ffe100", ink: "#121316", good: "#4fd27a", bad: "#f0503c", orange: "#ff9f3a", purple: "#c06ae6", cyan: "#3fd0e0",
+  get accent() { return accent.hex; }, get onAccent() { return accent.on; }, ink: "#121316", good: "#4fd27a", bad: "#f0503c", orange: "#ff9f3a", purple: "#c06ae6", cyan: "#3fd0e0",
   field: "#08090a",
 };
 const DISPLAY = '"Barlow Condensed", "Arial Narrow", sans-serif';
@@ -338,6 +339,7 @@ export class GameScreen {
   }
 
   tag(x, y, label, bg, fg, align = "left", unit = this.L.cw) {
+    if (bg === C.accent) fg = C.onAccent;
     const ctx = this.ctx;
     const cw = unit;
     const ch = unit * 2;
@@ -1008,12 +1010,13 @@ export class GameScreen {
   }
 
   banner(f, row, label, bg, fg) {
+    if (bg === C.accent) fg = C.onAccent;
     const { cw, ch, ox, oy } = this.L;
     const ctx = this.ctx;
     const y = oy + (f.row + row) * ch;
     ctx.fillStyle = bg;
     ctx.fillRect(f.x, y - ch * 0.9, f.cell * this.W, ch * 1.8);
-    ctx.fillStyle = C.ink;
+    ctx.fillStyle = fg;
     ctx.globalAlpha = 0.25;
     for (let x = f.x; x < f.x + f.cell * this.W; x += cw * 1.2) ctx.fillRect(x, y + ch * 0.9 - 3, cw * 0.6, 3);
     ctx.globalAlpha = 1;

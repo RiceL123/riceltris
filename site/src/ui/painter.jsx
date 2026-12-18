@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { accent } from "../accent.js";
 import { drawBlock } from "../blocks.js";
 import { brush, setBrush, skin } from "../state.js";
 
@@ -72,7 +73,7 @@ function drawMap(canvas, grid, cursor) {
   ctx.strokeStyle = "#ff7a6b";
   grid.forEach((r, y) => { if (r.every(Boolean)) ctx.strokeRect(line / 2, y * s + line / 2, W * s - line, s - line); });
   if (!cursor) return;
-  ctx.strokeStyle = "#ffde00";
+  ctx.strokeStyle = accent.hex;
   ctx.strokeRect(cursor[0] * s + line / 2, cursor[1] * s + line / 2, s - line, s - line);
 }
 

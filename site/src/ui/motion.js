@@ -1,3 +1,5 @@
+import { accent } from "../accent.js";
+
 // The menu is a cube pivoting on the board. Every layer turns by the same angle; its depth z decides which
 // way it swings: the near face (cards, tiles) toward the focused item, the far face (backdrop, and the board
 // seen through the frame) away from it. One loop moves all of it with springs, which keep their speed when
@@ -23,7 +25,6 @@ const CORNER = 24;
 // The hover and focus nudges in style.css, which the ring follows.
 const LIFT = { card: [-2, -3], tile: [0, -4] };
 const SWEEP_S = 0.8;
-const YELLOW = "255,222,0";
 
 class Spring {
   constructor(x = 0) {
@@ -89,7 +90,7 @@ const EASE = bezier(0.25, 0.1, 0.25, 1);
 // The stripes and the wave of pluses that cross the frame when its content changes.
 function drawSweep(ctx, w, h, t) {
   ctx.clearRect(0, 0, w, h);
-  [[90, `rgba(${YELLOW},0.16)`], [24, `rgba(${YELLOW},0.45)`], [8, "rgba(255,255,255,0.5)"]].forEach(([width, color], i) => {
+  [[90, `rgba(${accent.rgb},0.16)`], [24, `rgba(${accent.rgb},0.45)`], [8, "rgba(255,255,255,0.5)"]].forEach(([width, color], i) => {
     const p = (t - i * 0.06) / 0.62;
     if (p < 0 || p > 1) return;
     ctx.save();
@@ -109,7 +110,7 @@ function drawSweep(ctx, w, h, t) {
     const s = grow ? 0.3 + 0.85 * u : 1.15 - 0.35 * u;
     const x = (0.05 + c * 0.082) * w + 7.5;
     const y = (0.1 + r * 0.19) * h + 7.5;
-    ctx.fillStyle = `rgba(${YELLOW},${grow ? u : 1 - u})`;
+    ctx.fillStyle = `rgba(${accent.rgb},${grow ? u : 1 - u})`;
     ctx.fillRect(x - 0.5, y - 7.5 * s, 1, 15 * s);
     ctx.fillRect(x - 7.5 * s, y - 0.5, 15 * s, 1);
   }
