@@ -6,7 +6,7 @@
 //! top-left of the exported board; times are milliseconds on the pool's own clock.
 
 use crate::board::WIDTH;
-use crate::events::{ClearInfo, GameEvent, Impact, SoundEvent, Spin};
+use crate::events::{ClearInfo, GameEvent, Impact, Spin};
 use crate::rng::Rng;
 
 /// Floats per quad: x0 y0 vx vy ay t0 life fade w0 h0 dw dh r g b a.
@@ -29,11 +29,17 @@ const GRAVITY: f32 = 38.0;
 const LIFE_MS: f32 = 520.0;
 const BAND_MS: f32 = 340.0;
 const RING_MS: f32 = 420.0;
-/// A hard-dropped piece flashes where it lands: this long, at full strength for this share of it, and
-/// its colour this far towards white.
+/// A hard-dropped piece leaves a trail from where it was down to where it lands, in its colour taken
+/// this far towards white, and flashes there: the flash this long and at full strength for this share
+/// of it, the trail a little longer as it pulls in after the piece.
+const DROP_WHITE: f32 = 0.6;
 const DROP_FLASH_MS: f32 = 120.0;
 const DROP_FLASH_HOLD: f32 = 0.3;
-const DROP_FLASH_WHITE: f32 = 0.6;
+const DROP_TRAIL_MS: f32 = 150.0;
+const DROP_TRAIL_W: f32 = 0.84;
+/// The trail is layered over its lower part, so it is brightest at the piece: how far up each layer
+/// reaches, as a share of the fall, and how opaque it is.
+const DROP_TRAIL_LAYERS: [(f32, f32); 5] = [(1.0, 0.16), (0.72, 0.16), (0.48, 0.2), (0.28, 0.24), (0.12, 0.32)];
 /// Flight time of an attack from the sender's clear to the receiver's garbage meter.
 pub const FLIGHT_MS: f32 = 420.0;
 const TRAIL_STEP_MS: f32 = 16.0;
@@ -69,8 +75,6 @@ pub struct Fx {
     shake: Shake,
     rng: Rng,
     pending: Option<Impact>,
-    /// A hard drop came, and the piece it locked is next.
-    dropped: bool,
     pub shake_on: bool,
     pub effects_on: bool,
     pub reduced: bool,
@@ -114,7 +118,6 @@ impl Fx {
             shake: Shake { at: f64::NEG_INFINITY, amp: 0.0, kick: 0.0 },
             rng: Rng::new(seed),
             pending: None,
-            dropped: false,
             shake_on: true,
             effects_on: true,
             reduced: false,
@@ -183,17 +186,15 @@ impl Fx {
         self.alive_until = f64::NEG_INFINITY;
         self.shake.at = f64::NEG_INFINITY;
         self.pending = None;
-        self.dropped = false;
     }
 
     /// Spawns effects for a batch of game events.
     pub fn react(&mut self, events: &[GameEvent], now_ms: f64) {
         for ev in events {
             match ev {
-                GameEvent::Sound(SoundEvent::HardDrop) => self.dropped = true,
                 GameEvent::Impact(i) => {
-                    if std::mem::take(&mut self.dropped) {
-                        self.drop_flash(i, now_ms);
+                    if let Some(rows) = i.dropped {
+                        self.hard_drop(i, rows, now_ms);
                     }
                     self.pending = Some(i.clone());
                 }
@@ -208,15 +209,41 @@ impl Fx {
         }
     }
 
-    /// Every cell of a piece that was hard-dropped lights up as it lands, and fades at once.
-    fn drop_flash(&mut self, i: &Impact, now: f64) {
-        if !self.effects_on {
+    /// A piece hard-dropped `rows`: every column of it trails down from where it was, and it flashes as
+    /// it lands. The trail pulls in after it, down into the piece, as it fades.
+    fn hard_drop(&mut self, i: &Impact, rows: u8, now: f64) {
+        if !self.effects_on || i.cells.is_empty() {
             return;
         }
-        let strength = if self.reduced { 0.5 } else { 0.9 };
-        let rgba = alpha(whiten(self.palette[i.kind as usize & 15], DROP_FLASH_WHITE), strength);
+        let strength = if self.reduced { 0.5 } else { 1.0 };
+        let light = whiten(self.palette[i.kind as usize & 15], DROP_WHITE);
+        let mut tops: Vec<(u8, u8)> = Vec::with_capacity(4);
         for &(x, y) in &i.cells {
-            self.push(Quad { fade: DROP_FLASH_HOLD, ..Quad::square(x as f32 + 0.5, y as f32 + 0.5, 1.0, DROP_FLASH_MS, rgba) }, now);
+            self.push(Quad { fade: DROP_FLASH_HOLD, ..Quad::square(x as f32 + 0.5, y as f32 + 0.5, 1.0, DROP_FLASH_MS, alpha(light, 0.9 * strength)) }, now);
+            match tops.iter_mut().find(|t| t.0 == x) {
+                Some(t) => t.1 = t.1.min(y),
+                None => tops.push((x, y)),
+            }
+        }
+        let secs = DROP_TRAIL_MS / 1000.0;
+        for (x, top) in tops {
+            let land = top as f32;
+            let fall = land - (land - rows as f32).max(0.0);
+            for (reach, a) in DROP_TRAIL_LAYERS {
+                let h = fall * reach;
+                if h <= 0.0 {
+                    continue;
+                }
+                let pull = if self.reduced { 0.0 } else { 1.0 / secs };
+                self.push(Quad {
+                    vy: h / 2.0 * pull,
+                    w: DROP_TRAIL_W,
+                    h,
+                    dw: -DROP_TRAIL_W * 0.5 * pull,
+                    dh: -h * pull,
+                    ..Quad::square(x as f32 + 0.5, land - h / 2.0, 1.0, DROP_TRAIL_MS, alpha(light, a * strength))
+                }, now);
+            }
         }
     }
 
@@ -491,7 +518,7 @@ mod tests {
     }
 
     fn impact(rows: &[u8]) -> Impact {
-        Impact { kind: PieceKind::T, cells: vec![(4, 20), (5, 20), (6, 20), (5, 19)], cleared: rows.iter().map(|&r| (r, [1; WIDTH])).collect() }
+        Impact { kind: PieceKind::T, cells: vec![(4, 20), (5, 20), (6, 20), (5, 19)], dropped: None, cleared: rows.iter().map(|&r| (r, [1; WIDTH])).collect() }
     }
 
     #[test]
@@ -522,24 +549,41 @@ mod tests {
     }
 
     #[test]
-    fn a_hard_drop_flashes_its_cells_near_white() {
+    fn a_hard_drop_trails_down_to_where_it_lands_and_flashes_there() {
         let mut fx = Fx::new(256, 1);
         fx.set_palette(&[0, 0x50dc_e6ff, 0x5a6e_f0ff, 0xf5a0_3cff, 0xf0d7_46ff, 0x6ed7_5aff, 0xb95a_dcff, 0xeb50_5fff]);
-        let t = impact(&[]);
-        fx.react(&[GameEvent::Sound(SoundEvent::HardDrop), GameEvent::Impact(t.clone())], 1000.0);
+        let t = Impact { dropped: Some(12), ..impact(&[]) };
+        fx.react(&[GameEvent::Impact(t.clone())], 1000.0);
         let (first, end) = fx.take_dirty().unwrap();
-        assert_eq!(end - first, t.cells.len());
-        let flash = whiten(fx.palette[PieceKind::T as usize], DROP_FLASH_WHITE);
-        let [r, g, b, _] = flash.to_be_bytes().map(|v| v as f32 / 255.0);
-        for (q, &(x, y)) in fx.data().as_chunks::<STRIDE>().0[first..end].iter().zip(&t.cells) {
+        let quads = &fx.data().as_chunks::<STRIDE>().0[first..end];
+        // A flash on each of its four cells, then a layered trail over each of its three columns.
+        assert_eq!(quads.len(), 4 + 3 * DROP_TRAIL_LAYERS.len());
+        let light = whiten(fx.palette[PieceKind::T as usize], DROP_WHITE);
+        let [r, g, b, _] = light.to_be_bytes().map(|v| v as f32 / 255.0);
+        assert!(quads.iter().all(|q| (q[RGBA] - r).abs() < 1e-3 && (q[RGBA + 1] - g).abs() < 1e-3 && (q[RGBA + 2] - b).abs() < 1e-3));
+        for (q, &(x, y)) in quads.iter().zip(&t.cells) {
             assert_eq!((q[X0], q[Y0], q[W0], q[H0]), (x as f32 + 0.5, y as f32 + 0.5, 1.0, 1.0));
-            assert_eq!((q[LIFE], q[FADE]), (DROP_FLASH_MS, DROP_FLASH_HOLD));
-            assert!((q[RGBA] - r).abs() < 1e-3 && (q[RGBA + 1] - g).abs() < 1e-3 && (q[RGBA + 2] - b).abs() < 1e-3);
+            assert_eq!(q[LIFE], DROP_FLASH_MS);
         }
-        assert!(!fx.alive(1000.0 + DROP_FLASH_MS as f64));
-        // A piece that locks by itself, without a hard drop, doesn't flash.
-        fx.react(&[GameEvent::Impact(t)], 2000.0);
+        let trail = &quads[4..];
+        let middle: Vec<_> = trail.iter().filter(|q| q[X0] == 5.5).collect();
+        let longest = middle.iter().max_by(|a, b| a[H0].total_cmp(&b[H0])).unwrap();
+        // The middle column's top cell is on row 19: its trail runs from row 7 down to there.
+        assert_eq!((longest[Y0] - longest[H0] / 2.0, longest[Y0] + longest[H0] / 2.0), (7.0, 19.0));
+        for q in trail {
+            let secs = q[LIFE] / 1000.0;
+            let (bottom, height) = (q[Y0] + q[VY] * secs + (q[H0] + q[DH] * secs) / 2.0, q[H0] + q[DH] * secs);
+            assert!((bottom - (q[Y0] + q[H0] / 2.0)).abs() < 1e-4 && height.abs() < 1e-4, "pulls in to where the piece landed");
+        }
+        assert!(!fx.alive(1000.0 + DROP_TRAIL_MS as f64));
+        // A piece that locks by itself leaves nothing.
+        fx.react(&[GameEvent::Impact(impact(&[]))], 2000.0);
         assert!(fx.take_dirty().is_none());
+        // Nor does a trail reach above the top of the board.
+        fx.react(&[GameEvent::Impact(Impact { dropped: Some(40), ..impact(&[]) })], 3000.0);
+        let (first, end) = fx.take_dirty().unwrap();
+        let top = fx.data().as_chunks::<STRIDE>().0[first..end].iter().map(|q| q[Y0] - q[H0] / 2.0).fold(f32::MAX, f32::min);
+        assert_eq!(top, 0.0);
     }
 
     #[test]

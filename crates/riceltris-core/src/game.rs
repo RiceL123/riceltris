@@ -635,7 +635,7 @@ impl Game {
         }
         self.lock_ms += dt;
         if self.lock_ms >= self.config.lock_delay_ms {
-            self.lock_piece();
+            self.lock_piece(None);
         }
     }
 
@@ -695,13 +695,14 @@ impl Game {
 
     fn hard_drop(&mut self) {
         let dropped = self.active.dropped(&self.board);
-        self.stats.score += HARD_DROP_POINTS * (dropped.y - self.active.y).max(0) as u64;
-        if dropped.y != self.active.y {
+        let fell = (dropped.y - self.active.y).max(0);
+        self.stats.score += HARD_DROP_POINTS * fell as u64;
+        if fell != 0 {
             self.last_rotation_kick = None;
         }
         self.active = dropped;
         self.events.push(GameEvent::Sound(SoundEvent::HardDrop));
-        self.lock_piece();
+        self.lock_piece(Some(fell));
     }
 
     fn hold_piece(&mut self) {
@@ -732,7 +733,8 @@ impl Game {
         }
     }
 
-    fn lock_piece(&mut self) {
+    /// Locks the active piece; `dropped` is how many rows a hard drop brought it down, if one did.
+    fn lock_piece(&mut self, dropped: Option<i32>) {
         let piece = self.active;
         let spin = self.detect_spin();
         self.board.place(&piece);
@@ -757,6 +759,7 @@ impl Game {
         self.events.push(GameEvent::Impact(Impact {
             kind: piece.kind,
             cells: piece.cells().filter_map(|(x, y)| Some((x as u8, shown(y)?))).collect(),
+            dropped: dropped.map(|rows| rows.clamp(0, u8::MAX as i32) as u8),
             cleared: full.iter().filter_map(|&y| Some((shown(y as i32)?, *self.board.row(y)))).collect(),
         }));
         let garbage_rows = full.iter().filter(|&&y| self.board.row(y).contains(&cell::GARBAGE)).count() as u32;
@@ -1116,11 +1119,13 @@ impl Game {
         if !target.fits(&self.board) || target.shifted(0, 1).fits(&self.board) {
             return false;
         }
+        // Where the piece was is where it comes down from, as if it were hard-dropped there.
+        let fell = (target.y - self.active.y).max(0);
         self.active = target;
         self.last_rotation_kick = spun.then_some(0);
         self.stats.inputs += 1;
         self.events.push(GameEvent::Sound(SoundEvent::HardDrop));
-        self.lock_piece();
+        self.lock_piece(Some(fell));
         true
     }
 
@@ -1291,6 +1296,21 @@ mod tests {
     }
 
     #[test]
+    fn a_hard_drop_says_how_far_the_piece_fell() {
+        let mut g = Game::new(zen(), 7);
+        let from = g.active().y;
+        let to = g.active().dropped(&g.board).y;
+        g.drain_events();
+        press(&mut g, GameAction::HardDrop);
+        let impact = g.drain_events().find_map(|e| if let GameEvent::Impact(i) = e { Some(i) } else { None }).unwrap();
+        assert!(to > from);
+        assert_eq!(impact.dropped, Some((to - from) as u8));
+        press(&mut g, GameAction::HardDrop);
+        let again = g.drain_events().find_map(|e| if let GameEvent::Impact(i) = e { Some(i) } else { None }).unwrap();
+        assert!(again.dropped.is_some());
+    }
+
+    #[test]
     fn gravity_moves_piece_down_one_row_per_second() {
         let mut g = Game::new(zen(), 7);
         press(&mut g, GameAction::Hold);
@@ -1412,7 +1432,7 @@ mod tests {
         g.spawn(PieceKind::I);
         g.active = ActivePiece { kind: PieceKind::I, rot: 1, x: 7, y: TOTAL_HEIGHT as i32 - 4 };
         g.stats.score = 0;
-        g.lock_piece();
+        g.lock_piece(None);
         assert_eq!(g.stats().score, 800 + ALL_CLEAR_POINTS);
         assert_eq!(clear_points(PieceKind::T, Spin::Full, 2), 1200);
         assert_eq!(clear_points(PieceKind::S, Spin::Full, 2), 400);
@@ -1429,7 +1449,7 @@ mod tests {
         g.spawn(PieceKind::I);
         g.active = ActivePiece { kind: PieceKind::I, rot: 1, x: hole as i32 - 2, y: TOTAL_HEIGHT as i32 - 4 };
         assert!(g.active.fits(&g.board), "I piece fits the gap at {hole}");
-        g.lock_piece();
+        g.lock_piece(None);
         let c = clears(&mut g);
         assert_eq!(c.last().map(|c| (c.lines, c.bombs, c.attack)), Some((1, 1, 1)), "{c:?}");
         assert_eq!(g.board.bomb(bottom), None);
@@ -1451,7 +1471,7 @@ mod tests {
             set_rows(&mut g, &["#########.", "#########.", "#########.", "#########.", "########.."]);
             g.spawn(PieceKind::I);
             g.active = ActivePiece { kind: PieceKind::I, rot: 1, x: 7, y: TOTAL_HEIGHT as i32 - 5 };
-            g.lock_piece();
+            g.lock_piece(None);
             assert_eq!(clears(&mut g).last().unwrap().attack, sent, "{percent}%");
         }
     }

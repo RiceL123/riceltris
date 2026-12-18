@@ -52,6 +52,8 @@ pub enum Spin {
 pub struct Impact {
     pub kind: PieceKind,
     pub cells: Vec<(u8, u8)>,
+    /// How many rows it fell in the hard drop that locked it, or `None` when it locked where it was.
+    pub dropped: Option<u8>,
     pub cleared: Vec<(u8, [u8; crate::board::WIDTH])>,
 }
 
