@@ -1,3 +1,4 @@
+import { shake } from "./scuffed.js";
 // Draws the effect pools that the Rust core fills (riceltris_core::fx). Every quad's motion is a
 // closed-form function of time, so quads are uploaded once, straight from wasm memory, when they
 // spawn, and each board is drawn in a single instanced call. Without WebGL2 the same data is drawn
@@ -216,7 +217,8 @@ export class FxLayer {
         this.upload(b);
         if (!b.fx.alive(now)) continue;
         const [x, y, cell] = b.rect;
-        gl.uniform2f(this.u.uOrigin, x + b.fx.shake_x(now) * cell, y + b.fx.shake_y(now) * cell);
+        const [sx, sy] = shake(b.fx, now);
+        gl.uniform2f(this.u.uOrigin, x + sx * cell, y + sy * cell);
         gl.uniform1f(this.u.uCell, cell);
         gl.uniform1f(this.u.uClock, b.fx.clock(now));
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.fx.span());
@@ -239,8 +241,9 @@ export class FxLayer {
       b.fx.take_dirty();
       const d = this.pool(b);
       const [ox, oy, cell] = b.rect;
-      const sx = ox + b.fx.shake_x(now) * cell;
-      const sy = oy + b.fx.shake_y(now) * cell;
+      const [kx, ky] = shake(b.fx, now);
+      const sx = ox + kx * cell;
+      const sy = oy + ky * cell;
       const clock = b.fx.clock(now);
       const n = b.fx.span();
       for (let i = 0; i < n; i++) {

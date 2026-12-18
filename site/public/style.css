@@ -1049,3 +1049,10 @@ table.t td.n.zero { color: var(--hair); }
 .console:not(.fitted) .pnote b { font-size: 16px; }
 .console:not(.fitted) .plist li { padding: 6px 8px; font-size: 13px; }
 .console:not(.fitted) .pabout p { display: none; }
+
+/* Scuffed (scuffed.js): the menu through the filter that fakes a starved video codec, and a game through the codec
+   itself (codec.js), drawn over the game's own canvases, which go on being drawn unseen. */
+html.scuffed .console { filter: url(#scuffed); }
+#stage .codec { display: none; position: absolute; left: 0; top: 0; pointer-events: none; }
+#stage.coded .codec { display: block; }
+#stage.coded :is(#screen, .fx-layer) { opacity: 0; }

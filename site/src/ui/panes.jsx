@@ -8,6 +8,7 @@ import { chordParts } from "../shortcuts.js";
 import { capture } from "../bindings.js";
 import { settings, capturing, touchOn } from "../state.js";
 import { GESTURES } from "../gestures.js";
+import { isScuffed, scuff } from "../scuffed.js";
 import { Box, Btn, Row, Seg, Stepper, keyLabel, PAD_LABEL } from "./widgets.jsx";
 
 export function Handling(props) {
@@ -227,6 +228,9 @@ export function Skins(props) {
       </Row>
       <Row label="Clear effects" hint="pixel bursts on clears and spins">
         <Seg labels={["Off", "On"]} current={settings.effects ? 1 : 0} onPick={(i) => app.set("effects", i === 1)} />
+      </Row>
+      <Row label="Scuffed" hint="crunchy sound, a blocky picture, explosions, far more shake">
+        <Seg labels={["Off", "On"]} current={isScuffed() ? 1 : 0} onPick={(i) => scuff(app, i === 1)} />
       </Row>
     </Box>
     <Box title="Skin">

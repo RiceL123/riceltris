@@ -1,4 +1,6 @@
 import { accent } from "./accent.js";
+import { Codec } from "./codec.js";
+import { KICKS, kick, kicking, scuffed, shake } from "./scuffed.js";
 import { FxLayer, fxCapacity, reducedMotion, rgba } from "./fx.js";
 import { BOMB, BlockSprites, GHOST, GridCache, PLAIN, drawBomb, drawPiece } from "./blocks.js";
 import { Layers } from "./layers.js";
@@ -176,6 +178,7 @@ export class GameScreen {
     const heard = new Set();
     this.syncFx();
     for (const ev of feed.events(this.fx, now)) {
+      if (KICKS[ev.cue]) kick(this.fx, now, KICKS[ev.cue](ev.variant));
       if (ev.cue && !heard.has(ev.cue + ev.variant)) {
         heard.add(ev.cue + ev.variant);
         app.audio.play(ev.cue, ev.variant);
@@ -188,7 +191,7 @@ export class GameScreen {
           break;
         case "finesse_fault": this.finesseAt = now; break;
         case "lines_cleared": this.flashes.push([ev.rows, now]); if (this.callout.at === now) this.callout.row = Math.min(...ev.rows); break;
-        case "started": this.callout = { lines: [], at: -1e9 }; this.goAt = now; break;
+        case "started": this.callout = { lines: [], at: -1e9 }; this.goAt = now; this.codec?.reset(); break;
         case "piece_locked": app.gestures.locked(); break;
         case "finished": case "top_out": this.overAt = now; app.roundOver(); break;
       }
@@ -228,7 +231,7 @@ export class GameScreen {
     const animating = this.flashes.length || opps.some((o) => this.opp[o.id].flashes.length || now - this.opp[o.id].callout.at < CALLOUT_MS)
       || now - this.callout.at < CALLOUT_MS || now - this.goAt < 600 || now - this.finesseAt < CALLOUT_MS
       || this.stats.state === "countdown" || feed.inReplay() || app.touchHeld() || this.stats.danger
-      || this.fx.shaking(now) || opps.some((o) => this.opp[o.id].fx.shaking(now) || this.opp[o.id].danger)
+      || this.fx.shaking(now) || kicking(this.fx, now) || opps.some((o) => this.opp[o.id].fx.shaking(now) || this.opp[o.id].danger)
       || now < this.meterHold.until + LAND_MS || opps.some((o) => now < this.opp[o.id].meterHold.until + LAND_MS);
     if (this.dirty || animating || due) {
       this.history = feed.history();
@@ -239,6 +242,14 @@ export class GameScreen {
       this.drawnAt = now;
     }
     this.layer.frame(now);
+    this.scuff(now);
+  }
+
+  // Scuffed mode shows the game through a starved video codec (codec.js), once its canvases hold the frame.
+  scuff(now) {
+    if (scuffed.on) this.codec ??= new Codec([this.canvas, this.layer.canvas]);
+    this.codec?.show(scuffed.on);
+    this.codec?.tick(now);
   }
 
   /** Frees what is kept for opponents who are not among the ids to `keep`. */
@@ -409,7 +420,7 @@ export class GameScreen {
     const replay = this.app.feed.inReplay();
     const sides = this.sides(s);
     const hud = !L.portrait && (replay || !this.opps.length) && this.app.settings.input_hud;
-    for (const d of sides) d.shift = [Math.round(d.fx.shake_x(now) * L.ch), Math.round(d.fx.shake_y(now) * L.ch)];
+    for (const d of sides) d.shift = shake(d.fx, now).map((v) => Math.round(v * L.ch));
     const back = () => this.back(sides, hud);
     if (sides.some((d) => d.shift[0] || d.shift[1])) back();
     else this.keep("back", 0, 0, this.canvas.width, this.canvas.height, [L.cw, L.ox, L.oy, L.portrait, L.phone, L.count, this.dpr, hud, this.app.skin, ...sides.flatMap((d) => d.inputs)], back);

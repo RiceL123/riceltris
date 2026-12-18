@@ -11,6 +11,7 @@ import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, SDF_STEPS, SHORTCUT_LABELS, S
 import { DemoBoard, Devices, LessonBoards, ReplayBoard, TryBoard } from "./boards.jsx";
 import { lanScene } from "./lan.jsx";
 import { searchScene } from "./search.jsx";
+import { isScuffed, scuff } from "../scuffed.js";
 import { PAD_LABEL, ago, download, keyLabel } from "./widgets.jsx";
 
 // A page of the menu. Its items take the place of the mode cards, its view the place of the boards in the
@@ -251,6 +252,7 @@ function skins(app, ui) {
   const extras = [
     { id: "shake", label: "Board shake", value: () => (settings.shake ? "On" : "Off"), hint: "On clears, spins and incoming garbage.", control: onOff(() => settings.shake, (on) => app.set("shake", on)) },
     { id: "effects", label: "Clear effects", value: () => (settings.effects ? "On" : "Off"), hint: "Pixel bursts on clears and spins.", control: onOff(() => settings.effects, (on) => app.set("effects", on)) },
+    { id: "scuffed", label: "Scuffed", value: () => (isScuffed() ? "On" : "Off"), hint: "A bad upload: crunchy sound, a blocky picture, explosions and far more shake.", control: onOff(isScuffed, (on) => scuff(app, on)) },
     { id: "import", label: "Add a skin", hint: "An image strip: Jstris (9:1) or TETR.IO legacy (372×30).", control: { type: "acts", acts: () => [{ label: "Choose an image", run: bring }] } },
   ];
   const items = createMemo(() => (choices().length ? [

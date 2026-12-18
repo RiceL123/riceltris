@@ -34,7 +34,7 @@ const DEFAULTS = {
   mode: 4, randomizer: 0, das: 100, arr: 0, sdf: SDF_INSTANT, volume: 60, voice: "Classic", pack: "",
   skin: "Classic", name: "", passthrough: 0, address: "", bot_turn_based: true, bot_pps: 1.5, bot_think: 0,
   bot_params: {}, keys: DEFAULT_KEYS, pad: DEFAULT_PAD, shortcuts: DEFAULT_SHORTCUTS, input_hud: true, shake: true, effects: true,
-  touch: "gestures", touch_learnt: false, accent: ACCENT,
+  touch: "gestures", touch_learnt: false, accent: ACCENT, scuffed: false,
 };
 
 export function loadSettings() {
