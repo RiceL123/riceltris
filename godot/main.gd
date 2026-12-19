@@ -1721,9 +1721,8 @@ func _skin() -> Array:
 
 ## A box for hold or next, from `left` or to `right` when given, the side it has on the board. The light theme draws it
 ## as a well, kept clear of the board's own well and reaching a little higher for its tab to clear the first piece,
-## its tab cut out of the panel when it sits on one, `panelled`.
-func _box(ci: CanvasItem, col: float, row: float, w: float, h: float, title: String, left := -1.0, right := -1.0,
-		panelled := true) -> Rect2:
+## its name in a tab cut out of the well's corner.
+func _box(ci: CanvasItem, col: float, row: float, w: float, h: float, title: String, left := -1.0, right := -1.0) -> Rect2:
 	var r := Rect2(_gx(col + 0.5), _gy(row + 0.5), (w - 1) * _u, (h - 1) * _c)
 	if left >= 0.0:
 		r = Rect2(left, r.position.y, r.end.x - left, r.size.y)
@@ -1735,8 +1734,8 @@ func _box(ci: CanvasItem, col: float, row: float, w: float, h: float, title: Str
 		r = r.grow_individual(clear if left >= 0.0 else -0.2 * _u, 0.0, clear if right >= 0.0 else -0.2 * _u, 0.0)
 		var up := _c * BOX_LIFT
 		var well := r.grow_individual(0.0, up, 0.0, 0.0)
-		Style.well(ci, well, _u * WELL_R)
-		Style.notch(ci, well, title, panelled, _u)
+		Style.well(ci, well, _u * WELL_R, Style.tab_size(title, _u))
+		Style.notch(ci, well.position, title, _u)
 		return r
 	ci.draw_rect(r, Style.PANEL)
 	Style.frame(ci, r, maxf(5.0, _u * 1.1))
@@ -1749,17 +1748,15 @@ func _piece_at(ci: CanvasItem, kind: int, origin: Vector2, size: float, dim := f
 	Blocks.piece(ci, kind, origin, size, skin_style, skin_colors, dim, skin_tex, skin_src)
 
 
-func _hold_box(ci: CanvasItem, col: float, row: float, w: float, kind: int, used: bool, right: float, panelled: bool,
-		_of: Array) -> void:
-	var r := _box(ci, col, row, w, 4, "HOLD", -1.0, right, panelled)
+func _hold_box(ci: CanvasItem, col: float, row: float, w: float, kind: int, used: bool, right: float, _of: Array) -> void:
+	var r := _box(ci, col, row, w, 4, "HOLD", -1.0, right)
 	if kind > 0:
 		var size := _c * PIECE
 		_piece_at(ci, kind, r.position + (r.size - Vector2(4 * size, 2 * size)) / 2.0, size, used)
 
 
-func _next_box(ci: CanvasItem, col: float, row: float, w: float, next: PackedByteArray, left: float, panelled: bool,
-		_of: Array) -> void:
-	var r := _box(ci, col, row, w, next.size() * 2 + 2, "NEXT", left, -1.0, panelled)
+func _next_box(ci: CanvasItem, col: float, row: float, w: float, next: PackedByteArray, left: float, _of: Array) -> void:
+	var r := _box(ci, col, row, w, next.size() * 2 + 2, "NEXT", left, -1.0)
 	var size := _c * PIECE
 	var x := r.position.x + (r.size.x - 4 * size) / 2.0
 	for i in next.size():
@@ -2146,7 +2143,7 @@ func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: 
 	seat.panel.put(_panel_frame, [hold.position.x, next_right, RiceltrisGame.BOARD_HEIGHT, _spot()])
 	seat.shaken.position = shake
 	if s.get("can_hold", true):
-		seat.hold.put(_hold_box, [base, 1.0, SIDE, int(s.hold), s.hold_used, x0 - 2.0, true, _spot() + _skin()])
+		seat.hold.put(_hold_box, [base, 1.0, SIDE, int(s.hold), s.hold_used, x0 - 2.0, _spot() + _skin()])
 	var field := _field_at(base + BOARD_COL, 0)
 	field.panelled = true
 	_put_board(seat.board, field, bytes, fl, s, label, opponent)
@@ -2155,7 +2152,7 @@ func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: 
 	if opponent:
 		next = next.slice(0, 5)
 	if not next.is_empty():
-		seat.next.put(_next_box, [base + NEXT_COL, 1.0, SIDE, next, next_left, true, _spot() + _skin()])
+		seat.next.put(_next_box, [base + NEXT_COL, 1.0, SIDE, next, next_left, _spot() + _skin()])
 	var bottom := next.size() * 2 + 3
 	_callout(field, co, co_at, bot_callout_row if opponent else callout_row,
 		bot_callout_under if opponent else callout_under, bot_callout_col if opponent else callout_col, shake)
@@ -2348,12 +2345,12 @@ func _place_table(play: Rect2) -> void:
 		seat.shaken.position = shake
 		var px0 := _gx(10)
 		if stats.get("can_hold", true):
-			seat.hold.put(_hold_box, [0.0, 1.0, 9.0, int(stats.hold), stats.hold_used, px0 - 2.0, false, _spot() + _skin()])
+			seat.hold.put(_hold_box, [0.0, 1.0, 9.0, int(stats.hold), stats.hold_used, px0 - 2.0, _spot() + _skin()])
 		_field = _field_at(9, 0)
 		_put_board(seat.board, _field, board, flashes, stats, title, false)
 		var next: PackedByteArray = stats.next
 		if not next.is_empty():
-			seat.next.put(_next_box, [31.0, 1.0, 9.0, next.slice(0, 4), px0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0, false,
+			seat.next.put(_next_box, [31.0, 1.0, 9.0, next.slice(0, 4), px0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0,
 				_spot() + _skin()])
 		_fx[0].place(_field, shake)
 		_callout(_field, callout, callout_at, callout_row, callout_under, callout_col, shake)

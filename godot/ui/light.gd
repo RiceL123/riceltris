@@ -139,13 +139,25 @@ static func ground(ci: CanvasItem, r: Rect2) -> void:
 	ci.draw_texture_rect_region(_ground, r, Rect2(r.position, r.size * (512.0 / GROUND_TILE)))
 
 
-## The black well a board sits in, with its faint grid of dots.
-static func well(ci: CanvasItem, r: Rect2, radius := 12.0) -> void:
+## The black well a board sits in, with its faint grid of dots. With `tab` (the far corner of a name tab cut into its top
+## left corner, from that corner), the well is shaped around the tab: the tab's foot rounds into it by 16 and its
+## corners beside the tab round away by 18.
+static func well(ci: CanvasItem, r: Rect2, radius := 12.0, tab := Vector2.ZERO) -> void:
 	_textures()
-	fill(ci, rounded(r, radius), INK)
+	var pts := rounded(r, radius) if tab == Vector2.ZERO else Style.tabbed_points(r, tab, 16.0, 18.0, radius)
+	fill(ci, pts, INK)
+	ci.draw_polyline(pts + PackedVector2Array([pts[0]]), INK, 1.0, true)
+	# The dots, in the same shape, a dot to a tile from just inside the well's corner.
 	ci.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	var inner := r.grow(-radius / 2.0)
-	ci.draw_texture_rect_region(_dots, inner, Rect2(Vector2.ZERO, inner.size))
+	var dots := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	for p in pts:
+		var q := p.clamp(inner.position, inner.end)
+		dots.append(q)
+		uvs.append((q - inner.position) / float(DOTS))
+	if not Geometry2D.triangulate_polygon(dots).is_empty():
+		ci.draw_colored_polygon(dots, Color.WHITE, uvs, _dots)
 
 
 static func outline(ci: CanvasItem, pts: PackedVector2Array, col: Color, width := 1.5) -> void:
@@ -373,14 +385,9 @@ static func strap(ci: Control, x: float, cy: float, reach: float) -> void:
 ## the well by two inverted curves. Returns where the tab ends.
 static func frame(ci: Control, w: float, h: float, tab: String, hot: bool) -> float:
 	paper(ci, rounded(Rect2(-14, -14, w + 28, h + 28), 26))
-	well(ci, Rect2(0, 0, w, h))
-	var tw := width(tab, 22, Style.DISPLAY, 700) + 60.0
-	var tab_r := Rect2(-14, -14, tw, 68)
-	paper(ci, rounded(tab_r, 26, 0, 16, 0))
-	var f := 18.0
-	var e := tab_r.end
-	paper(ci, PackedVector2Array([Vector2(e.x, 0), Vector2(e.x + f, 0)]) + arc(Vector2(e.x + f, f), f, -PI / 2.0, -PI))
-	paper(ci, PackedVector2Array([Vector2(0, e.y), Vector2(0, e.y + f)]) + arc(Vector2(f, e.y + f), f, PI, PI * 1.5))
+	# The tab is the bezel's own paper: the well is cut away around it.
+	var e := Vector2(-14, -14) + Vector2(width(tab, 22, Style.DISPLAY, 700) + 60.0, 68)
+	well(ci, Rect2(0, 0, w, h), 12.0, e)
 	return e.x
 
 

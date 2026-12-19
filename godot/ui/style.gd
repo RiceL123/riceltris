@@ -463,36 +463,52 @@ static func paper_rect(ci: CanvasItem, r: Rect2, radius: float) -> void:
 
 
 ## A black well for the light theme's boards, hold and next: a rounded rectangle.
-static func well(ci: CanvasItem, r: Rect2, radius: float) -> void:
-	rounded(ci, r, field(), radius)
+## A black well at `r`, its corners rounded by `radius`; with `tab`, a name tab that size cut out of its top left corner
+## (see tabbed_points), its edges drawn smooth.
+static func well(ci: CanvasItem, r: Rect2, radius: float, tab := Vector2.ZERO) -> void:
+	if tab == Vector2.ZERO:
+		rounded(ci, r, field(), radius)
+		return
+	var k := tab.y * 0.4
+	var pts := tabbed_points(r, tab, k, k, radius)
+	ci.draw_colored_polygon(pts, field())
+	ci.draw_polyline(pts + PackedVector2Array([pts[0]]), field(), 1.0, true)
 
 
-## The light theme's name for a well at `r`: a tab of what is around the well, the panel's paper when `on_panel` or else
-## the ground, cut into its top left corner and joined to its edges by two inverted curves. `unit` is a column.
-static func notch(ci: CanvasItem, r: Rect2, label: String, on_panel: bool, unit: float) -> void:
-	var x := r.position.x
-	var y := r.position.y
+## The size of the light theme's name tab for a well, for `label`: as wide as the name and a column either side of it.
+static func tab_size(label: String, unit: float) -> Vector2:
+	return Vector2(text_width(label, roundi(unit * 1.3), DISPLAY, 700, 0.12) + unit * 2.0, unit * 1.75)
+
+
+## The light theme's name for a well whose top left corner is `at`, on what lies around the well, which shows there as
+## the well is cut away around it (well() with a tab). `unit` is a column.
+static func notch(ci: CanvasItem, at: Vector2, label: String, unit: float) -> void:
 	var size := roundi(unit * 1.3)
-	var tw := text_width(label, size, DISPLAY, 700, 0.12) + unit * 2.0
-	var th := unit * 1.75
-	var rad := th * 0.4
-	var edge := panel() if on_panel else bg()
-	# A pixel over the well's edges, so none of its rim shows past the tab.
-	var shapes: Array[PackedVector2Array] = [rounded_points(Rect2(x - 1, y - 1, tw + 1, th + 1), rad, [false, false, true, false])]
-	# The inverted curves: from the tab's right side along the well's top, and from its foot down the well's left.
-	for c: Vector2 in [Vector2(x + tw, y), Vector2(x, y + th)]:
-		var arc := PackedVector2Array()
-		for i in 9:
-			var a := -PI / 2.0 - PI / 2.0 * i / 8.0
-			arc.append(c + Vector2(rad, rad) + Vector2(cos(a), sin(a)) * rad)
-		ci.draw_polyline(arc, edge, 1.0, true)
-		shapes.append(PackedVector2Array([c]) + arc)
-	# And over the rim of the well's left edge, beside the lower curve.
-	shapes.append(PackedVector2Array([Vector2(x - 1, y + th - 1), Vector2(x + 0.5, y + th - 1), Vector2(x + 0.5, y + th + rad),
-		Vector2(x - 1, y + th + rad)]))
-	ci.draw_polyline(rounded_points(Rect2(x - 1, y - 1, tw + 1, th + 1), rad, [false, false, true, false]).slice(1, -1),
-		edge, 1.0, true)
-	for s in shapes:
-		surface(ci, s, on_panel)
 	# A little over the middle of the tab, which the curve below it makes look lower than it is.
-	text(ci, Vector2(x + unit * 0.9, y + th * 0.43 + baseline(size, DISPLAY, 700)), label, size, fg(), DISPLAY, 700, 0.12)
+	text(ci, Vector2(at.x + unit * 0.9, at.y + tab_size(label, unit).y * 0.43 + baseline(size, DISPLAY, 700)), label, size, fg(),
+		DISPLAY, 700, 0.12)
+
+
+## The points of an arc around `c` from angle `a0` to `a1`, both included.
+static func arc_points(c: Vector2, r: float, a0: float, a1: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var steps := maxi(2, ceili(absf(a1 - a0) * maxf(r, 1.0) / 4.0))
+	for k in steps + 1:
+		var a := lerpf(a0, a1, float(k) / steps)
+		out.append(c + Vector2(cos(a), sin(a)) * r)
+	return out
+
+
+## The outline of a well at `r` with a tab cut out of its top left corner, `tab` being the tab's far corner from the
+## well's: the tab's foot rounds into the well by `foot`, the well's corners beside the tab round away from it by
+## `fillet`, and its other corners round by `radius`. The well is shaped, not covered, so none of it shows at the tab.
+static func tabbed_points(r: Rect2, tab: Vector2, foot: float, fillet: float, radius: float) -> PackedVector2Array:
+	var p := r.position
+	var e := r.end
+	var pts := arc_points(Vector2(p.x + fillet, p.y + tab.y + fillet), fillet, PI, PI * 1.5)
+	pts.append_array(arc_points(p + tab - Vector2(foot, foot), foot, PI * 0.5, 0.0))
+	pts.append_array(arc_points(Vector2(p.x + tab.x + fillet, p.y + fillet), fillet, PI, PI * 1.5))
+	pts.append_array(arc_points(Vector2(e.x - radius, p.y + radius), radius, PI * 1.5, TAU))
+	pts.append_array(arc_points(e - Vector2(radius, radius), radius, 0.0, PI * 0.5))
+	pts.append_array(arc_points(Vector2(p.x + radius, e.y - radius), radius, PI * 0.5, PI))
+	return pts
