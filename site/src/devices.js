@@ -91,6 +91,61 @@ export function keyboardSVG(keys, colors, label) {
   return root;
 }
 
+// The pad's outline, in the 620 by 340 it is drawn in, from curves: what it is made of is shared with the desktop's
+// drawing of it (godot/ui/diagrams.gd), so the two look the same.
+function cubic(from, c1, c2, to, steps = 14) {
+  const out = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, u = 1 - t;
+    out.push([0, 1].map((k) => u * u * u * from[k] + 3 * u * u * t * c1[k] + 3 * u * t * t * c2[k] + t * t * t * to[k]));
+  }
+  return out;
+}
+
+function curve(start, segments) {
+  const out = [start];
+  for (const [c1, c2, to] of segments) out.push(...cubic(out[out.length - 1], c1, c2, to));
+  return out;
+}
+
+const mirror = (list) => list.map(([x, y]) => [620 - x, y]).reverse();
+
+// A polygon with each corner rounded off by up to `r`, or by its own radius where `r` is a list.
+function rounded(list, radii) {
+  const out = [];
+  list.forEach((p, i) => {
+    const prev = list[(i + list.length - 1) % list.length];
+    const next = list[(i + 1) % list.length];
+    const r = Array.isArray(radii) ? radii[i] : radii;
+    const cut = (q) => {
+      const d = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      const k = Math.min(r, d / 2) / d;
+      return [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
+    };
+    const a = cut(prev), b = cut(next);
+    for (let s = 0; s <= 6; s++) {
+      const t = s / 6, u = 1 - t;
+      out.push([0, 1].map((k) => u * u * a[k] + 2 * u * t * p[k] + t * t * b[k]));
+    }
+  });
+  return out;
+}
+
+const HALF = curve([310, 96], [
+  [[260, 96], [222, 82], [172, 85]],
+  [[122, 88], [88, 110], [72, 142]],
+  [[56, 180], [32, 258], [44, 300]],
+  [[54, 334], [94, 336], [108, 316]],
+  [[132, 290], [170, 288], [214, 294]],
+  [[254, 300], [284, 292], [310, 292]],
+]);
+
+const PAD = {
+  body: [...HALF, ...mirror(HALF).slice(1, -1)],
+  bumper: curve([96, 124], [[[110, 82], [160, 58], [240, 58]], [[256, 58], [264, 72], [264, 100]], [[200, 104], [140, 120], [110, 140]]]),
+  trigger: rounded([...curve([136, 64], [[[138, 38], [164, 22], [204, 22]], [[230, 22], [244, 32], [244, 48]]]), [244, 70], [136, 70]], 6),
+};
+
 export function padSVG(pad, colors) {
   const does = owners(pad);
   const M = 150;
@@ -104,20 +159,16 @@ export function padSVG(pad, colors) {
   root.append(pad0, leaders);
   const add = (e) => pad0.append(e);
 
-  add(svg("path", { d: "M150 96 L250 84 H370 L470 96 L540 136 L590 268 L562 312 L498 312 L440 248 H180 L122 312 L58 312 L30 268 L80 136 Z", fill: "#202226", stroke: "#3a3d45", "stroke-width": 2 }));
-  add(svg("path", { d: "M250 84 H370 L380 104 H240 Z", fill: "#2a2d33" }));
-  add(svg("path", { d: "M80 136 L150 96 M540 136 L470 96", stroke: "#3a3d45", "stroke-width": 1 }));
-  const well = (cx, cy, r) => {
-    const k = r * 0.41;
-    add(svg("polygon", { points: [[cx - k, cy - r], [cx + k, cy - r], [cx + r, cy - k], [cx + r, cy + k], [cx + k, cy + r], [cx - k, cy + r], [cx - r, cy + k], [cx - r, cy - k]].map((p) => p.join(",")).join(" "), fill: "#17181b", stroke: "#33363d", "stroke-width": 1.5 }));
-  };
-
   const anchors = [];
   const part = (name, shape, label, lx, ly) => {
     const acts = does(name);
     const a = acts[0];
     const g = bound(acts);
     const el = shape();
+    // Solid beneath, so a dimmed part does not show what it lies over.
+    const under = shape();
+    under.setAttribute("fill", THEME.plate);
+    add(under);
     el.setAttribute("fill", a ? colors[a] : "#2e3137");
     el.setAttribute("stroke", a ? "#0d0e10" : "#44474f");
     el.setAttribute("stroke-width", 1.5);
@@ -130,51 +181,56 @@ export function padSVG(pad, colors) {
     }
     add(g);
   };
-  const poly = (pts) => () => svg("polygon", { points: pts.map((p) => p.join(",")).join(" ") });
-  const rect = (x, y, w, h) => () => svg("rect", { x, y, width: w, height: h });
-  const diamond = (cx, cy, r) => poly([[cx, cy - r], [cx + r, cy], [cx, cy + r], [cx - r, cy]]);
-  const oct = (cx, cy, r) => {
-    const k = r * 0.41;
-    return poly([[cx - k, cy - r], [cx + k, cy - r], [cx + r, cy - k], [cx + r, cy + k], [cx + k, cy + r], [cx - k, cy + r], [cx - r, cy + k], [cx - r, cy - k]]);
+  const pts = (list) => list.map((p) => p.map((v) => +v.toFixed(1)).join(",")).join(" ");
+  const poly = (list) => () => svg("polygon", { points: pts(list), "stroke-linejoin": "round" });
+  const circle = (cx, cy, r) => () => svg("circle", { cx, cy, r });
+
+  // The pad is drawn in curves, as one is held: the grips, the shoulders and the buttons are all round.
+  for (const [side, label, x] of [["b6", "LT", 192], ["b7", "RT", 428]]) {
+    const shape = side === "b6" ? PAD.trigger : mirror(PAD.trigger);
+    part(side, poly(shape), label, x, 42);
+  }
+  for (const [side, label, x] of [["b4", "LB", 192], ["b5", "RB", 428]]) {
+    const shape = side === "b4" ? PAD.bumper : mirror(PAD.bumper);
+    part(side, poly(shape), label, x, 73);
+  }
+  add(svg("polygon", { points: pts(PAD.body), fill: "#202226", stroke: "#3a3d45", "stroke-width": 2, "stroke-linejoin": "round" }));
+  add(svg("circle", { cx: 310, cy: 114, r: 15, fill: "#2a2d33", stroke: "#3a3d45", "stroke-width": 1.5 }));
+  const well = (cx, cy, r) => add(svg("circle", { cx, cy, r, fill: "#17181b", stroke: "#33363d", "stroke-width": 1.5 }));
+  const stick = (cx, cy, r, axes, press, label) => {
+    const [w, n, tip] = [r * 0.54, r * 1.3, r * 1.77];
+    const arrow = (list) => poly(rounded(list, 2.5));
+    part(`${axes[1]}-`, arrow([[cx - w, cy - n], [cx + w, cy - n], [cx, cy - tip]]), "", cx, cy - n - 5);
+    part(`${axes[1]}+`, arrow([[cx - w, cy + n], [cx + w, cy + n], [cx, cy + tip]]), "", cx, cy + n + 5);
+    part(`${axes[0]}-`, arrow([[cx - n, cy - w], [cx - n, cy + w], [cx - tip, cy]]), "", cx - n - 5, cy);
+    part(`${axes[0]}+`, arrow([[cx + n, cy - w], [cx + n, cy + w], [cx + tip, cy]]), "", cx + n + 5, cy);
+    part(press, circle(cx, cy, r), label, cx, cy);
   };
 
-  part("b6", poly([[150, 46], [232, 38], [236, 64], [150, 72]]), "LT", 192, 56);
-  part("b7", poly([[470, 46], [388, 38], [384, 64], [470, 72]]), "RT", 428, 56);
-  part("b4", poly([[136, 78], [240, 68], [244, 86], [150, 98]]), "LB", 192, 83);
-  part("b5", poly([[484, 78], [380, 68], [376, 86], [470, 98]]), "RB", 428, 83);
-
-  const lx = 160, ly = 158;
-  well(lx, ly, 52);
-  part("a1-", poly([[lx - 14, ly - 34], [lx + 14, ly - 34], [lx, ly - 46]]), "", lx, ly - 39);
-  part("a1+", poly([[lx - 14, ly + 34], [lx + 14, ly + 34], [lx, ly + 46]]), "", lx, ly + 39);
-  part("a0-", poly([[lx - 34, ly - 14], [lx - 34, ly + 14], [lx - 46, ly]]), "", lx - 39, ly);
-  part("a0+", poly([[lx + 34, ly - 14], [lx + 34, ly + 14], [lx + 46, ly]]), "", lx + 39, ly);
-  part("b10", oct(lx, ly, 26), "LS", lx, ly);
+  well(160, 158, 52);
+  stick(160, 158, 26, ["a0", "a1"], "b10", "LS");
 
   const dx = 240, dy = 232, a = 17, l = 44;
   well(dx, dy, 52);
-  part("b12", poly([[dx - a, dy - a], [dx - a, dy - l], [dx + a, dy - l], [dx + a, dy - a], [dx, dy - 4]]), "↑", dx, dy - 30);
-  part("b13", poly([[dx - a, dy + a], [dx - a, dy + l], [dx + a, dy + l], [dx + a, dy + a], [dx, dy + 4]]), "↓", dx, dy + 30);
-  part("b14", poly([[dx - a, dy - a], [dx - l, dy - a], [dx - l, dy + a], [dx - a, dy + a], [dx - 4, dy]]), "←", dx - 30, dy);
-  part("b15", poly([[dx + a, dy - a], [dx + l, dy - a], [dx + l, dy + a], [dx + a, dy + a], [dx + 4, dy]]), "→", dx + 30, dy);
+  const arm = (list) => poly(rounded(list, [1, 8, 8, 1, 1]));
+  part("b12", arm([[dx - a, dy - a], [dx - a, dy - l], [dx + a, dy - l], [dx + a, dy - a], [dx, dy - 4]]), "↑", dx, dy - 30);
+  part("b13", arm([[dx - a, dy + a], [dx - a, dy + l], [dx + a, dy + l], [dx + a, dy + a], [dx, dy + 4]]), "↓", dx, dy + 30);
+  part("b14", arm([[dx - a, dy - a], [dx - l, dy - a], [dx - l, dy + a], [dx - a, dy + a], [dx - 4, dy]]), "←", dx - 30, dy);
+  part("b15", arm([[dx + a, dy - a], [dx + l, dy - a], [dx + l, dy + a], [dx + a, dy + a], [dx + 4, dy]]), "→", dx + 30, dy);
 
   const fx = 460, fy = 158, s = 36;
   well(fx, fy, 62);
-  part("b3", diamond(fx, fy - s, 20), "Y", fx, fy - s);
-  part("b2", diamond(fx - s, fy, 20), "X", fx - s, fy);
-  part("b1", diamond(fx + s, fy, 20), "B", fx + s, fy);
-  part("b0", diamond(fx, fy + s, 20), "A", fx, fy + s);
+  part("b3", circle(fx, fy - s, 19), "Y", fx, fy - s);
+  part("b2", circle(fx - s, fy, 19), "X", fx - s, fy);
+  part("b1", circle(fx + s, fy, 19), "B", fx + s, fy);
+  part("b0", circle(fx, fy + s, 19), "A", fx, fy + s);
 
-  const rx = 380, ry = 232;
-  well(rx, ry, 48);
-  part("a3-", poly([[rx - 12, ry - 30], [rx + 12, ry - 30], [rx, ry - 41]]), "", rx, ry - 35);
-  part("a3+", poly([[rx - 12, ry + 30], [rx + 12, ry + 30], [rx, ry + 41]]), "", rx, ry + 35);
-  part("a2-", poly([[rx - 30, ry - 12], [rx - 30, ry + 12], [rx - 41, ry]]), "", rx - 35, ry);
-  part("a2+", poly([[rx + 30, ry - 12], [rx + 30, ry + 12], [rx + 41, ry]]), "", rx + 35, ry);
-  part("b11", oct(rx, ry, 22), "RS", rx, ry);
+  well(380, 232, 48);
+  stick(380, 232, 22, ["a2", "a3"], "b11", "RS");
 
-  part("b8", rect(266, 140, 32, 16), "", 282, 148);
-  part("b9", rect(322, 140, 32, 16), "", 338, 148);
+  const pill = (x, y, w, h) => () => svg("rect", { x, y, width: w, height: h, rx: h / 2 });
+  part("b8", pill(266, 140, 32, 16), "", 282, 148);
+  part("b9", pill(322, 140, 32, 16), "", 338, 148);
   add(svg("text", { x: 282, y: 172, fill: THEME.label, "text-anchor": "middle", "font-family": "JetBrains Mono", "font-size": 10 }, "BACK"));
   add(svg("text", { x: 338, y: 172, fill: THEME.label, "text-anchor": "middle", "font-family": "JetBrains Mono", "font-size": 10 }, "START"));
 
