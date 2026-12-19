@@ -120,7 +120,8 @@ function controls(app, ui) {
     id: "reset", label: "Reset controls", hint: "Puts every key, button and shortcut back to its default.", careful: true,
     control: { type: "acts", acts: () => [{ label: "Reset controls", run: () => app.update((s) => resetKeys(s)) }] },
   };
-  const items = touchOn() ? [touch, ...actions, hud, ...chords, reset] : [...actions, hud, touch, ...chords, reset];
+  // The page's settings come first, where they are seen; the keys for each move, of which there are many, after them.
+  const items = touchOn() ? [touch, hud, ...chords, ...actions, reset] : [hud, touch, ...chords, ...actions, reset];
   const aim = (item) => (capturing() ? capturing().action : item?.action);
   return {
     width: WIDE, items: () => items,

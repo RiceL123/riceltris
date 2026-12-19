@@ -154,6 +154,17 @@ func _capture_act(action: String, kind: String, label: String, asking: String, m
 
 func _controls() -> Array:
 	var out: Array = []
+	# The page's settings come first, where they are seen; the keys for each move, of which there are many, after them.
+	out.append(_hud_item())
+	var uses := {"search": "Jump to a page or a setting, from anywhere.", "settings": "Open the settings from a game, and go back to it."}
+	for id: String in app.SHORTCUTS:
+		var text: String = app.shortcut_text(id)
+		out.append(_item("shortcut-" + id, app.SHORTCUT_LABELS[id], text if text != "" else "—", uses[id], _acts([
+			_capture_act(id, "chord", "Set shortcut", "Press keys…"),
+			_act("Clear", func() -> void:
+				app.clear_shortcut(id)
+				_changed(), {"quiet": true}),
+		])))
 	for action: String in app.ACTION_ORDER:
 		var keys := _labels(action, false)
 		var pads := _labels(action, true)
@@ -167,16 +178,6 @@ func _controls() -> Array:
 					app.save_settings()
 					_changed(), {"quiet": true}),
 			]), {"find": "bind-" + action, "action": action}))
-	out.append(_hud_item())
-	var uses := {"search": "Jump to a page or a setting, from anywhere.", "settings": "Open the settings from a game, and go back to it."}
-	for id: String in app.SHORTCUTS:
-		var text: String = app.shortcut_text(id)
-		out.append(_item("shortcut-" + id, app.SHORTCUT_LABELS[id], text if text != "" else "—", uses[id], _acts([
-			_capture_act(id, "chord", "Set shortcut", "Press keys…"),
-			_act("Clear", func() -> void:
-				app.clear_shortcut(id)
-				_changed(), {"quiet": true}),
-		])))
 	out.append(_item("reset", "Reset controls", "", "Puts every key, button and shortcut back to its default.", _acts([
 		_act("Reset controls", func() -> void:
 			app.default_bindings()
