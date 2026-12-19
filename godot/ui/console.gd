@@ -39,6 +39,8 @@ const FEW := 5
 ## How far the mouse goes before a press is a drag, or before it takes over again from the keyboard.
 const NUDGE := 8.0
 const FADE := 70.0
+## The height a list of the page has, fitted.
+const REEL_ROOM := 560.0
 const ARROWS := {"ui_left": Vector2.LEFT, "ui_right": Vector2.RIGHT, "ui_up": Vector2.UP, "ui_down": Vector2.DOWN}
 
 var app: Node
@@ -333,6 +335,8 @@ func _build_layers() -> void:
 		c.reparent(_side, false)
 	_reel = Control.new()
 	_reel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Cut where the list's room ends, a card past it partly shown.
+	_reel.clip_contents = true
 	_side.add_child(_reel)
 	_tiles.reparent(_side, false)
 	for c in [_frame, _start, _lan, _under]:
@@ -971,6 +975,13 @@ func _measure_reel() -> void:
 	else:
 		_row = Vector2(_reel.size.x, 72.0 if stats else 56.0)
 		_row_gap = 8.0
+	# A list longer than its room ends on a card cut through its middle, so it plainly goes on: the room is cut down
+	# to whole rows and half of the next.
+	if fitted:
+		var pitch := _row.y + _row_gap
+		_reel.size.y = REEL_ROOM
+		if n * pitch - _row_gap > REEL_ROOM:
+			_reel.size.y = floorf((REEL_ROOM - _row.y / 2.0) / pitch) * pitch + _row.y / 2.0
 	_scroll_max = maxf(0.0, n * (_row.y + _row_gap) - _row_gap - _reel.size.y)
 	_scroll_to = clampf(_scroll_to, 0.0, _scroll_max)
 	_scroll = clampf(_scroll, 0.0, _scroll_max)
@@ -1004,8 +1015,9 @@ func _place_reel() -> void:
 		var a := 1.0
 		if _scroll > 2.0:
 			a = clampf(mid / FADE, 0.0, 1.0)
-		if _scroll < _scroll_max - 2.0:
-			a = minf(a, clampf((h - mid) / FADE, 0.0, 1.0))
+		# At the bottom the cut is what says there is more: only a card wholly past it is gone.
+		if y >= h:
+			a = 0.0
 		var x := 0.0
 		if fitted:
 			var t := mid / h * 2.0 - 1.0
@@ -2040,7 +2052,7 @@ func _layout_fitted() -> void:
 		_cards[i].position.y = 140 + i * 112
 		_cards[i].size = Vector2(290, 100)
 	_reel.position.y = 140
-	_reel.size = Vector2(460, 560)
+	_reel.size = Vector2(460, REEL_ROOM)
 	_frame.position.y = FRAME.position.y
 	_frame.size.y = FRAME.size.y
 	_tiles.position.y = 140
