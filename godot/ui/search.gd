@@ -81,6 +81,15 @@ func _choose(i: int) -> void:
 	if i < 0 or i >= _hits.size():
 		return
 	var run: Callable = _hits[i].run
+	if _hits[i].get("stay", false):
+		# It is done here: the list shows what it did, and stays open.
+		run.call()
+		var keep := _at
+		_items = _all_items()
+		_hits = find(_items, _field.text)
+		_at = mini(keep, _hits.size() - 1)
+		_place()
+		return
 	_from = null
 	app.close_search()
 	run.call()
@@ -140,6 +149,16 @@ func _all_items() -> Array:
 		_setting("sound", "volume", "Volume", "audio mute loud quiet", "%d%%" % int(c.volume) if c.volume > 0 else "muted"),
 		_setting("sound", "voice", "Voice", "audio synth sounds", "" if not voiced else ("Classic" if pack == "" else pack.trim_prefix("voice:"))),
 		_setting("sound", "pack", "Sound pack", "audio import files tetr.io", "None" if voiced else pack),
+		_setting("skin", "theme", "Theme", "look style design appearance menu system dark light mode", str(app.THEMES[app.theme_index(app.theme_choice())][1])),
+	])
+	# Each theme as a result of its own, straight after the setting, that switches to it without leaving the search.
+	for t: Array in app.THEMES:
+		var id: String = t[0]
+		var words := "switch change look appearance mode" + (" auto automatic os device" if id == "system" else "")
+		var it := _item("Theme: " + str(t[1]), "Theme", words, "Current" if id == app.theme_choice() else "", func() -> void: app.pick_theme(id))
+		it.stay = true
+		out.append(it)
+	out.append_array([
 		_setting("skin", "shake", "Board shake", "screen effects motion", on.call(c.shake)),
 		_setting("skin", "effects", "Clear effects", "particles pixel bursts", on.call(c.effects)),
 		_setting("skin", "skin", "Block skin", "theme colors colours import image tetr.io jstris", str(app.skin_data(c.skin).get("name", c.skin))),

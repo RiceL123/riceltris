@@ -1,0 +1,8 @@
+Textures of the light theme, from the web's (site/public/themes/light/textures, where their sources are). Both are CC0
+(public domain) from ambientCG. Here each is already laid over its colour the way the web's stylesheet lays it, soft-light,
+so the game only has to tile them.
+
+greyboard.webp  Paper002 (Paper 002, cartonage)  https://ambientcg.com/view?id=Paper002  CC0
+                The ground of the menu, over #c9c7c0.
+paper.webp      Paper001 (Paper 001, white)      https://ambientcg.com/view?id=Paper001  CC0
+                The tooth of the paper panels, over #f4f3ee with 45% of that colour again on top.

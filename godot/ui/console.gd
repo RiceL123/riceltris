@@ -9,6 +9,7 @@ const Under := preload("res://ui/under.gd")
 const Notes := preload("res://ui/panel.gd")
 const Painter := preload("res://ui/painter.gd")
 const Lesson := preload("res://ui/lesson.gd")
+const Light := preload("res://ui/light.gd")
 
 const STAGE := Vector2(1600, 900)
 const FRAME := Rect2(430, 108, 740, 600)
@@ -136,6 +137,8 @@ var _view_id := ""
 var _trying := false
 var _tally := ""
 var _tally_at := 0.0
+## Where the tab on the board's frame ends, in the light theme.
+var _tab_end := 0.0
 
 
 func _init(owner_app: Node, owner_pages: Node) -> void:
@@ -165,11 +168,15 @@ func _ready() -> void:
 	_build_badge()
 	_foot = _child(Control.new())
 	_foot.draw.connect(func() -> void:
+		if Style.light:
+			Light.foot(_foot)
+			return
 		_foot.draw_rect(Rect2(0, 5, 7, 7), Style.GOOD)
 		Style.text(_foot, Vector2(15, 13), "P2P · NO SERVER", 11, DIM, Style.MONO, 500, 0.12)
 		var x := 15 + Style.text_width("P2P · NO SERVER", 11, Style.MONO, 500, 0.12) + 22
 		Style.text(_foot, Vector2(x, 13), "RUST CORE · GODOT", 11, DIM, Style.MONO, 500, 0.12))
 	_build_layers()
+	app.theme_changed.connect(_on_theme)
 	resized.connect(_layout)
 	(get_parent() as Control).resized.connect(_layout)
 	_layout()
@@ -410,6 +417,9 @@ func _fill(ci: CanvasItem, pts: PackedVector2Array, col: Color) -> void:
 
 
 func _draw() -> void:
+	if Style.light:
+		Light.back(self, size)
+		return
 	draw_rect(Rect2(Vector2.ZERO, size), BG)
 	var y := 0.0
 	while y < size.y:
@@ -428,12 +438,31 @@ func _draw() -> void:
 func _draw_deco() -> void:
 	if not fitted:
 		return
+	if Style.light:
+		Light.field_word(_deco, STAGE, _field_word())
+		return
 	for p in PLUS:
 		var c := Vector2(p[0], p[1]) * STAGE
 		_deco.draw_rect(Rect2(c.x, c.y + 7, 15, 1), Color(1, 1, 1, 0.4))
 		_deco.draw_rect(Rect2(c.x + 7, c.y, 1, 15), Color(1, 1, 1, 0.4))
 	_deco.draw_rect(Rect2(180.5, 40.5, 1239, 819), Color(1, 1, 1, 0.07), false, 1.0)
 	_dashed(Rect2(300.5, 90.5, 999, 719), Color(0.992, 0.459, 0, 0.18))
+
+
+## The word set huge along the bottom of the menu in the light theme: the mode selected, or what the page is for.
+func _field_word() -> String:
+	if _page == "":
+		return str(app.MODES[selected].get("short", app.MODES[selected].name))
+	return {"replays": "Replay", "scoring": "Score", "about": "About", "lan": "LAN"}.get(_page, "Setup")
+
+
+## The name on the board's tab in the light theme.
+func _tab_name() -> String:
+	if _page != "":
+		return _title()
+	if _viewing >= 0:
+		return "PREVIEW"
+	return str(app.MODES[selected].get("short", app.MODES[selected].name)).to_upper()
 
 
 func _dashed(r: Rect2, col: Color) -> void:
@@ -446,6 +475,9 @@ func _build_brand() -> void:
 	var version: String = RiceltrisGame.about().version
 	# Back to the menu, and on the menu itself nowhere. Not a `_button`: the menu would give the focus back to it.
 	_brand = _art_button(func(ci: Control, _b: Button) -> void:
+		if Style.light:
+			Light.brand(ci, fitted, version, size.x >= 560, _hot(_b))
+			return
 		var h := ci.size.y
 		var top := (h - 32) / 2.0
 		ci.draw_rect(Rect2(0, top, 42, 32), Style.YELLOW)
@@ -460,16 +492,55 @@ func _build_brand() -> void:
 		func() -> void: pages.open_scene(""))
 	_brand.tooltip_text = "Menu"
 	_stage.add_child(_brand)
-	for q in [["settings", "handling", "Settings"], ["replays", "replays", "Replays"], ["about", "about", "About"],
+	# The theme's button steps through the themes like a light/dark/system switch, its icon the one chosen.
+	for q in [["settings", "handling", "Settings"], ["theme", "", "Theme"], ["about", "about", "About"],
 			["search", "", "Search"]]:
 		var b := _button(func(ci: Control, btn: Button) -> void:
+			var icon: String = _theme_icon() if q[0] == "theme" else q[0]
+			if Style.light:
+				Light.quick(ci, btn, icon, _hot(btn))
+				return
 			var col := Style.YELLOW if _hot(btn) else Color("f2f2ee")
 			var k := btn.size.x * 34.0 / 52.0
-			Icons.line(ci, q[0], Rect2((btn.size - Vector2(k, k)) / 2.0, Vector2(k, k)), col, STROKE)
+			Icons.line(ci, icon, Rect2((btn.size - Vector2(k, k)) / 2.0, Vector2(k, k)), col, STROKE)
 			ci.draw_rect(Rect2(0, btn.size.y - 2, btn.size.x, 2), Style.YELLOW if _hot(btn) else Color(1, 1, 1, 0.35)),
-			func() -> void: app.open_search() if q[0] == "search" else pages.open_scene(q[1]))
+			func() -> void:
+				if q[0] == "search":
+					app.open_search()
+				elif q[0] == "theme":
+					app.pick_theme(app.next_theme())
+				else:
+					pages.open_scene(q[1]))
 		b.tooltip_text = q[2]
 		_quick.append(b)
+	_name_theme()
+
+
+func _theme_icon() -> String:
+	return app.THEMES[app.theme_index(app.theme_choice())][2]
+
+
+func _name_theme() -> void:
+	_quick[1].tooltip_text = "Theme: " + str(app.THEMES[app.theme_index(app.theme_choice())][1])
+
+
+## The theme changed: everything on the menu draws itself again, in its colours.
+func _on_theme() -> void:
+	_name_theme()
+	_style_seg(_bag)
+	_style_name()
+	if _page != "":
+		reload()
+	# The faces measure differently: what is placed by its text is placed again.
+	_layout()
+	_redraw(self)
+
+
+func _redraw(n: Node) -> void:
+	if n is CanvasItem:
+		(n as CanvasItem).queue_redraw()
+	for c in n.get_children():
+		_redraw(c)
 
 
 func _brand_width() -> float:
@@ -484,6 +555,9 @@ func _build_pills() -> void:
 			return
 		for p in _pill_rects():
 			var r: Rect2 = p[0]
+			if Style.light:
+				Light.readout(_pills, r, p[1], p[2])
+				continue
 			var pts := PackedVector2Array([r.position + Vector2(10, 0), Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y),
 				r.position + Vector2(0, 10)])
 			_fill(_pills, pts, PILL)
@@ -517,6 +591,9 @@ func _title_rect() -> Rect2:
 
 func _draw_title() -> void:
 	var r := _title_rect()
+	if Style.light:
+		Light.title(_pills, r, _title(), _count())
+		return
 	var y := r.get_center().y
 	_pills.draw_rect(r, PILL)
 	_pills.draw_rect(r.grow(-0.5), EDGE, false, 1.0)
@@ -529,6 +606,9 @@ func _draw_title() -> void:
 
 func _draw_back(ci: Control, b: Button) -> void:
 	var hot := _hot(b)
+	if Style.light:
+		Light.back_pill(ci, b, hot)
+		return
 	var r := Rect2(Vector2.ZERO, b.size)
 	ci.draw_rect(r, Style.YELLOW if hot else PILL)
 	ci.draw_rect(r.grow(-0.5), Style.YELLOW if hot else EDGE, false, 1.0)
@@ -594,9 +674,7 @@ func _pills_height() -> float:
 
 func _dark_seg(labels: Array, current: int, on_pick: Callable) -> Control:
 	var wrap := PanelContainer.new()
-	wrap.add_theme_stylebox_override("panel", Style.box(Color("121417"), Color("4a4e56"), 1, Vector2(1, 1)))
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 0)
 	wrap.add_child(row)
 	var group := ButtonGroup.new()
 	for i in labels.size():
@@ -607,25 +685,45 @@ func _dark_seg(labels: Array, current: int, on_pick: Callable) -> Control:
 		b.button_pressed = i == current
 		b.add_theme_font_override("font", Style.font(Style.DISPLAY, 600, Style.em(13, 0.08)))
 		b.add_theme_font_size_override("font_size", 13)
+		b.pressed.connect(func() -> void: on_pick.call(i))
+		_hoverables.append(b)
+		row.add_child(b)
+	_style_seg(wrap)
+	return wrap
+
+
+## The colours of a row of choices made by _dark_seg: in the light theme a row of round chips outlined in black, the
+## one in use lit.
+func _style_seg(wrap: Control) -> void:
+	var lit := Style.light
+	wrap.add_theme_stylebox_override("panel", StyleBoxEmpty.new() if lit else Style.box(Color("121417"), Color("4a4e56"), 1, Vector2(1, 1)))
+	var row := wrap.get_child(0) as HBoxContainer
+	row.add_theme_constant_override("separation", 4 if lit else 0)
+	var buttons := row.get_children()
+	for i in buttons.size():
+		var b := buttons[i] as Button
 		for st in ["normal", "hover", "pressed", "hover_pressed"]:
 			var bg := Color(0, 0, 0, 0)
 			if st == "hover":
-				bg = Color("24262b")
+				bg = Color.WHITE if lit else Color("24262b")
 			elif st != "normal":
 				bg = Style.YELLOW
 			var s := Style.box(bg, EDGE, 0, Vector2(10, 3))
 			s.content_margin_top = 4
-			s.border_width_right = 0 if i == labels.size() - 1 else 1
+			s.border_width_right = 0 if i == buttons.size() - 1 else 1
+			if lit:
+				s.set_border_width_all(0 if st.contains("pressed") else 2)
+				s.border_color = Style.INK
+				s.set_corner_radius_all(99)
+				s.anti_aliasing = true
 			b.add_theme_stylebox_override(st, s)
-		b.add_theme_stylebox_override("focus", Style.outline(Style.YELLOW, 2, 1.0))
+		b.add_theme_stylebox_override("focus", Style.outline(Style.INK if lit else Style.YELLOW, 2, 1.0))
 		for c in ["font_color", "font_hover_color", "font_focus_color"]:
-			b.add_theme_color_override(c, Color("cfd1d5"))
+			b.add_theme_color_override(c, Style.INK if lit else Color("cfd1d5"))
 		b.add_theme_color_override("font_pressed_color", Style.INK)
 		b.add_theme_color_override("font_hover_pressed_color", Style.INK)
-		b.pressed.connect(func() -> void: on_pick.call(i))
-		_hoverables.append(b)
-		row.add_child(b)
-	return wrap
+		b.add_theme_font_override("font", Style.font(Style.SANS, 600) if lit else Style.font(Style.DISPLAY, 600, Style.em(13, 0.08)))
+		b.add_theme_font_size_override("font_size", 14 if lit else 13)
 
 
 func _build_notice() -> void:
@@ -642,6 +740,9 @@ func _draw_notice(ci: Control, b: Button) -> void:
 	var tag := "IN PROGRESS" if live else "LAN"
 	var title := "RESUME" if live else "PLAY A FRIEND"
 	var sub: String = app.resume_summary() if live else "One room code, no server"
+	if Style.light:
+		Light.notice(ci, b, live, tag, title, sub, _hot(b))
+		return
 	var r := Rect2(Vector2.ZERO, b.size)
 	ci.draw_rect(r, PANEL)
 	var k := 0.0
@@ -692,6 +793,11 @@ func _draw_card(ci: Control, b: Button, i: int) -> void:
 	var on := selected == i
 	var w := b.size.x
 	var h := b.size.y
+	if Style.light:
+		if fitted and on:
+			Light.strap(ci, w - 22, h / 2.0, 60.0 + i * 34.0 - i * i * 9.0)
+		Light.card(ci, b, m.icon, str(m.get("short", m.name)).to_upper(), str(i + 1), on, _hot(b), not fitted)
+		return
 	if fitted:
 		var cable := 60.0 + i * 34.0 - i * i * 9.0
 		var col := Color(1, 0.871, 0, 0.7) if on else Color(1, 1, 1, 0.3)
@@ -980,6 +1086,18 @@ func _draw_frame(ci: Control, b: Button) -> void:
 	var hot := _hot(b)
 	var w := b.size.x
 	var h := b.size.y
+	if Style.light:
+		_tab_end = Light.frame(ci, w, h, _tab_name(), hot)
+		Light.split_text(ci, Vector2(22, Light.mid(27, 22, Style.DISPLAY, 700)), _tab_name(), 22, Light.INK)
+		if _page != "":
+			_draw_page(ci, w, h)
+		else:
+			_draw_mode(ci, b)
+		_draw_prompt(ci, w, h, hot)
+		for t in _texts:
+			t.settle()
+		_place_tilt()
+		return
 	_prect(ci, Rect2(-11, -11, w + 22, h + 22), LINE, false, 2.0)
 	_prect(ci, Rect2(w * 0.28, -16, w * 0.44, 6), LINE)
 	var my := h / 2.0
@@ -1020,6 +1138,19 @@ func _draw_mode(ci: Control, b: Button) -> void:
 	var hy := (16.0 if fitted else 12.0) + nfs * 0.85
 	var nm := str(TILES[_viewing][0] if viewing else m.name).to_upper()
 	var desc: String = _view.desc if viewing else m.sub
+	if Style.light:
+		# The tab carries the mode's name, and what it is goes beside it; over a preview its title is shown again.
+		var lx := _tab_end + 22.0
+		var ly := 27.0
+		if viewing:
+			_ptext(Vector2(lx, ly + Style.baseline(24, Style.DISPLAY, 700)), nm, 24, Color.WHITE, Style.DISPLAY, 700)
+			lx += Style.text_width(nm, 24, Style.DISPLAY, 700) + 14.0
+		var lines := Style.wrap(desc, 13, w - lx - 22.0)
+		ly -= (mini(lines.size(), 2) - 1) * 9.0
+		for line in lines.slice(0, 2):
+			_ptext(Vector2(lx, ly + Style.baseline(13)), line, 13, Light.ASH, Style.SANS, 500)
+			ly += 18.0
+		return
 	_ptext(Vector2(hx, hy), nm, nfs, Color("eceef0"), Style.DISPLAY, 700, 0.08)
 	if fitted and not _wide_frame():
 		var sy := hy + 4 + 11
@@ -1048,6 +1179,13 @@ func _prompt() -> String:
 func _draw_prompt(ci: Control, w: float, h: float, hot: bool) -> void:
 	var hint := _prompt()
 	if hint == "":
+		return
+	if Style.light:
+		var t := Light.sentence(hint)
+		var tw := Style.text_width(t, 13, Style.SANS, 600) + 46.0
+		var at := Vector2(w - (22.0 if fitted else 12.0) - tw, h - (19.0 if fitted else 16.0))
+		Light.prompt(ci, at, hint, hot or _trying)
+		_ptext(Vector2(at.x + 34, at.y + Style.baseline(13, Style.SANS, 600)), t, 13, Color.WHITE if hot or _trying else Color("d8d7d1"), Style.SANS, 600)
 		return
 	var fs := 12 if fitted else 10
 	var hw := Style.text_width(hint, fs, Style.MONO, 600, 0.16)
@@ -1153,6 +1291,9 @@ func _build_under() -> void:
 
 
 func _draw_go(ci: Control, b: Button, text: String, key: String, icon_name: String, alt: bool) -> void:
+	if Style.light:
+		Light.go(ci, b, text, key, icon_name, alt, _hot(b), not fitted)
+		return
 	var w := b.size.x
 	Style.slab(ci, Rect2(Vector2.ZERO, b.size), 0.0 if alt else Style.CUT, Style.CUT if alt else 0.0, Style.YELLOW_HI if _hot(b) else Style.YELLOW, Style.YELLOW_LIP)
 	var compact := not fitted
@@ -1181,6 +1322,9 @@ func _build_tiles() -> void:
 
 func _draw_tile(ci: Control, b: Button, t: Array) -> void:
 	var on: bool = t[2] == _page
+	if Style.light:
+		Light.tile(ci, b, t[1], t[0], on, _hot(b))
+		return
 	var w := b.size.x
 	var h := b.size.y
 	var c := 14.0
@@ -1433,6 +1577,9 @@ func _adjust(d: int, echo: bool) -> bool:
 func _build_badge() -> void:
 	_badge = _child(Control.new())
 	_badge.draw.connect(func() -> void:
+		if Style.light:
+			Light.badge(_badge, app, _badge.size)
+			return
 		var w := _badge.size.x
 		var h := _badge.size.y
 		var pts := PackedVector2Array([Vector2.ZERO, Vector2(w - 22, 0), Vector2(w, 22), Vector2(w, h), Vector2(0, h)])
@@ -1452,16 +1599,9 @@ func _build_badge() -> void:
 	_name.flat = true
 	_name.add_theme_font_override("font", Style.font(Style.DISPLAY, 700, Style.em(28, 0.04)))
 	_name.add_theme_font_size_override("font_size", 28)
-	_name.add_theme_color_override("font_color", Color.WHITE)
-	_name.add_theme_color_override("caret_color", Style.YELLOW)
-	_name.add_theme_color_override("selection_color", Color(Style.YELLOW, 0.4))
 	var plain := StyleBoxEmpty.new()
 	_name.add_theme_stylebox_override("normal", plain)
-	var under := StyleBoxFlat.new()
-	under.bg_color = Color(0, 0, 0, 0)
-	under.border_color = Style.YELLOW
-	under.border_width_bottom = 2
-	_name.add_theme_stylebox_override("focus", under)
+	_style_name()
 	_name.text_submitted.connect(func(_t: String) -> void: _name.release_focus())
 	_name.focus_exited.connect(func() -> void:
 		var t := _name.text.strip_edges()
@@ -1470,6 +1610,18 @@ func _build_badge() -> void:
 		_name.text = app.player_name()
 		_face.queue_redraw())
 	_badge.add_child(_name)
+
+
+func _style_name() -> void:
+	var ink := Style.INK if Style.light else Style.YELLOW
+	_name.add_theme_color_override("font_color", Color.BLACK if Style.light else Color.WHITE)
+	_name.add_theme_color_override("caret_color", ink)
+	_name.add_theme_color_override("selection_color", Color(Style.YELLOW, 0.4))
+	var under := StyleBoxFlat.new()
+	under.bg_color = Color(0, 0, 0, 0)
+	under.border_color = ink
+	under.border_width_bottom = 2
+	_name.add_theme_stylebox_override("focus", under)
 
 
 func _select(i: int) -> void:
@@ -1666,6 +1818,14 @@ func _board_tags(rects: Array) -> Array:
 
 func _draw_boards_art() -> void:
 	var rects := _board_rects()
+	if Style.light:
+		for r: Rect2 in rects:
+			Light.slot(_bart, r)
+		if rects.size() == 2:
+			Light.versus(_bart, ((rects[0] as Rect2).get_center() + (rects[1] as Rect2).get_center()) / 2.0, fitted)
+		for t: Array in _board_tags(rects):
+			Light.board_tag(_bart, t[0], t[1], t[2])
+		return
 	for r: Rect2 in rects:
 		_bart.draw_rect(r, Color(0, 0, 0, 0.5))
 		_bart.draw_rect(r.grow(0.5), Color("33373e"), false, 1.0)
@@ -2590,6 +2750,9 @@ func _draw_ring() -> void:
 	if not fitted or _ring_rect.size == Vector2.ZERO:
 		return
 	var r := _ring_rect
+	if Style.light:
+		Light.selector(_ring, r)
+		return
 	for c in [r.position, Vector2(r.end.x - 24, r.position.y), Vector2(r.position.x, r.end.y - 24), r.end - Vector2(24, 24)]:
 		var p: Vector2 = c
 		var top := p.y == r.position.y
