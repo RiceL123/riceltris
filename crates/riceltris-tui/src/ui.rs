@@ -393,6 +393,7 @@ fn draw_about(f: &mut Frame, scroll: u16) -> u16 {
         vec![
             Line::from(vec![
                 Span::styled(format!("  {}", c.name), Style::new().fg(Color::White).bold()),
+                Span::styled(format!("  {}", c.version), Style::new().fg(DIM)),
                 Span::styled(format!("  {}", c.license), Style::new().fg(accent)),
             ]),
             Line::from(format!("    by {}", c.author)).fg(DIM),
@@ -404,7 +405,7 @@ fn draw_about(f: &mut Frame, scroll: u16) -> u16 {
         Line::raw(""),
         Line::from(vec![
             Span::styled(format!("  {} {}", about::NAME, about::VERSION), Style::new().fg(accent).bold()),
-            Span::styled(format!("  {} licensed  ·  {}", about::LICENSE, about::REPOSITORY), Style::new().fg(DIM)),
+            Span::styled(format!("  by {}  ·  {} licensed  ·  {}", about::AUTHOR, about::LICENSE, about::REPOSITORY), Style::new().fg(DIM)),
         ]),
         Line::raw(""),
         Line::from("  OPPONENT").fg(DIM).bold(),
@@ -412,7 +413,7 @@ fn draw_about(f: &mut Frame, scroll: u16) -> u16 {
     lines.extend(credit(&about::BOT));
     lines.push(Line::raw(""));
     lines.push(Line::from("  BUILT WITH").fg(DIM).bold());
-    for c in about::LIBRARIES {
+    for c in about::libraries(about::TERMINAL) {
         lines.extend(credit(c));
     }
     lines.push(Line::raw(""));

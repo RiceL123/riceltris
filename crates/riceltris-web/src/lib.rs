@@ -622,16 +622,17 @@ pub fn scoring() -> String {
 #[wasm_bindgen]
 pub fn about_info() -> String {
     let credit = |c: &about::Credit| {
-        json!({ "name": c.name, "role": c.role, "author": c.author, "license": c.license, "url": c.url })
+        json!({ "name": c.name, "role": c.role, "author": c.author, "license": c.license, "url": c.url, "version": c.version })
     };
     json!({
         "name": about::NAME,
         "version": about::VERSION,
+        "author": about::AUTHOR,
         "license": about::LICENSE,
         "repository": about::REPOSITORY,
         "languages": about::LANGUAGES,
         "bot": credit(&about::BOT),
-        "libraries": about::LIBRARIES.iter().map(credit).collect::<Vec<_>>(),
+        "libraries": about::libraries(about::WEB).map(credit).collect::<Vec<_>>(),
     })
     .to_string()
 }
