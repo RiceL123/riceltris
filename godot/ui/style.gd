@@ -1,5 +1,9 @@
 class_name Style
 
+## Whether the light theme is drawn, rather than the dark one. main.gd sets it from the "theme" setting ("system", "light"
+## or "dark"; "system" follows the OS) and emits `theme_changed`, after which everything drawn in the theme redraws.
+static var light := false
+
 const PAPER := Color("e4e3de")
 const PAPER_3 := Color("f7f6f2")
 const GRID_INK := Color(0.07, 0.075, 0.086, 0.055)
