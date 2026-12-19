@@ -143,12 +143,29 @@ export class GameScreen {
     this.sprites = new BlockSprites();
     this.grid = new GridCache();
     this.dirty = true;
+    this.paintSoon();
   }
 
   resize() {
     const r = this.canvas.getBoundingClientRect();
     // Hidden behind a menu: keep the canvases for the next game.
     if (r.width && r.height) this.fit(r);
+    this.paintSoon();
+  }
+
+  /**
+   * A game waiting behind the settings is not ticked, so nothing draws it: when it must change there (another theme, a
+   * new size, a font come late), it is drawn once as it stands.
+   */
+  paintSoon() {
+    if (this.paintQueued) return;
+    this.paintQueued = true;
+    requestAnimationFrame((now) => {
+      this.paintQueued = false;
+      if (this.app.playing || !this.stats.state || !this.canvas.getClientRects().length) return;
+      this.render(now);
+      this.dirty = false;
+    });
   }
 
   fit(r) {
