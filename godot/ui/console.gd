@@ -40,6 +40,18 @@ const FADE := 70.0
 ## The height a list of the page has, fitted.
 const REEL_ROOM := 560.0
 const ARROWS := {"ui_left": Vector2.LEFT, "ui_right": Vector2.RIGHT, "ui_up": Vector2.UP, "ui_down": Vector2.DOWN}
+## The menu is a cube pivoting on the board, as the website's (site/src/ui/motion.js): every plane turns by the same
+## angles about its own middle, TURN degrees at the edge of the stage, and slides by its depth z times SHIFT, under an
+## eye EYE away. The far face, the boards seen through the frame, slides the other way.
+const SHIFT := Vector2(110, 72)
+const TURN := Vector2(30, -20)
+const EYE := 1300.0
+const FRAME_Z := 0.3
+const FAR_Z := -1.2
+const NOWHERE := Vector4(-1e6, -1e6, 1e6, 1e6)
+## The spring the aim swings on: its rate, and how much of it is damped.
+const SWING_W := 13.0
+const SWING_Z := 0.68
 
 var app: Node
 var pages: Node
@@ -81,7 +93,15 @@ var _ring_off := Rect2()
 ## until the focus moves again.
 var _hovered: Control
 var _aimed: Button
+## Where the menu is turned to, as a point of the stage from its middle (each axis -0.5 to 0.5), and how fast it moves.
 var _par := Vector2.ZERO
+var _par_v := Vector2.ZERO
+## The planes of the menu, front first: what is on each, how deep it is, its material, and the map that turns it.
+var _planes: Array[Dictionary] = []
+## Where the mouse really is, before it is taken back through the plane it is over.
+var _raw_mouse := Vector2.INF
+## While the mouse's event goes round again with the point it is over on the menu laid out flat.
+var _unturning := false
 var _fw := 740.0
 var _fw_tween: Tween
 var _fx_t := -1.0
@@ -93,12 +113,10 @@ var _viewing := -1
 var _bv: SubViewport
 var _bart: Control
 var _deep: Control
-var _ftilt := Vector2.ZERO
 var _face: Control
 var _words: Control
-var _face_tilt := ShaderMaterial.new()
 var _deep_tilt := ShaderMaterial.new()
-## The lines of text on the frame: where each starts, and the node that carries it through the tilt.
+## The lines of text on the frame: where each starts, and the node that carries it.
 var _texts: Array[DrawLayer] = []
 var _text_at := PackedVector2Array()
 var _picked := false
@@ -334,16 +352,56 @@ func _build_layers() -> void:
 		c.reparent(_side, false)
 	_reel = Control.new()
 	_reel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Cut where the list's room ends, a card past it partly shown.
-	_reel.clip_contents = true
+	# Cut where the list's room ends, a card past it partly shown: by its plane's shader, so the cut turns with it.
 	_side.add_child(_reel)
-	_tiles.reparent(_side, false)
 	for c in [_frame, _start, _lan, _under]:
 		(c as Control).reparent(_mid, false)
+	# The tiles are over the frame where the menu turns them onto it, and the cards under it.
+	_tiles.reparent(_hud, false)
+	_hud.move_child(_tiles, 0)
 	for c in [_brand, _pills, _back, _notice, _badge, _foot] + _quick:
 		(c as Control).reparent(_hud, false)
 	_ring = _layer()
 	_ring.draw.connect(_draw_ring)
+	_build_planes()
+
+
+## The planes of the menu, as the website's layers marked data-z, front first: each has the material that turns it,
+## and everything drawn under its roots draws with it.
+func _build_planes() -> void:
+	var plane := func(z: float, roots: Array, mat: ShaderMaterial = null) -> void:
+		if mat == null:
+			mat = ShaderMaterial.new()
+			mat.shader = TILT
+		var typed: Array[Control] = []
+		for r: Control in roots:
+			r.material = mat
+			typed.append(r)
+		_planes.append({"z": z, "roots": typed, "mat": mat, "h": Basis.IDENTITY, "inv": Basis.IDENTITY})
+	plane.call(0.6, [_brand] + _quick)
+	plane.call(0.6, [_pills, _back])
+	plane.call(0.6, [_notice])
+	plane.call(0.6, [_badge])
+	plane.call(0.6, [_foot])
+	plane.call(1.0, [_tiles])
+	plane.call(-0.5, [_start, _lan, _under])
+	plane.call(FRAME_Z, [_frame])
+	plane.call(1.0, _cards + [_reel])
+	plane.call(FAR_Z, [_deco])
+	_deep.material = _deep_tilt
+	for p in _planes:
+		for r: Control in p.roots:
+			for n in r.find_children("*", "CanvasItem", true, false):
+				_inherit(n)
+	get_tree().node_added.connect(_inherit)
+
+
+## What is drawn on a plane turns with it, as it comes.
+func _inherit(n: Node) -> void:
+	var c := n as CanvasItem
+	if c == null or c.material != null or not _stage.is_ancestor_of(c) or c.get_viewport() != get_viewport():
+		return
+	c.use_parent_material = true
 
 
 func _child(c: Control) -> Control:
@@ -1046,8 +1104,6 @@ func _place_reel() -> void:
 		# The selected one stays even where it can't be seen: a hidden control can't have the focus.
 		b.visible = a > 0.0 or i == _item
 		b.mouse_filter = Control.MOUSE_FILTER_STOP if a > 0.2 else Control.MOUSE_FILTER_IGNORE
-	if fitted:
-		_tilt(_reel_cards, _reel.size / 2.0)
 
 
 func _run_reel(dt: float) -> void:
@@ -1074,7 +1130,7 @@ func _scroll_by(d: float) -> void:
 ## The cards have moved under the mouse, so it points at another one now: the nearest, where it is between two. While
 ## the keys are in charge it points at nothing.
 func _aim_beneath() -> void:
-	var at := get_viewport().get_mouse_position()
+	var at := _unturn(get_viewport().get_mouse_position())
 	if _rest != Vector2.INF or _trying or not _over_reel(at) or get_viewport().gui_get_focus_owner() is LineEdit:
 		return
 	var card := _card_near((_reel.get_global_transform_with_canvas().affine_inverse() * at).y)
@@ -1102,10 +1158,8 @@ func _in_view(b: Button) -> bool:
 
 func _build_frame() -> void:
 	_frame = _button(_draw_frame, _activate_frame)
-	_face_tilt.shader = TILT
 	_deep_tilt.shader = TILT
 	_face = _frame.get_child(0)
-	_face.material = _face_tilt
 	_bv = SubViewport.new()
 	_bv.transparent_bg = true
 	_bv.disable_3d = true
@@ -1126,7 +1180,6 @@ func _build_frame() -> void:
 	_frame.add_child(_words)
 	_fx = Control.new()
 	_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fx.material = _face_tilt
 	_fx.draw.connect(_draw_fx)
 	_frame.add_child(_fx)
 	visibility_changed.connect(_sync_boards_view)
@@ -1860,21 +1913,6 @@ func _refresh_boards() -> void:
 	_bv.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
-func _persp(p: Vector2, c: Vector2, ay: float, ax: float, dist: float) -> Vector2:
-	var d := p - c
-	var y1 := d.y * cos(ax)
-	var z1 := d.y * sin(ax)
-	var x2 := d.x * cos(ay) + z1 * sin(ay)
-	var z2 := -d.x * sin(ay) + z1 * cos(ay)
-	return c + Vector2(x2, y1) * (dist / (dist - z2))
-
-
-func _fp(p: Vector2) -> Vector2:
-	if _ftilt == Vector2.ZERO:
-		return p
-	return _persp(p, _frame.size / 2.0, _ftilt.x, _ftilt.y, 1600.0)
-
-
 func _prect(ci: CanvasItem, r: Rect2, col: Color, filled := true, width := 1.0) -> void:
 	if filled:
 		ci.draw_rect(r, col)
@@ -1890,19 +1928,14 @@ func _ptext(pos: Vector2, text: String, fs: int, col: Color, family: int, weight
 	_text_at.append(pos)
 
 
-## Turns the frame and everything on it to the current tilt, without drawing any of it again.
+## Moves the boards behind the frame the other way, and the lines of text on the frame to where they start. The frame
+## turns with all of it on its plane (_apply_parallax).
 func _place_tilt() -> void:
-	var centre := _frame.size / 2.0
-	for m: ShaderMaterial in [_face_tilt, _deep_tilt]:
-		m.set_shader_parameter("centre", centre)
-		m.set_shader_parameter("tilt", _ftilt)
-	_deep_tilt.set_shader_parameter("far_centre", _boards_box().get_center())
-	_deep_tilt.set_shader_parameter("far_tilt", Vector2(deg_to_rad(2.0 * _par.x), deg_to_rad(-1.4 * _par.y)))
-	_deep_tilt.set_shader_parameter("far_shift", Vector2(_par.x * -26, _par.y * -18))
+	# They show only through the frame's window.
+	_deep_tilt.set_shader_parameter("window", _window(_frame, Rect2(Vector2(2, 2), _frame.size - Vector2(4, 4))))
+	_deep_tilt.set_shader_parameter("far_shift", (FAR_Z - FRAME_Z) * _par * SHIFT)
 	for i in _text_at.size():
-		var p := _text_at[i]
-		var q := _fp(p)
-		_texts[i].transform = Transform2D(_fp(p + Vector2(1, 0)) - q, _fp(p + Vector2(0, 1)) - q, q)
+		_texts[i].position = _text_at[i]
 
 
 ## The names under the boards, as [board, name, whether it is the opponent's].
@@ -2033,6 +2066,7 @@ func _layout() -> void:
 		_stage.size = Vector2(w, total)
 		custom_minimum_size.y = total if total > win.y else 0.0
 		_par = Vector2.ZERO
+		_par_v = Vector2.ZERO
 	for l in [_deco, _side, _mid, _hud, _ring]:
 		(l as Control).size = _stage.size
 	if page:
@@ -2202,10 +2236,26 @@ func _input(e: InputEvent) -> void:
 	if not is_visible_in_tree() or pages.search_open() or pages.capture_action != "":
 		return
 	var taken := false
+	if e is InputEventMouse and not _unturning:
+		# The controls find what is under the mouse where the menu is laid out flat, so where it is turned they are
+		# sent the point there that is drawn under it instead.
+		var mouse := e as InputEventMouse
+		_raw_mouse = mouse.position
+		var at := _unturn(mouse.position)
+		if at != mouse.position:
+			var flat := mouse.duplicate() as InputEventMouse
+			flat.position = at
+			flat.global_position = at
+			_unturning = true
+			get_viewport().push_input(flat, true)
+			_unturning = false
+			if is_inside_tree():
+				get_viewport().set_input_as_handled()
+			return
 	if e is InputEventMouse:
 		taken = _mouse_input(e as InputEventMouse)
 	elif e is InputEventPanGesture:
-		taken = _over_reel((e as InputEventPanGesture).position)
+		taken = _over_reel(_unturn((e as InputEventPanGesture).position))
 		if taken:
 			_scroll_by((e as InputEventPanGesture).delta.y * 14.0)
 	elif _trying:
@@ -2260,7 +2310,7 @@ func _mouse_input(e: InputEventMouse) -> bool:
 
 ## What the mouse moves onto is current, once it has really moved.
 func _point_at(e: InputEventMouseMotion) -> void:
-	if _rest != Vector2.INF and e.position.distance_to(_rest) < NUDGE:
+	if _rest != Vector2.INF and _raw_mouse.distance_to(_rest) < NUDGE:
 		return
 	_set_rest(Vector2.INF)
 	if _trying or e.button_mask != 0 or get_viewport().gui_get_focus_owner() is LineEdit:
@@ -2705,8 +2755,20 @@ func _process(dt: float) -> void:
 		_run_reel(dt)
 		_write_tally(dt)
 	var want := _aim() if fitted and not app.reduced_motion and app.cfg.get("parallax", true) else Vector2.ZERO
-	if _par.distance_to(want) > 0.0005:
-		_par = _par.lerp(want, 1.0 - exp(-dt / 0.09))
+	if _par != want or _par_v != Vector2.ZERO:
+		if app.reduced_motion or not fitted:
+			_par = want
+			_par_v = Vector2.ZERO
+		else:
+			var x := _swing(_par.x, _par_v.x, want.x, dt)
+			var y := _swing(_par.y, _par_v.y, want.y, dt)
+			_par = Vector2(x.x, y.x)
+			_par_v = Vector2(x.y, y.y)
+			if _par.distance_to(want) < 0.0003 * 1.5 and _par_v.length() < 0.003:
+				_par = want
+				_par_v = Vector2.ZERO
+	# Every frame while fitted, since what the planes turn about moves too: the frame as it widens, the list as it fills.
+	if fitted:
 		_apply_parallax()
 	_follow_ring(dt)
 	if _fx_t >= 0.0:
@@ -2779,38 +2841,117 @@ func _aim() -> Vector2:
 	return (c / STAGE - Vector2(0.5, 0.5)).clamp(Vector2(-0.5, -0.5), Vector2(0.5, 0.5))
 
 
+## One step of `dt` along a damped spring from `x`, moving at `v`, toward `to`: the new [x, v]. The website's menu swings
+## on the same one, which keeps its speed when the target changes on the way.
+func _swing(x: float, v: float, to: float, dt: float) -> Vector2:
+	var x0 := x - to
+	var d := SWING_W * sqrt(1.0 - SWING_Z * SWING_Z)
+	var b := (v + SWING_Z * SWING_W * x0) / d
+	var e := exp(-SWING_Z * SWING_W * dt)
+	var c := cos(d * dt)
+	var s := sin(d * dt)
+	return Vector2(to + e * (x0 * c + b * s), e * (v * c - (x0 * d + SWING_Z * SWING_W * b) * s))
+
+
+static func _rows(a: Vector3, b: Vector3, c: Vector3) -> Basis:
+	return Basis(a, b, c).transposed()
+
+
+static func _map(h: Basis, p: Vector2) -> Vector2:
+	var q := h * Vector3(p.x, p.y, 1.0)
+	return Vector2(q.x, q.y) / q.z
+
+
+## Turns each plane of the menu to `_par`: about its own middle by the same angles, slid by its depth, and seen in
+## perspective from the middle of the stage, as the website's transforms do with its stage's perspective.
 func _apply_parallax() -> void:
-	_deco.position = Vector2(_par.x * 60, _par.y * 44)
-	_side.position = Vector2(_par.x * -30, _par.y * -20)
-	_mid.position = Vector2(_par.x * -14, _par.y * -10)
-	_hud.position = Vector2(_par.x * -8, _par.y * -6)
-	if _page == "":
-		_tilt(_cards, _middle(_cards))
-	elif fitted:
-		_tilt(_reel_cards, _reel.size / 2.0)
-	_tilt(_tile_nodes, _middle(_tile_nodes))
-	# Controls can't be turned in perspective, so a frame that has some in it stays flat.
-	_ftilt = Vector2.ZERO if _on_frame() else Vector2(deg_to_rad(6.0 * _par.x), deg_to_rad(-4.0 * _par.y))
+	var on := fitted and _par != Vector2.ZERO
+	var ay := deg_to_rad(_par.x * TURN.x)
+	var ax := deg_to_rad(_par.y * TURN.y)
+	var m := STAGE / 2.0
+	var xf := _stage.get_global_transform()
+	var to_canvas := _rows(Vector3(xf.x.x, xf.y.x, xf.origin.x), Vector3(xf.x.y, xf.y.y, xf.origin.y), Vector3(0, 0, 1))
+	var to_stage := to_canvas.inverse()
+	for p in _planes:
+		var h := Basis.IDENTITY
+		if on:
+			var c := _plane_rect(p).get_center()
+			var t: Vector2 = p.z * _par * SHIFT
+			var w := Vector3(sin(ay) / EYE, -sin(ax) * cos(ay) / EYE, 1.0)
+			var turn := _rows(w * m.x + Vector3(cos(ay), sin(ax) * sin(ay), c.x + t.x - m.x),
+				w * m.y + Vector3(0, cos(ax), c.y + t.y - m.y), w)
+			h = turn * _rows(Vector3(1, 0, -c.x), Vector3(0, 1, -c.y), Vector3(0, 0, 1))
+		p.h = h
+		p.inv = h.inverse()
+		var k := (to_canvas * h * to_stage).transposed() if on else Basis.IDENTITY
+		if k == p.get("k", Basis.IDENTITY) and p.has("k"):
+			continue
+		p.k = k
+		var mats: Array[ShaderMaterial] = [p.mat]
+		if _frame in p.roots:
+			mats.append(_deep_tilt)
+		for mat in mats:
+			mat.set_shader_parameter("hx", k.x)
+			mat.set_shader_parameter("hy", k.y)
+			mat.set_shader_parameter("hw", k.z)
+	# The list is cut where its room ends, on its plane.
+	var list: ShaderMaterial = _plane_of(_reel).mat
+	list.set_shader_parameter("window", _window(_reel, Rect2(Vector2.ZERO, _reel.size)) if _page != "" else NOWHERE)
 	_place_tilt()
 
 
-func _middle(items: Array[Button]) -> Vector2:
-	var box := Rect2(items[0].position, items[0].size)
-	for b in items:
-		box = box.merge(Rect2(b.position, b.size))
-	return box.get_center()
+## `r`, in `c`, as a box on the canvas for the shader's window.
+func _window(c: Control, r: Rect2) -> Vector4:
+	var box := c.get_global_transform() * r
+	return Vector4(box.position.x, box.position.y, box.end.x, box.end.y)
 
 
-func _tilt(items: Array[Button], centre: Vector2) -> void:
-	var ay := deg_to_rad(14.0 * _par.x)
-	var ax := deg_to_rad(-8.0 * _par.y)
-	for b in items:
-		if not b.visible:
+## What a plane turns about: the box around what is shown on it, laid out flat.
+func _plane_rect(p: Dictionary) -> Rect2:
+	var box := Rect2()
+	for r: Control in p.roots:
+		if r.visible:
+			box = _stage_rect(r) if box.size == Vector2.ZERO else box.merge(_stage_rect(r))
+	return box
+
+
+func _plane_of(c: Control) -> Dictionary:
+	for p in _planes:
+		for r: Control in p.roots:
+			if r == c or r.is_ancestor_of(c):
+				return p
+	return {}
+
+
+## Where `c` is drawn on the stage, through its plane's turn: the box around its corners.
+func _turned_rect(c: Control) -> Rect2:
+	var r := _stage_rect(c)
+	var p := _plane_of(c)
+	if p.is_empty() or not fitted:
+		return r
+	var h: Basis = p.h
+	var a := _map(h, r.position)
+	var box := Rect2(a, Vector2.ZERO)
+	for q in [Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]:
+		box = box.expand(_map(h, q))
+	return box
+
+
+## The point on the menu laid out flat that is drawn where `at` is, in the viewport, on the frontmost plane with
+## something there: the mouse works the menu as it is drawn.
+func _unturn(at: Vector2) -> Vector2:
+	if not fitted or _par == Vector2.ZERO or _planes.is_empty():
+		return at
+	var xf := _stage.get_global_transform_with_canvas()
+	var s := xf.affine_inverse() * at
+	for p in _planes:
+		if p.z == FAR_Z:
 			continue
-		var d := b.position + b.size / 2.0 - centre
-		var z := -d.x * sin(ay) + d.y * sin(ax)
-		b.pivot_offset = b.size / 2.0
-		b.scale = Vector2.ONE * (1400.0 / (1400.0 - z))
+		var q := _map(p.inv, s)
+		for r: Control in p.roots:
+			if r.is_visible_in_tree() and _stage_rect(r).has_point(q):
+				return xf * q
+	return at
 
 
 ## What the selector goes around: what is current, or the frame for what is in it and can't be taken by itself.
@@ -2833,7 +2974,7 @@ func _follow_ring(dt: float) -> void:
 		return
 	var t := _ring_target()
 	var seen := t.get_child(0) as Control if t.has_meta("lift") else t
-	var want := _stage_rect(seen).grow(22.0 if t == _frame else 9.0)
+	var want := _turned_rect(seen).grow(22.0 if t == _frame else 9.0)
 	var id := t.get_instance_id()
 	if id != _ring_on:
 		_ring_off = Rect2(_ring_rect.position - want.position, _ring_rect.size - want.size)
