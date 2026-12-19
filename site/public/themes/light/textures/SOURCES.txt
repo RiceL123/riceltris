@@ -1,4 +1,4 @@
-Textures of the Volt theme. Both are CC0 (public domain) from ambientCG, made greyscale, centred on mid-grey for
+Textures of the light theme. Both are CC0 (public domain) from ambientCG, made greyscale, centred on mid-grey for
 soft-light blending, scaled to a 512px tile (the whole 1K tile scaled, so it still tiles) and saved as WebP.
 
 greyboard.webp  Paper002 (Paper 002, cartonage)  https://ambientcg.com/view?id=Paper002  CC0

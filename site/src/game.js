@@ -6,11 +6,26 @@ import { BOMB, BlockSprites, GHOST, GridCache, PLAIN, drawBomb, drawPiece } from
 import { Layers } from "./layers.js";
 import { beside, buttonBlock, isSmall, upright } from "./phone.js";
 
-const C = {
+// The colours of the game, one set for each theme. `wellText` and `wellDim` are for words on a board, `onText` for
+// words on a tag in the colour of text, `dots` for the grid in a board, `key` for an unlit key of the input display.
+const DARK = {
   bg: "#0d0e10", panel: "#17181b", line: "#33363d", tick: "#8a8d95", text: "#ecebe6", dim: "#80838b", faint: "#2c2f35",
-  get accent() { return accent.hex; }, get onAccent() { return accent.on; }, ink: "#121316", good: "#4fd27a", bad: "#f0503c", orange: "#ff9f3a", purple: "#c06ae6", cyan: "#3fd0e0",
-  field: "#08090a",
+  ink: "#121316", good: "#4fd27a", bad: "#f0503c", orange: "#ff9f3a", purple: "#c06ae6", cyan: "#3fd0e0",
+  field: "#08090a", dots: "#2c2f35", wellText: "#ecebe6", wellDim: "#80838b", onText: "#121316", key: "#17181b",
 };
+// The light theme's (themes/light/theme.css): a greyboard ground, each player's panel a paper bezel, and the boards,
+// hold and next black wells with rounded corners, each named on a paper tab cut into its corner.
+const LIGHT = {
+  ...DARK, bg: "#c9c7c0", panel: "#f4f3ee", line: "rgba(0, 0, 0, 0.16)", tick: "#4a4944", text: "#000000", dim: "#4a4944",
+  faint: "rgba(0, 0, 0, 0.13)", ink: "#000000", orange: "#f08a1c", field: "#000000", dots: "#262626",
+  wellText: "#f4f3ee", wellDim: "#a3a19a", onText: "#f4f3ee", key: "#e3e1da",
+};
+const C = { ...DARK, get accent() { return accent.hex; }, get onAccent() { return accent.on; } };
+let light = false;
+function setPalette() {
+  light = document.documentElement.dataset.theme === "light";
+  Object.assign(C, light ? LIGHT : DARK);
+}
 const DISPLAY = '"Barlow Condensed", "Arial Narrow", sans-serif';
 const MONO = '"JetBrains Mono", monospace';
 const FLASH_MS = 150;
@@ -90,6 +105,11 @@ export class GameScreen {
     // Kept drawings go stale when a font arrives late or the browser drops canvas memory.
     document.fonts.addEventListener("loadingdone", () => this.redraw());
     canvas.addEventListener("contextrestored", () => this.redraw());
+    setPalette();
+    document.addEventListener("theme-change", () => {
+      setPalette();
+      this.redraw();
+    });
   }
 
   redraw() {
@@ -160,7 +180,7 @@ export class GameScreen {
     const out = [];
     const colors = this.app.skin.colors;
     if (ev.b2b_bonus) out.push([`B2B ×${ev.b2b}`, C.accent]);
-    let color = C.text;
+    let color = C.wellText;
     if (ev.spin !== "none") color = colors[ev.piece];
     else if (ev.lines >= 4) color = colors[1];
     if (ev.title) out.push([ev.title, color, true]);
@@ -333,6 +353,7 @@ export class GameScreen {
     return { cssW, cssH, cw, ch, ox, oy, cols, rows, portrait, tight, boards, buttons, k };
   }
 
+  /** Writes `s` at a column and row. Given `opts.chip`, it is set on a pill of that colour, in the ink that suits it. */
   text(col, row, s, color, opts = {}) {
     const { cw, ch, ox, oy } = this.L;
     const ctx = this.ctx;
@@ -340,17 +361,91 @@ export class GameScreen {
       ctx.fillStyle = opts.bg;
       ctx.fillRect(ox + col * cw, oy + row * ch, s.length * cw, ch);
     }
-    ctx.fillStyle = color;
     const size = (cw / 0.6) * (opts.scale || 1);
     ctx.font = opts.display ? `${opts.bold ? 700 : 600} ${size * 1.12}px ${DISPLAY}` : `${opts.bold ? 700 : 500} ${size}px ${MONO}`;
     ctx.letterSpacing = opts.display ? `${Math.round(size * 0.08)}px` : "0px";
     ctx.textBaseline = "middle";
     ctx.textAlign = opts.align || "left";
-    ctx.fillText(s, ox + col * cw, oy + row * ch + ch / 2, opts.fit ? opts.fit * cw : undefined);
+    let x = ox + col * cw;
+    const y = oy + row * ch + ch / 2;
+    const fit = opts.fit ? opts.fit * cw : undefined;
+    if (opts.chip) {
+      const w = Math.min(ctx.measureText(s).width, fit ?? Infinity);
+      const pad = size * 0.5;
+      const h = size * 1.35;
+      // The pill ends where the words would have, the words moved in from it.
+      if (opts.align === "right") x -= pad;
+      else if (opts.align !== "center") x += pad;
+      const left = opts.align === "right" ? x - w : opts.align === "center" ? x - w / 2 : x;
+      ctx.fillStyle = opts.chip;
+      this.pill(left - pad, y - h / 2, w + 2 * pad, h);
+      color = opts.chip === C.accent ? C.onAccent : C.ink;
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(s, x, y, fit);
+  }
+
+  /** In the light theme, a word in the accent is set on a chip of it: the accent alone does not show on paper. */
+  accentText(col, row, s, color, opts = {}) {
+    if (light && color === C.accent) opts = { ...opts, chip: color };
+    this.text(col, row, s, color, opts);
+  }
+
+  pill(x, y, w, h) {
+    this.ctx.beginPath();
+    this.ctx.roundRect(x, y, w, h, h / 2);
+    this.ctx.fill();
+  }
+
+  /** A black well for the light theme's boards: a rounded rectangle. */
+  well(x, y, w, h, r = this.L.cw * 0.9) {
+    const ctx = this.ctx;
+    ctx.fillStyle = C.field;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    ctx.fill();
+  }
+
+  /**
+   * The light theme's name for a well: a tab in the colour around the well, `behind`, cut into its top left corner and
+   * joined to its edges by two inverted curves.
+   */
+  notch(x, y, label, behind, unit = this.L.cw) {
+    const ctx = this.ctx;
+    const size = unit * 1.3;
+    ctx.font = `700 ${size}px ${DISPLAY}`;
+    ctx.letterSpacing = `${Math.round(size * 0.12)}px`;
+    const tw = ctx.measureText(label).width + unit * 2;
+    const th = unit * 1.75;
+    const r = th * 0.4;
+    ctx.fillStyle = behind;
+    ctx.beginPath();
+    // A pixel over the well's edges, so none of its rim shows past the tab.
+    ctx.roundRect(x - 1, y - 1, tw + 1, th + 1, [0, 0, r, 0]);
+    // The inverted curves: from the tab's right side along the well's top, and from its foot down the well's left.
+    for (const [cx, cy] of [[x + tw, y], [x, y + th]]) {
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + r, cy);
+      ctx.arc(cx + r, cy + r, r, -Math.PI / 2, Math.PI, true);
+      ctx.closePath();
+    }
+    // And over the rim of the well's left edge, beside the lower curve.
+    ctx.rect(x - 1, y + th - 1, 1.5, r + 1);
+    ctx.fill();
+    ctx.fillStyle = C.text;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillText(label, x + unit * 0.9, y + th / 2 + 1);
+  }
+
+  /** How far the light theme's well reaches past field `f` on every side. */
+  wellPad(f) {
+    return light ? f.cell * 0.25 : 0;
   }
 
   tag(x, y, label, bg, fg, align = "left", unit = this.L.cw) {
     if (bg === C.accent) fg = C.onAccent;
+    else if (bg === C.text) fg = C.onText;
     const ctx = this.ctx;
     const cw = unit;
     const ch = unit * 2;
@@ -361,12 +456,16 @@ export class GameScreen {
     const h = ch * 0.78;
     const left = align === "center" ? x - w / 2 : x;
     ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.moveTo(left, y - h / 2);
-    ctx.lineTo(left + w, y - h / 2);
-    ctx.lineTo(left + w - h * 0.35, y + h / 2);
-    ctx.lineTo(left, y + h / 2);
-    ctx.fill();
+    // A pill in the light theme, slanted at its end in the dark.
+    if (light) this.pill(left, y - h / 2, w, h);
+    else {
+      ctx.beginPath();
+      ctx.moveTo(left, y - h / 2);
+      ctx.lineTo(left + w, y - h / 2);
+      ctx.lineTo(left + w - h * 0.35, y + h / 2);
+      ctx.lineTo(left, y + h / 2);
+      ctx.fill();
+    }
     ctx.fillStyle = fg;
     ctx.textBaseline = "middle";
     ctx.textAlign = "left";
@@ -393,12 +492,31 @@ export class GameScreen {
     return [ox + col * cw + cw / 2, oy + row * ch + ch / 2, (w - 1) * cw, (h - 1) * ch];
   }
 
-  box(col, row, w, h, title) {
+  /** A box for hold or next; `side` is the side it is on of the board, -1 or 1, which the light theme keeps it clear of. */
+  box(col, row, w, h, title, side = 0) {
     const rect = this.boxRect(col, row, w, h);
+    const [l, r] = this.boxInset(side).map((v) => v * this.L.cw);
+    // In the light theme it reaches a little higher, for its tab to clear the first piece.
+    const up = light ? this.L.ch * 0.25 : 0;
+    this.titled([rect[0] + l, rect[1] - up, rect[2] - l - r, rect[3] + up], title, this.L.cw, !this.L.portrait);
+  }
+
+  /** How far, in columns, the light theme draws a box in from its left and right, to keep clear of the board's well. */
+  boxInset(side) {
+    return !light ? [0, 0] : side < 0 ? [0, 0.4] : side > 0 ? [0.6, 0] : [0, 0];
+  }
+
+  /** A box for hold or next at `rect`, in pixels, named `title`; `onPanel` when it sits on a player's panel. */
+  titled(rect, title, unit, onPanel) {
+    if (light) {
+      this.well(...rect, unit * 0.9);
+      this.notch(rect[0], rect[1], title, onPanel ? C.panel : C.bg, unit);
+      return;
+    }
     this.ctx.fillStyle = C.panel;
     this.ctx.fillRect(...rect);
     this.frame(...rect);
-    this.tag(rect[0] - 1, rect[1], title, C.text, C.ink);
+    this.tag(rect[0] - 1, rect[1], title, C.text, C.ink, "left", unit);
   }
 
   render(now) {
@@ -501,11 +619,12 @@ export class GameScreen {
         else this.holdBox(d.hold[0], 1, d.hold[1], d.s);
         if (this.L.portrait && !this.L.phone) queue();
         this.stack(d);
-        if (d.left) this.tag(d.field.x + d.field.cell * this.W + this.L.cw * 0.6, this.finishY(d), `${d.left}`, C.accent, C.ink);
+        if (d.left) this.tag(d.field.x + d.field.cell * this.W + this.wellPad(d.field) + this.L.cw * 0.6, this.finishY(d), `${d.left}`, C.accent, C.ink);
         if (!this.L.portrait) queue();
       });
       if (!d.lines) continue;
-      this.graphs(d.queue[0] + 1, d.next.length * 2 + 5, SIDE - 1.5, d.history, d.color, this.peaks);
+      // Each player's charts are in their own colour, but on paper the accent does not show: there they are in ink.
+      this.graphs(d.queue[0] + 1, d.next.length * 2 + 5, SIDE - 1.5, d.history, light ? C.text : d.color, this.peaks);
       this.statLabels(d.base, d.lines);
     }
     if (hud) this.overlay(0, 12, null);
@@ -529,11 +648,12 @@ export class GameScreen {
 
   holdBox(col, row, w, s) {
     if (!s.can_hold) return;
-    this.box(col, row, w, 4, "HOLD");
+    this.box(col, row, w, 4, "HOLD", -1);
     if (s.hold > 0) {
       const { cw, ch, ox, oy } = this.L;
       const size = ch * PIECE;
-      const x = ox + (col + 0.5) * cw + ((w - 1) * cw - 4 * size) / 2;
+      const [l, r] = this.boxInset(-1);
+      const x = ox + (col + 0.5 + (l - r) / 2) * cw + ((w - 1) * cw - 4 * size) / 2;
       const y = oy + (row + 0.5) * ch + (3 * ch - 2 * size) / 2;
       drawPiece(this.ctx, this.pieceCells[s.hold], s.hold, x, y, size, this.app.skin, s.hold_used, this.sprites.sheet(this.app.skin, size, this.dpr));
     }
@@ -542,10 +662,11 @@ export class GameScreen {
   nextBox(col, row, w, next) {
     if (!next.length) return row;
     const h = next.length * 2 + 2;
-    this.box(col, row, w, h, "NEXT");
+    this.box(col, row, w, h, "NEXT", 1);
     const { cw, ch, ox, oy } = this.L;
     const size = ch * PIECE;
-    const x = ox + (col + 0.5) * cw + ((w - 1) * cw - 4 * size) / 2;
+    const [l, r] = this.boxInset(1);
+    const x = ox + (col + 0.5 + (l - r) / 2) * cw + ((w - 1) * cw - 4 * size) / 2;
     const sheet = this.sprites.sheet(this.app.skin, size, this.dpr);
     next.forEach((k, i) => {
       drawPiece(this.ctx, this.pieceCells[k], k, x, oy + (row + 1 + i * 2) * ch + (2 * ch - 2 * size) / 2, size, this.app.skin, false, sheet);
@@ -564,12 +685,15 @@ export class GameScreen {
     const ctx = this.ctx;
     const w = this.W * f.cell;
     const h = f.h * f.cell;
-    const grid = this.grid.get(this.W, f.h, f.cell, this.dpr, C.field, C.faint, Math.max(1, Math.round(cw * 0.18)));
+    const pad = this.wellPad(f);
+    // On an upright phone the numbers and the name sit close under the board: there the well stops just short of them.
+    if (light) this.well(f.x - pad, f.y - pad, w + 2 * pad, h + pad + (this.L.phone ? 2 : pad));
+    const grid = this.grid.get(this.W, f.h, f.cell, this.dpr, C.field, C.dots, Math.max(1, Math.round(cw * 0.18)));
     ctx.drawImage(grid, f.x, f.y, w, h);
     const sheets = this.sheets(f);
     view.locked.forEach((c, i) => { if (c) this.cell(f, sheets, i, c); });
     if (this.L.phone) this.tag(f.x + w / 2, this.L.foot, String(title).toUpperCase(), color, C.ink, "center", 7.5 * this.L.k);
-    else this.tag(f.x + w / 2, f.y + h + ch * 0.62, String(title).toUpperCase(), color, C.ink, "center");
+    else this.tag(f.x + w / 2, f.y + h + pad + ch * (light ? 0.5 : 0.62), String(title).toUpperCase(), color, C.ink, "center");
   }
 
   /** Hold and next on an upright phone, in pixels rather than columns. */
@@ -577,12 +701,7 @@ export class GameScreen {
     const { hold, next: queue, across, piece, k } = this.L;
     const { skin } = this.app;
     const sheet = this.sprites.sheet(skin, piece, this.dpr);
-    const box = (rect, title) => {
-      this.ctx.fillStyle = C.panel;
-      this.ctx.fillRect(...rect);
-      this.frame(...rect);
-      this.tag(rect[0] - 1, rect[1], title, C.text, C.ink, "left", 6.4 * k);
-    };
+    const box = (rect, title) => this.titled(rect, title, 6.4 * k, false);
     const put = (kind, x, y, w, h, used) => drawPiece(this.ctx, this.pieceCells[kind], kind, x + (w - 4 * piece) / 2, y + (h - 2 * piece) / 2, piece, skin, used, sheet);
     const lip = 5 * k;
     if (s.can_hold) box(hold, "HOLD");
@@ -616,6 +735,8 @@ export class GameScreen {
       else this.cell(f, sheets, i, c);
     }
     this.flash(f, view.flashes, now);
+    // The light theme's well is its walls.
+    if (light) return;
     ctx.fillStyle = "#4a4d55";
     ctx.fillRect(f.x - 2, f.y, 2, h + 2);
     ctx.fillRect(f.x + w, f.y, 2, h + 2);
@@ -680,10 +801,12 @@ export class GameScreen {
     this.keep(key, from(area[0]), from(area[1]), size(area[2]), size(area[3]), [cw, f.x, f.y, this.dpr, this.app.skin, st.locked, label, dead], () => {
       this.ctx.fillStyle = C.bg;
       this.ctx.fillRect(area[0] - 2, area[1] - 2, area[2] + 4, area[3] + 4);
+      const pad = Math.max(2, cw * 0.6);
+      if (light) this.well(f.x - pad, f.y - pad, w + 2 * pad, h + 2 * pad, pad * 1.4);
       this.ctx.fillStyle = C.field;
       this.ctx.fillRect(f.x, f.y, w, h);
       st.locked.forEach((c, i) => { if (c && i >= this.above * this.W) this.cell(f, sheets, i, c); });
-      this.frame(f.x - 2, f.y - 2, w + 3, h + 3);
+      if (!light) this.frame(f.x - 2, f.y - 2, w + 3, h + 3);
       this.tag(f.x - 2, nameY, label, dead ? C.bad : C.accent, C.ink, "left", unit);
     });
     for (const i of st.live) {
@@ -733,7 +856,14 @@ export class GameScreen {
     const { cw, ch, ox, oy } = this.L;
     const x = ox + (base + 0.1) * cw;
     const y = oy + FRAME_TOP * ch;
-    this.frame(x, y, (PANEL - 0.2) * cw, FRAME_ROWS * ch);
+    const w = (PANEL - 0.2) * cw;
+    const h = FRAME_ROWS * ch;
+    if (!light) return this.frame(x, y, w, h);
+    // The light theme's bezel: paper, rounded, where the frame would be.
+    this.ctx.fillStyle = C.panel;
+    this.ctx.beginPath();
+    this.ctx.roundRect(x, y - ch * 0.15, w, h + ch * 0.15, cw * 1.8);
+    this.ctx.fill();
   }
 
   /** The highest row holding a locked block, ignoring the falling piece and its ghost. */
@@ -874,17 +1004,23 @@ export class GameScreen {
   overlay(col, row, lit) {
     const { cw, ch, ox, oy } = this.L;
     const ctx = this.ctx;
+    // In the light theme the keys are rounded, and narrower, to sit inside the panel and clear the board's well.
+    const [first, step, wide] = light ? [0.5, 2.75, 2.4] : [0, 3, 2.6];
     OVERLAY.forEach((line, r) => {
       line.forEach(([action, glyph], i) => {
         if (lit && !lit(action)) return;
-        const c = col + i * 3;
-        ctx.fillStyle = lit ? ACTION_COLORS[action] : C.panel;
-        ctx.fillRect(ox + c * cw, oy + (row + r) * ch + 1, cw * 2.6, ch - 2);
-        if (!lit) {
+        const c = col + first + i * step;
+        ctx.fillStyle = lit ? ACTION_COLORS[action] : C.key;
+        if (light) {
+          ctx.beginPath();
+          ctx.roundRect(ox + c * cw, oy + (row + r) * ch + 1, cw * wide, ch - 2, cw * 0.5);
+          ctx.fill();
+        } else ctx.fillRect(ox + c * cw, oy + (row + r) * ch + 1, cw * wide, ch - 2);
+        if (!lit && !light) {
           ctx.fillStyle = C.faint;
-          ctx.fillRect(ox + c * cw, oy + (row + r + 1) * ch - 3, cw * 2.6, 2);
+          ctx.fillRect(ox + c * cw, oy + (row + r + 1) * ch - 3, cw * wide, 2);
         }
-        this.text(c + 1.3, row + r, glyph, lit ? C.bg : C.dim, { bold: true, align: "center" });
+        this.text(c + wide / 2, row + r, glyph, lit ? C.ink : C.dim, { bold: true, align: "center" });
       });
     });
   }
@@ -948,7 +1084,7 @@ export class GameScreen {
 
   statValues(col, lines) {
     const r0 = Math.min(STATS_ROW, 24 - lines.length);
-    lines.forEach(([, v, color], i) => this.text(col + SIDE - 1, r0 + i, v, color, { align: "right", bold: true, scale: 0.78, fit: SIDE - 6.8 }));
+    lines.forEach(([, v, color], i) => this.accentText(col + SIDE - 1, r0 + i, v, color, { align: "right", bold: true, scale: 0.78, fit: SIDE - 6.8 }));
   }
 
   /** The PPS and APM scale every chart on screen shares, so players compare at a glance. */
@@ -1016,7 +1152,10 @@ export class GameScreen {
     ctx.fillRect(Math.round(lx) - 2, Math.round(ly) - 2, 4, 4);
   }
 
+  /** Writes `s` across the middle of board `f`, where text is in the board's own colours. */
   center(f, row, s, color, scale = 1, mono = false) {
+    if (color === C.text) color = C.wellText;
+    else if (color === C.dim) color = C.wellDim;
     this.text(f.col + f.w / 2, f.row + row, s, color, { align: "center", bold: true, scale, display: !mono, fit: (f.cell * this.W) / this.L.cw - 1 });
   }
 
@@ -1065,7 +1204,7 @@ export class GameScreen {
 
   /** What happens after a round. On a touch screen it is the only thing that says so, and has to be read over the stack. */
   next(f, row, text) {
-    if (this.app.touchOn) this.tag(f.x + (this.W * f.cell) / 2, f.y + (row + 0.5) * f.cell, text.toUpperCase(), C.text, C.ink, "center", Math.max(7, f.cell * 0.34));
+    if (this.app.touchOn) this.tag(f.x + (this.W * f.cell) / 2, f.y + (row + 0.5) * f.cell, text.toUpperCase(), C.wellText, C.ink, "center", Math.max(7, f.cell * 0.34));
     else this.center(f, row, text, C.dim);
   }
 
@@ -1086,7 +1225,7 @@ export class GameScreen {
     ctx.fillRect(barX, barY, Math.max(0, barR - barX), ch * 0.2);
     ctx.fillStyle = C.accent;
     ctx.fillRect(barX, barY, Math.max(0, barR - barX) * Math.min(1, info.position_ms / Math.max(1, info.duration_ms)), ch * 0.2);
-    this.text(cols - 1, y, speed, C.accent, { bold: true, align: "right" });
+    this.accentText(cols - 1, y, speed, C.accent, { bold: true, align: "right" });
     // With gestures they are told beside the practice button.
     if (this.app.gestures.on) return;
     const keys = this.app.touchOn ? "← → seek · ↓ pause · ↻ ↺ speed" : "Space pause · ← → 5 s · ↑ ↓ speed · R restart · Z practice · Esc exit";

@@ -1,32 +1,36 @@
 import { createSignal } from "solid-js";
 import { accent } from "./accent.js";
 
-// The menu's themes, all in the one accent (accent.js). Original is the base stylesheet itself (style.css); any
+// The menu's themes, all in the one accent (accent.js). Dark is the base stylesheet itself (style.css); any
 // other is a stylesheet laid over it, public/themes/<id>/theme.css. A theme repaints what it likes but places
 // nothing the menu's motion measures: where those parts stand is the base's, and a theme moves them only through
 // the variables the base places them with (scripts/check-themes.mjs holds them to it). When each part comes in
 // is the base's too (--at), so a theme only decides how.
 // Picked on the Skins page and kept in the settings; ?theme=<id> picks one for the visit. A theme picked once the
 // page is drawn wipes in over the old one along a slanted edge, the old held as a picture until the edge has passed.
-// In the order of a light/dark/system switch, which the button on the menu steps through: the one it starts in, the
-// light one, the dark one.
+// The choices, in the order of the light/dark/system switch the button on the menu steps through: the system's
+// (dark or light, as it prefers), the light one, the dark one.
 export const THEMES = [
-  ["original", "Original", "system"],
-  ["volt", "Volt", "sun"],
-  ["vector", "Vector", "moon"],
+  ["system", "System", "system"],
+  ["light", "Light", "sun"],
+  ["dark", "Dark", "moon"],
 ];
 
 const known = (id) => THEMES.some(([k]) => k === id);
 const entry = (id) => THEMES.find(([k]) => k === id) ?? THEMES[0];
 export const themeName = (id) => entry(id)[1];
 export const themeIcon = (id) => entry(id)[2];
-/** The theme after `id` on the button that steps through them. */
+/** The choice after `id` on the button that steps through them. */
 export const nextTheme = (id) => THEMES[(THEMES.indexOf(entry(id)) + 1) % THEMES.length][0];
+const prefersDark = matchMedia("(prefers-color-scheme: dark)");
+/** The theme drawn for choice `id`. */
+const resolve = (id) => (id === "system" ? (prefersDark.matches ? "dark" : "light") : id);
 let link = null;
 // Counts the picks, so a theme that finishes loading after a later pick is dropped.
 let picks = 0;
-// The theme last asked for, on the page or on its way: what the settings show.
+// The theme last asked for, on the page or on its way.
 let wanted = null;
+// The choice on show, which may be the system's.
 const [shown, setShown] = createSignal(THEMES[0][0]);
 export const themeNow = shown;
 
@@ -44,7 +48,7 @@ export function pickTheme(app, id) {
 
 // A theme's stylesheet, fetched but not yet in force (media print), so the switch to it can happen in one frame.
 function fetchTheme(id) {
-  if (id === "original") return Promise.resolve(null);
+  if (id === "dark") return Promise.resolve(null);
   const next = Object.assign(document.createElement("link"), { rel: "stylesheet", href: `themes/${id}/theme.css`, media: "print" });
   document.head.append(next);
   return new Promise((resolve) => {
@@ -53,12 +57,21 @@ function fetchTheme(id) {
   });
 }
 
-/** Puts theme `id` on the page: straight away before the page is drawn, and wiped in over the old one after. */
-export async function showTheme(id, wipe = true) {
-  if (!known(id)) id = "original";
+/** Puts choice `id` on the page: straight away before the page is drawn, and wiped in over the old one after. */
+export function showTheme(id, wipe = true) {
+  if (!known(id)) id = "system";
+  setShown(id);
+  return drawTheme(resolve(id), wipe);
+}
+
+// The system's choice follows it when it turns light or dark.
+prefersDark.addEventListener("change", () => {
+  if (shown() === "system") drawTheme(resolve("system"));
+});
+
+async function drawTheme(id, wipe = true) {
   if (id === wanted) return;
   wanted = id;
-  setShown(id);
   const pick = ++picks;
   const next = await fetchTheme(id);
   if (pick !== picks) {

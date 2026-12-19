@@ -12,7 +12,7 @@ const WORDS = {
   "handling/das": "delayed auto shift", "handling/arr": "auto repeat rate speed", "handling/sdf": "soft drop factor speed", "handling/order": "7-bag 14-bag random randomizer",
   "controls/touch": "gestures swipe drag tap flick on-screen buttons mobile phone", "controls/hud": "show pressed keys buttons overlay hud", "controls/reset": "default bindings keys",
   "sound/volume": "audio mute loud quiet", "sound/voice": "audio synth", "sound/pack": "audio files tetr.io", "sound/import": "audio files import tetr.io",
-  "skins/theme": "look style design appearance menu original vector volt", "skins/accent": "colour color highlight tint yellow custom", "skins/shake": "screen effects motion", "skins/effects": "particles pixel bursts", "skins/scuffed": "low quality lq crunchy deep fried jpeg bitrate compressed explosions", "skins/import": "image file tetr.io jstris",
+  "skins/theme": "look style design appearance menu system dark light mode", "skins/accent": "colour color highlight tint yellow custom", "skins/shake": "screen effects motion", "skins/effects": "particles pixel bursts", "skins/scuffed": "low quality lq crunchy deep fried jpeg bitrate compressed explosions", "skins/import": "image file tetr.io jstris",
   "coldclear/pace": "turn-based real-time", "coldclear/speed": "pps pieces per second", "coldclear/think": "pause delay before move", "coldclear/reset": "default weights",
 };
 

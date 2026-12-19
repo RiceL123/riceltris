@@ -970,13 +970,13 @@ table.t td.n.zero { color: var(--hair); }
   & .cable { --at: calc(0.9s + var(--i) * 0.05s); }
 }
 
-/* Original's own intro. The frame draws as a line in the accent through its middle and opens from it; every item
+/* Dark's own intro. The frame draws as a line in the accent through its middle and opens from it; every item
    then has its outline drawn round it by one line, flickering, white hot cooling to the accent, fills in its own colour and
    lights what is on it. An outline is the item's own shape cut down to a ring (--o-ring), shown by a mask that sweeps
    round from its top left corner (--o-p, 0 to 1); filled (--o-full) is the same shape with the ring's hole folded into
    one point, so the one can flicker into the other. */
 @property --o-p { syntax: "<number>"; inherits: false; initial-value: 1; }
-:root[data-theme=original] .console.fitted[data-intro]:not(.scene) {
+:root[data-theme=dark] .console.fitted[data-intro]:not(.scene) {
   & :is(.frame, .card, .tile, .cables, .under, .pills, .notice, .badge) { animation: none; }
 
   & .frame::before { animation: o-line 0.24s 0.06s cubic-bezier(0.3, 0, 0.8, 0.8) backwards, o-open 0.44s 0.34s cubic-bezier(0.6, 0, 0.1, 1) backwards; }
