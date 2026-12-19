@@ -333,12 +333,30 @@ static func chip(text: String, key: String, on_press: Callable, lit := false) ->
 	for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
 		b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	var label := text.to_upper()
-	var w := 10 + Style.text_width(label, 13, Style.DISPLAY, 600, 0.1) + (8 + Style.text_width(key.to_upper(), 10, Style.MONO, 600) + 8 if key != "" else 0.0) + 8
-	b.custom_minimum_size = Vector2(w, 27)
+	# In the light theme a chip is a paper pill, its words as written and its key on a black cap: `fit` sizes it to
+	# whichever, again when the theme changes.
+	var fit := func() -> void:
+		var w := 10 + Style.text_width(label, 13, Style.DISPLAY, 600, 0.1) + (8 + Style.text_width(key.to_upper(), 10, Style.MONO, 600) + 8 if key != "" else 0.0) + 8
+		if Style.light:
+			w = 14 + Style.text_width(text, 13, Style.SANS, 600) + (6 + Style.text_width(key, 10, Style.MONO, 600) + 14 + 7 if key != "" else 14.0)
+		b.custom_minimum_size = Vector2(w, 27)
+	fit.call()
+	b.set_meta("fit", fit)
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	b.draw.connect(func() -> void:
 		var hot := lit or b.is_hovered() or b.has_focus()
 		var r := Rect2(Vector2.ZERO, b.size)
+		if Style.light:
+			Style.rounded(b, r, Style.YELLOW if hot else Style.panel(), r.size.y / 2.0)
+			Style.text(b, Vector2(14, b.size.y / 2.0 + Style.baseline(13, Style.SANS, 600)), text, 13, Style.INK if hot else Color.BLACK,
+				Style.SANS, 600)
+			if key != "":
+				var cw := Style.text_width(key, 10, Style.MONO, 600) + 14
+				var cr := Rect2(b.size.x - 7 - cw, 5, cw, b.size.y - 10)
+				Style.rounded(b, cr, Color.BLACK, cr.size.y / 2.0)
+				Style.text(b, Vector2(cr.position.x, b.size.y / 2.0 + Style.baseline(10, Style.MONO, 600)), key, 10,
+					Style.YELLOW if hot else Color.WHITE, Style.MONO, 600, 0.0, HORIZONTAL_ALIGNMENT_CENTER, cw)
+			return
 		b.draw_rect(r, Style.YELLOW if hot else Style.PANEL)
 		b.draw_rect(Rect2(0.5, 0.5, r.size.x - 1, r.size.y - 1), Style.YELLOW if hot else Color("2c2f35"), false, 1.0)
 		var y := b.size.y / 2.0 + Style.baseline(13, Style.DISPLAY, 600)

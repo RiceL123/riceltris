@@ -1,5 +1,8 @@
 extends Node2D
 
+## Emitted when Style.light changes, for everything drawn in the theme to be drawn again.
+signal theme_changed
+
 const GHOST := 0x40
 const SDF_INSTANT := 10000
 const LEGACY_SDF_INSTANT := 41.0
@@ -31,6 +34,13 @@ const REPLAY_ROWS := 2
 ## A player's frame: how far down the grid it starts, and its height. See _panel_frame.
 const FRAME_TOP := 0.74
 const FRAME_ROWS := 22.65
+## The light theme's panels, in columns: the bezel's corners, how far in from its edges the wells in its corners stand
+## (and the wells from each other), and so the wells' own corners, which keep the curve of the bezel's around them. Its
+## boxes reach this many rows higher than the dark theme's, for the tab with their name to clear the first piece.
+const BEZEL_R := 1.8
+const BEZEL_PAD := 0.6
+const WELL_R := BEZEL_R - BEZEL_PAD
+const BOX_LIFT := 0.35
 ## Least room over and under the frames: in pixels for the buttons along the edges of the window, and in rows for
 ## a piece entering over the frame and the score of a LAN match under it.
 const EDGE := 46.0
@@ -209,7 +219,7 @@ class Seat:
 
 
 func _ready() -> void:
-	RenderingServer.set_default_clear_color(Style.BG)
+	RenderingServer.set_default_clear_color(Style.bg())
 	Engine.max_fps = MAX_FPS
 	OS.low_processor_usage_mode = true
 	OS.low_processor_usage_mode_sleep_usec = 1000
@@ -240,6 +250,7 @@ func _ready() -> void:
 	add_child(pages)
 	_build_hud()
 	get_viewport().size_changed.connect(_place_chips)
+	theme_changed.connect(_restyle_game)
 	if RiceltrisGame.bot_external() and OS.has_feature("web"):
 		worker_callback = JavaScriptBridge.create_callback(_on_worker_message)
 		worker_error_callback = JavaScriptBridge.create_callback(_on_worker_error)
@@ -332,6 +343,24 @@ func _place_chips() -> void:
 	var vw := _vod.get_combined_minimum_size()
 	_vod.size = vw
 	_vod.position = Vector2(_stage().x - 12 - vw.x, vp.y - 10 - vw.y)
+
+
+## Draws the game again in the theme now chosen: the kept drawings of the table and the chips over it.
+func _restyle_game() -> void:
+	RenderingServer.set_default_clear_color(Style.bg())
+	var todo: Array[Node] = [_table]
+	while not todo.is_empty():
+		var n: Node = todo.pop_back()
+		if n is CanvasItem:
+			(n as CanvasItem).queue_redraw()
+		todo.append_array(n.get_children())
+	for row: Control in [_chips, _finish, _vod]:
+		for b in row.get_children():
+			if b.has_meta("fit"):
+				(b.get_meta("fit") as Callable).call()
+			(b as CanvasItem).queue_redraw()
+	_place_chips.call_deferred()
+	queue_redraw()
 
 
 func can_watch_last() -> bool:
@@ -1352,14 +1381,20 @@ func _place_brush() -> void:
 
 
 func draw_brushes(ci: CanvasItem, panel: Rect2, rects: Array, picked: int, _of: Array) -> void:
-	ci.draw_rect(panel, Color("121316"))
-	ci.draw_rect(panel.grow(-0.5), Color("2c2f35"), false, 1.0)
-	Style.text(ci, Vector2(panel.position.x, panel.position.y + 17), "PAINT", 11, Style.DIM, Style.DISPLAY, 700, 0.14,
+	# On paper in the light theme, rounded, the brush picked on black.
+	if Style.light:
+		Style.paper_rect(ci, panel, 16.0)
+	else:
+		ci.draw_rect(panel, Color("121316"))
+		ci.draw_rect(panel.grow(-0.5), Color("2c2f35"), false, 1.0)
+	Style.text(ci, Vector2(panel.position.x, panel.position.y + 17), "PAINT", 11, Style.dim(), Style.DISPLAY, 700, 0.14,
 		HORIZONTAL_ALIGNMENT_CENTER, panel.size.x)
 	for b: Array in rects:
 		var k: int = b[0]
 		var r: Rect2 = b[1]
-		if k == picked:
+		if k == picked and Style.light:
+			Style.rounded(ci, r, Color.BLACK, 8.0)
+		elif k == picked:
 			ci.draw_rect(r, Color("24262b"))
 			ci.draw_rect(r.grow(-0.5), Style.YELLOW, false, 1.0)
 		var inner := r.grow(-r.size.x * 0.12)
@@ -1604,7 +1639,7 @@ func _callout_for(ev: Dictionary) -> Array:
 	var out := []
 	if ev.b2b_bonus:
 		out.append(["B2B ×%d" % ev.b2b, Style.YELLOW])
-	var color := Style.TEXT
+	var color := Style.well_text()
 	if ev.spin != "none":
 		color = skin_colors[ev.piece]
 	elif ev.lines >= 4:
@@ -1612,7 +1647,7 @@ func _callout_for(ev: Dictionary) -> Array:
 	if ev.title != "":
 		out.push_front([str(ev.title).to_upper(), color])
 	if ev.combo >= 1:
-		out.append(["%d COMBO" % ev.combo, Style.ORANGE])
+		out.append(["%d COMBO" % ev.combo, Style.orange()])
 	if ev.all_clear:
 		out.append(["ALL CLEAR", Style.PURPLE])
 	if ev.get("bombs", 0) > 0:
@@ -1664,12 +1699,25 @@ func _skin() -> Array:
 	return [skin_tex, skin_src, skin_style, skin_colors]
 
 
-func _box(ci: CanvasItem, col: float, row: float, w: float, h: float, title: String, left := -1.0, right := -1.0) -> Rect2:
+## A box for hold or next, from `left` or to `right` when given, the side it has on the board. The light theme draws it
+## as a well, kept clear of the board's own well and reaching a little higher for its tab to clear the first piece,
+## its tab cut out of the panel when it sits on one, `panelled`.
+func _box(ci: CanvasItem, col: float, row: float, w: float, h: float, title: String, left := -1.0, right := -1.0,
+		panelled := true) -> Rect2:
 	var r := Rect2(_gx(col + 0.5), _gy(row + 0.5), (w - 1) * _u, (h - 1) * _c)
 	if left >= 0.0:
 		r = Rect2(left, r.position.y, r.end.x - left, r.size.y)
 	if right >= 0.0:
 		r.size.x = right - r.position.x
+	if Style.light:
+		# The panel's edge, the box and the board's well all stand BEZEL_PAD apart.
+		var clear := 2.0 - _well_pad() - BEZEL_PAD * _u
+		r = r.grow_individual(clear if left >= 0.0 else -0.2 * _u, 0.0, clear if right >= 0.0 else -0.2 * _u, 0.0)
+		var up := _c * BOX_LIFT
+		var well := r.grow_individual(0.0, up, 0.0, 0.0)
+		Style.well(ci, well, _u * WELL_R)
+		Style.notch(ci, well, title, panelled, _u)
+		return r
 	ci.draw_rect(r, Style.PANEL)
 	Style.frame(ci, r, maxf(5.0, _u * 1.1))
 	var size := int(_u / 0.6 * 0.95 * 1.12)
@@ -1681,15 +1729,17 @@ func _piece_at(ci: CanvasItem, kind: int, origin: Vector2, size: float, dim := f
 	Blocks.piece(ci, kind, origin, size, skin_style, skin_colors, dim, skin_tex, skin_src)
 
 
-func _hold_box(ci: CanvasItem, col: float, row: float, w: float, kind: int, used: bool, right: float, _of: Array) -> void:
-	var r := _box(ci, col, row, w, 4, "HOLD", -1.0, right)
+func _hold_box(ci: CanvasItem, col: float, row: float, w: float, kind: int, used: bool, right: float, panelled: bool,
+		_of: Array) -> void:
+	var r := _box(ci, col, row, w, 4, "HOLD", -1.0, right, panelled)
 	if kind > 0:
 		var size := _c * PIECE
 		_piece_at(ci, kind, r.position + (r.size - Vector2(4 * size, 2 * size)) / 2.0, size, used)
 
 
-func _next_box(ci: CanvasItem, col: float, row: float, w: float, next: PackedByteArray, left: float, _of: Array) -> void:
-	var r := _box(ci, col, row, w, next.size() * 2 + 2, "NEXT", left)
+func _next_box(ci: CanvasItem, col: float, row: float, w: float, next: PackedByteArray, left: float, panelled: bool,
+		_of: Array) -> void:
+	var r := _box(ci, col, row, w, next.size() * 2 + 2, "NEXT", left, -1.0, panelled)
 	var size := _c * PIECE
 	var x := r.position.x + (r.size.x - 4 * size) / 2.0
 	for i in next.size():
@@ -1724,11 +1774,16 @@ func _draw_board(ci: CanvasItem, f: Dictionary, bytes: PackedByteArray, fl: Arra
 	var fy: float = f.y
 	var y0 := fy - above * cell
 	var fh: float = f.h * cell
-	ci.draw_rect(Rect2(x0, fy, w * cell, fh), Style.FIELD)
+	var pad := _well_pad()
+	if Style.light:
+		# On a player's panel the well's top lines up with those of hold and next, and holds the rows a piece enters by.
+		var top: float = _gy(1.5 - BOX_LIFT) if f.get("panelled", false) else fy - pad
+		Style.well(ci, Rect2(x0 - pad, top, w * cell + 2.0 * pad, fy + fh + pad - top), _u * WELL_R)
+	ci.draw_rect(Rect2(x0, fy, w * cell, fh), Style.field())
 	var dot := maxf(1.0, roundf(_u * 0.18))
 	for i in range(above * w, bytes.size()):
 		if bytes[i] == 0:
-			ci.draw_rect(Rect2(x0 + (i % w) * cell + cell / 2 - dot / 2, y0 + (i / w) * cell + cell / 2 - dot / 2, dot, dot), Style.FAINT)
+			ci.draw_rect(Rect2(x0 + (i % w) * cell + cell / 2 - dot / 2, y0 + (i / w) * cell + cell / 2 - dot / 2, dot, dot), Style.dots())
 	for i in bytes.size():
 		var c := bytes[i]
 		if c == RiceltrisGame.CELL_BOMB:
@@ -1742,16 +1797,23 @@ func _draw_board(ci: CanvasItem, f: Dictionary, bytes: PackedByteArray, fl: Arra
 			var k: float = 1.0 - t / FLASH_TIME
 			for r: int in flash[0]:
 				ci.draw_rect(Rect2(x0, y0 + r * cell, w * cell, cell), Color(1, 1, 1, k * k))
-	ci.draw_rect(Rect2(x0 - 2, fy, 2, fh + 2), Color("4a4d55"))
-	ci.draw_rect(Rect2(x0 + w * cell, fy, 2, fh + 2), Color("4a4d55"))
-	ci.draw_rect(Rect2(x0 - 2, fy + fh, w * cell + 4, 3), Style.YELLOW if opponent else Style.TEXT)
-	ci.draw_rect(Rect2(x0 - 2, fy - 1, _u, 1), Style.TICK)
-	ci.draw_rect(Rect2(x0 + w * cell + 2 - _u, fy - 1, _u, 1), Style.TICK)
+	# The light theme's well is its walls.
+	if not Style.light:
+		ci.draw_rect(Rect2(x0 - 2, fy, 2, fh + 2), Color("4a4d55"))
+		ci.draw_rect(Rect2(x0 + w * cell, fy, 2, fh + 2), Color("4a4d55"))
+		ci.draw_rect(Rect2(x0 - 2, fy + fh, w * cell + 4, 3), Style.YELLOW if opponent else Style.TEXT)
+		ci.draw_rect(Rect2(x0 - 2, fy - 1, _u, 1), Style.TICK)
+		ci.draw_rect(Rect2(x0 + w * cell + 2 - _u, fy - 1, _u, 1), Style.TICK)
 	var size := int(_u / 0.6 * 0.95 * 1.12)
-	Style.tag(ci, x0 + w * cell / 2.0, fy + fh + _c * 0.62, label.to_upper(), size, Style.YELLOW if opponent else Style.TEXT,
-		Style.INK, true, Color(0, 0, 0, 0), _c * 0.78)
+	Style.tag(ci, x0 + w * cell / 2.0, fy + fh + pad + _c * (0.5 if Style.light else 0.62), label.to_upper(), size,
+		Style.YELLOW if opponent else Style.fg(), Style.INK if opponent else Style.on_fg(), true, Color(0, 0, 0, 0), _c * 0.78)
 	_meter(ci, x0, pending, fy, fh, bot_meter_hold if opponent else meter_hold)
 	_board_marks(ci, f, left, danger, now_ms)
+
+
+## How far the light theme's well reaches past a board on every side.
+func _well_pad() -> float:
+	return _c * 0.25 if Style.light else 0.0
 
 
 func _board_marks(ci: CanvasItem, f: Dictionary, left: int, danger: bool, now_ms: float) -> void:
@@ -1763,7 +1825,7 @@ func _board_marks(ci: CanvasItem, f: Dictionary, left: int, danger: bool, now_ms
 		while x < w:
 			ci.draw_rect(Rect2(f.x + x, y - 1, f.cell / 4.0, 2), Style.YELLOW)
 			x += f.cell / 2.0
-		Style.tag(ci, f.x + w + _u * 0.6, y, str(left), int(_u / 0.6 * 0.95 * 1.12), Style.YELLOW, Style.INK, false,
+		Style.tag(ci, f.x + w + _well_pad() + _u * 0.6, y, str(left), int(_u / 0.6 * 0.95 * 1.12), Style.YELLOW, Style.INK, false,
 			Color(0, 0, 0, 0), _c * 0.78)
 	if danger:
 		var k := 0.5 + 0.5 * sin(now_ms / 110.0)
@@ -1914,24 +1976,36 @@ func _lit_keys(replayed: Variant) -> Array:
 
 func _draw_keys(ci: CanvasItem, col: float, row: float, lit_keys: Array, _at: Array) -> void:
 	var n := 0
+	# In the light theme the keys are rounded, and as wide all together as the hold box over them.
+	var first := _gx(col)
+	var step := _u * 3.0
+	var wide := _u * 2.6
+	if Style.light:
+		first = _gx(col + BEZEL_PAD + 0.1)
+		wide = (_gx(col + BOARD_COL + 1) - _well_pad() - BEZEL_PAD * _u - first - 0.6 * _u) / 4.0
+		step = wide + 0.2 * _u
 	for r in OVERLAY_LAYOUT.size():
 		for i in OVERLAY_LAYOUT[r].size():
 			var action: String = OVERLAY_LAYOUT[r][i]
 			var lit: bool = lit_keys[n]
 			n += 1
-			var rect := Rect2(_gx(col + i * 3), _gy(row + r) + 1, _u * 2.6, _c - 2)
-			ci.draw_rect(rect, InputDiagram.ACTION_COLORS[action] if lit else Style.PANEL)
-			if not lit:
-				ci.draw_rect(Rect2(rect.position.x, rect.end.y - 2, rect.size.x, 2), Style.FAINT)
+			var rect := Rect2(first + i * step, _gy(row + r) + 1, wide, _c - 2)
+			if Style.light:
+				Style.rounded(ci, rect, InputDiagram.ACTION_COLORS[action] if lit else Style.key(), _u * 0.5)
+			else:
+				ci.draw_rect(rect, InputDiagram.ACTION_COLORS[action] if lit else Style.PANEL)
+				if not lit:
+					ci.draw_rect(Rect2(rect.position.x, rect.end.y - 2, rect.size.x, 2), Style.FAINT)
 			var g := minf(rect.size.x, rect.size.y) * 0.9
-			Icons.action(ci, action, Rect2(rect.get_center() - Vector2(g, g) / 2.0, Vector2(g, g)), Style.BG if lit else Style.DIM)
+			Icons.action(ci, action, Rect2(rect.get_center() - Vector2(g, g) / 2.0, Vector2(g, g)),
+				(Style.ink() if Style.light else Style.BG) if lit else Style.dim())
 
 
 func _chains(lines: Array, s: Dictionary) -> Array:
 	if s.get("b2b", 0) >= 1:
 		lines.append(["B2B", "×%d" % s.b2b, Style.YELLOW])
 	if s.get("combo", 0) >= 1:
-		lines.append(["COMBO", str(s.combo), Style.ORANGE])
+		lines.append(["COMBO", str(s.combo), Style.orange()])
 	return lines
 
 
@@ -1939,31 +2013,31 @@ func _my_lines(s: Dictionary) -> Array:
 	var lines := []
 	if s.blitz:
 		lines.append(["SCORE", str(s.score), Style.YELLOW])
-		lines.append(["LEVEL", str(s.level), Style.TEXT])
-		lines.append(["LEFT", _fmt_time(s.goal * 1000 - s.time_ms), Style.TEXT])
-		lines.append(["LINES", str(s.lines), Style.TEXT])
+		lines.append(["LEVEL", str(s.level), Style.fg()])
+		lines.append(["LEFT", _fmt_time(s.goal * 1000 - s.time_ms), Style.fg()])
+		lines.append(["LINES", str(s.lines), Style.fg()])
 	else:
 		if s.goal > 0:
-			lines.append(["GARBAGE" if s.cheese else "LINES", "%d/%d" % [s.progress, s.goal], Style.TEXT])
+			lines.append(["GARBAGE" if s.cheese else "LINES", "%d/%d" % [s.progress, s.goal], Style.fg()])
 		else:
-			lines.append(["LINES", str(s.lines), Style.TEXT])
-		lines.append(["TIME", _fmt_time(s.time_ms), Style.TEXT])
-		lines.append(["BLOCKS" if s.cheese else "PIECES", str(s.pieces), Style.YELLOW if s.cheese else Style.TEXT])
-	lines.append(["PPS", "%.2f" % s.pps, Style.TEXT])
-	lines.append(["APM", "%.1f" % s.apm, Style.TEXT])
+			lines.append(["LINES", str(s.lines), Style.fg()])
+		lines.append(["TIME", _fmt_time(s.time_ms), Style.fg()])
+		lines.append(["BLOCKS" if s.cheese else "PIECES", str(s.pieces), Style.YELLOW if s.cheese else Style.fg()])
+	lines.append(["PPS", "%.2f" % s.pps, Style.fg()])
+	lines.append(["APM", "%.1f" % s.apm, Style.fg()])
 	if not s.blitz:
-		lines.append(["KPP", "%.2f" % s.kpp, Style.TEXT])
-	lines.append(["FINESSE", str(s.finesse), Style.BAD if s.finesse > 0 else Style.TEXT])
+		lines.append(["KPP", "%.2f" % s.kpp, Style.fg()])
+	lines.append(["FINESSE", str(s.finesse), Style.BAD if s.finesse > 0 else Style.fg()])
 	return _chains(lines, s)
 
 
 func _opp_lines(s: Dictionary) -> Array:
-	var lines := [["LINES", str(s.lines), Style.TEXT], ["ATTACK", str(s.attack), Style.TEXT], ["PPS", "%.2f" % s.pps, Style.TEXT],
-		["APM", "%.1f" % s.apm, Style.TEXT]]
+	var lines := [["LINES", str(s.lines), Style.fg()], ["ATTACK", str(s.attack), Style.fg()], ["PPS", "%.2f" % s.pps, Style.fg()],
+		["APM", "%.1f" % s.apm, Style.fg()]]
 	if not s.replay and not s.get("online", false):
 		var n: int = s.nodes
-		lines.append(["SEARCH", ("%.1fM" % (n / 1e6)) if n >= 1000000 else ("%dk" % (n / 1000)), Style.TEXT])
-		lines.append(["PACE", "turns" if s.turn_based else "%.1f/s" % s.bot_pps, Style.TEXT])
+		lines.append(["SEARCH", ("%.1fM" % (n / 1e6)) if n >= 1000000 else ("%dk" % (n / 1000)), Style.fg()])
+		lines.append(["PACE", "turns" if s.turn_based else "%.1f/s" % s.bot_pps, Style.fg()])
 	return _chains(lines, s)
 
 
@@ -1983,9 +2057,17 @@ func _draw_stat(ci: CanvasItem, left: float, right: float, cy: float, pad: float
 	var vw := Style.text_width(line[1], vs, Style.MONO, 700)
 	if vw > room:
 		vs = maxi(4, int(vs * room / vw))
-	Style.text(ci, Vector2(left, cy + Style.baseline(label_size, Style.DISPLAY, 600)), line[0], label_size, Style.DIM,
+	Style.text(ci, Vector2(left, cy + Style.baseline(label_size, Style.DISPLAY, 600)), line[0], label_size, Style.dim(),
 		Style.DISPLAY, 600, 0.08)
-	Style.text(ci, Vector2(right - 200.0, cy + Style.baseline(vs, Style.MONO, 700)), line[1], vs, line[2],
+	var color: Color = line[2]
+	# In the light theme a number in the accent is set on a chip of it: the accent alone does not show on paper.
+	if Style.light and color == Style.YELLOW:
+		var chip := minf(vw, room)
+		var cp := vs * 0.5
+		Style.rounded(ci, Rect2(right - chip - 2.0 * cp, cy - vs * 0.675, chip + 2.0 * cp, vs * 1.35), color, vs * 0.675)
+		right -= cp
+		color = Style.INK
+	Style.text(ci, Vector2(right - 200.0, cy + Style.baseline(vs, Style.MONO, 700)), line[1], vs, color,
 		Style.MONO, 700, 0.0, HORIZONTAL_ALIGNMENT_RIGHT, 200.0)
 
 
@@ -2007,13 +2089,13 @@ func _graphs(ci: CanvasItem, x: float, w: float, row: float, hist: PackedFloat32
 		var idx: int = g[0]
 		var cur := hist[hist.size() - 3 + idx] if n > 0 else 0.0
 		var r: float = row + g[2]
-		Style.text(ci, Vector2(x, _gy(r) + _c / 2.0 + Style.baseline(size, Style.DISPLAY, 600)), g[1] % cur, size, Style.DIM,
+		Style.text(ci, Vector2(x, _gy(r) + _c / 2.0 + Style.baseline(size, Style.DISPLAY, 600)), g[1] % cur, size, Style.dim(),
 			Style.DISPLAY, 600, 0.08)
 		var box := Rect2(x, _gy(r) + _c * 0.95, w, _c * 1.3).abs()
 		box = Rect2(box.position.round(), box.size.round())
 		for k in 4:
 			var gy := box.position.y + roundf(box.size.y * k / 3.0)
-			ci.draw_rect(Rect2(box.position.x, gy, box.size.x, 1), Style.FAINT if k < 3 else Style.LINE)
+			ci.draw_rect(Rect2(box.position.x, gy, box.size.x, 1), Style.faint() if k < 3 else Style.line())
 		if n < 2:
 			continue
 		var top: float = peaks[idx - 1]
@@ -2044,21 +2126,23 @@ func _player(base: float, s: Dictionary, bytes: PackedByteArray, fl: Array, co: 
 	seat.panel.put(_panel_frame, [hold.position.x, next_right, RiceltrisGame.BOARD_HEIGHT, _spot()])
 	seat.shaken.position = shake
 	if s.get("can_hold", true):
-		seat.hold.put(_hold_box, [base, 1.0, SIDE, int(s.hold), s.hold_used, x0 - 2.0, _spot() + _skin()])
+		seat.hold.put(_hold_box, [base, 1.0, SIDE, int(s.hold), s.hold_used, x0 - 2.0, true, _spot() + _skin()])
 	var field := _field_at(base + BOARD_COL, 0)
+	field.panelled = true
 	_put_board(seat.board, field, bytes, fl, s, label, opponent)
 	_fx[who].place(field, shake)
 	var next: PackedByteArray = s.next
 	if opponent:
 		next = next.slice(0, 5)
 	if not next.is_empty():
-		seat.next.put(_next_box, [base + NEXT_COL, 1.0, SIDE, next, next_left, _spot() + _skin()])
+		seat.next.put(_next_box, [base + NEXT_COL, 1.0, SIDE, next, next_left, true, _spot() + _skin()])
 	var bottom := next.size() * 2 + 3
 	_callout(field, co, co_at, bot_callout_row if opponent else callout_row,
 		bot_callout_under if opponent else callout_under, bot_callout_col if opponent else callout_col, shake)
 	var pad := maxf(3.0, roundf(_u * 0.6))
+	# Each player's charts are in their own colour, but on paper the accent does not show: there they are in ink.
 	seat.graphs.put(_graphs, [next_left + pad, next_right - next_left - 2.0 * pad, bottom + 2.0, hist, _peaks,
-		Style.YELLOW if opponent else Style.TEXT, _spot()])
+		Style.YELLOW if opponent and not Style.light else Style.fg(), _spot()])
 	_put_stats(seat, hold, _opp_lines(s) if opponent else _my_lines(s))
 	return field
 
@@ -2069,6 +2153,12 @@ func _panel_frame(ci: CanvasItem, left: float, right: float, board_rows: int, _a
 	var side := roundf(_u * 0.5)
 	var top := _gy(1.5) - _c * 0.39 - pad
 	var bottom := _gy(board_rows) + _c * 1.01 + pad
+	if Style.light:
+		# The light theme's bezel: paper, rounded, where the frame would be. Its wells for hold and next stand in its top
+		# corners the same distance from its top as from its sides.
+		top = _gy(1.5 - BOX_LIFT) - BEZEL_PAD * _u
+		Style.paper_rect(ci, Rect2(left - side + 0.1 * _u, top, right - left + 2.0 * side - 0.2 * _u, bottom - top), _u * BEZEL_R)
+		return
 	Style.frame(ci, Rect2(left - side, top, right - left + 2.0 * side, bottom - top), maxf(5.0, _u * 1.1))
 
 
@@ -2083,7 +2173,12 @@ func _banner(ci: CanvasItem, f: Dictionary, row: float, label: String, bg: Color
 	_t(ci, f.col + f.w / 2.0, f.row + row - 0.5, label, Style.INK, true, true, 1.9, HORIZONTAL_ALIGNMENT_CENTER)
 
 
+## Writes `s` across the middle of board `f`, where text is in the board's own colours.
 func _center(ci: CanvasItem, f: Dictionary, row: float, s: String, color: Color, scale := 1.0, mono := false) -> void:
+	if color == Style.TEXT:
+		color = Style.well_text()
+	elif color == Style.DIM:
+		color = Style.well_dim()
 	var size := int(_u / 0.6 * scale * (1.0 if mono else 1.12))
 	var room: float = f.cell * RiceltrisGame.BOARD_WIDTH - 2.0 * _u
 	var tw := Style.text_width(s, size, Style.MONO if mono else Style.DISPLAY, 700, 0.0 if mono else 0.08)
@@ -2156,16 +2251,23 @@ func _draw_replay_bar(ci: CanvasItem, cols: float) -> void:
 	var times := "%s / %s" % [_fmt_time(info.position_ms), _fmt_time(info.duration_ms)]
 	var speed := "%s×" % str(info.speed)
 	var left := 2.0 + tag_w / _u
-	_t(ci, left, y, times, Style.TEXT)
+	_t(ci, left, y, times, Style.fg())
 	var bar_x := _gx(left + times.length() + 2)
 	var bar_r := _gx(cols - speed.length() - 2)
 	var bar_y := _gy(y) + _c * 0.4
 	var span := maxf(0.0, bar_r - bar_x)
-	ci.draw_rect(Rect2(bar_x, bar_y, span, _c * 0.2), Style.PANEL)
+	ci.draw_rect(Rect2(bar_x, bar_y, span, _c * 0.2), Style.panel())
 	ci.draw_rect(Rect2(bar_x, bar_y, span * minf(1.0, info.position_ms / maxf(1.0, info.duration_ms)), _c * 0.2), Style.YELLOW)
-	_t(ci, cols - 1, y, speed, Style.YELLOW, false, true, 1.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	if Style.light:
+		# On paper the accent does not show: the speed is set on a chip of it.
+		var vs := int(_u / 0.6)
+		var sw := Style.text_width(speed, vs, Style.MONO, 700)
+		Style.rounded(ci, Rect2(_gx(cols - 1) - sw - vs, _gy(y) + _c / 2.0 - vs * 0.675, sw + vs, vs * 1.35), Style.YELLOW, vs * 0.675)
+		_t(ci, cols - 1 - vs * 0.5 / _u, y, speed, Style.INK, false, true, 1.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	else:
+		_t(ci, cols - 1, y, speed, Style.YELLOW, false, true, 1.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	var keys := "← → SEEK · DROP PAUSE · CW / CCW SPEED" if touch_on else "SPACE PAUSE · ← → 5 S · ↑ ↓ SPEED · R RESTART · Z PRACTICE · ESC EXIT"
-	_t(ci, cols / 2.0, y + 0.9, keys, Style.DIM, true, false, 0.8, HORIZONTAL_ALIGNMENT_CENTER)
+	_t(ci, cols / 2.0, y + 0.9, keys, Style.dim(), true, false, 0.8, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _exit_tree() -> void:
@@ -2182,7 +2284,10 @@ func _draw() -> void:
 	if not _table.visible:
 		return
 	var stage := _stage()
-	draw_rect(Rect2(Vector2.ZERO, stage), Style.BG)
+	if Style.light:
+		Style.ground(self, Rect2(Vector2.ZERO, stage))
+	else:
+		draw_rect(Rect2(Vector2.ZERO, stage), Style.BG)
 	var play := _touch_layout(stage)
 	if touch_on:
 		_draw_touch()
@@ -2225,12 +2330,13 @@ func _place_table(play: Rect2) -> void:
 		seat.shaken.position = shake
 		var px0 := _gx(10)
 		if stats.get("can_hold", true):
-			seat.hold.put(_hold_box, [0.0, 1.0, 9.0, int(stats.hold), stats.hold_used, px0 - 2.0, _spot() + _skin()])
+			seat.hold.put(_hold_box, [0.0, 1.0, 9.0, int(stats.hold), stats.hold_used, px0 - 2.0, false, _spot() + _skin()])
 		_field = _field_at(9, 0)
 		_put_board(seat.board, _field, board, flashes, stats, title, false)
 		var next: PackedByteArray = stats.next
 		if not next.is_empty():
-			seat.next.put(_next_box, [31.0, 1.0, 9.0, next.slice(0, 4), px0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0, _spot() + _skin()])
+			seat.next.put(_next_box, [31.0, 1.0, 9.0, next.slice(0, 4), px0 + _c * RiceltrisGame.BOARD_WIDTH + 2.0, false,
+				_spot() + _skin()])
 		_fx[0].place(_field, shake)
 		_callout(_field, callout, callout_at, callout_row, callout_under, callout_col, shake)
 	else:
@@ -2249,7 +2355,7 @@ func _draw_notes(ci: CanvasItem, portrait: bool, versus: bool, cols: float, now:
 	if portrait:
 		var prog: String = ("%d pts" % stats.score) if stats.blitz else (("%d/%d" % [stats.progress, stats.goal]) if stats.goal > 0 else "%dL" % stats.lines)
 		var clock := _fmt_time(stats.goal * 1000 - stats.time_ms) if stats.blitz else _fmt_time(stats.time_ms)
-		_t(ci, 20, 24.4, "%s   %s   %.2f pps" % [prog, clock, stats.pps], Style.TEXT, false, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
+		_t(ci, 20, 24.4, "%s   %s   %.2f pps" % [prog, clock, stats.pps], Style.fg(), false, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
 	elif now - finesse_at < CALLOUT_TIME:
 		_t(ci, SIDE / 2.0, 11, "FINESSE", Style.BAD, true, true, 1.0, HORIZONTAL_ALIGNMENT_CENTER)
 	_overlays(ci, _field, stats, now, false, versus)
@@ -2258,7 +2364,7 @@ func _draw_notes(ci: CanvasItem, portrait: bool, versus: bool, cols: float, now:
 			var line := "ROUND %d   %d - %d" % [net.round, net.score_you, net.score_them]
 			if net.rematch_them and not net.rematch_you:
 				line += "   REMATCH?"
-			_t(ci, PANEL + GAP + BOARD_COL + 11, 23.6, line, Style.DIM, true, false, 0.9, HORIZONTAL_ALIGNMENT_CENTER)
+			_t(ci, PANEL + GAP + BOARD_COL + 11, 23.6, line, Style.dim(), true, false, 0.9, HORIZONTAL_ALIGNMENT_CENTER)
 		_overlays(ci, _bot_field, bot_stats, now, true, true)
 	_draw_replay_bar(ci, cols)
 

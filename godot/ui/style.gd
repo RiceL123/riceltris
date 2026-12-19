@@ -235,8 +235,12 @@ static func tag(ci: CanvasItem, x: float, cy: float, s: String, size: int, bg: C
 	var w := pad + (mark + pad * 0.7 if mark > 0 else 0.0) + tw + pad + h * 0.35
 	var left := roundf(x - w / 2.0 if center else x)
 	var top := roundf(cy - h / 2.0)
-	ci.draw_colored_polygon(PackedVector2Array([Vector2(left, top), Vector2(left + w, top),
-		Vector2(left + w - h * 0.35, top + h), Vector2(left, top + h)]), bg)
+	# A pill in the light theme, slanted at its end in the dark.
+	if light:
+		rounded(ci, Rect2(left, top, w, h), bg, h / 2.0)
+	else:
+		ci.draw_colored_polygon(PackedVector2Array([Vector2(left, top), Vector2(left + w, top),
+			Vector2(left + w - h * 0.35, top + h), Vector2(left, top + h)]), bg)
 	var tx := left + pad
 	if mark > 0:
 		ci.draw_rect(Rect2(tx, roundf(cy - mark / 2.0), mark, mark), square)
@@ -308,3 +312,185 @@ static func notched(r: Rect2, top_right := 0.0, bottom_right := 0.0) -> PackedVe
 		pts.append(e)
 	pts.append(Vector2(p.x, e.y))
 	return pts
+
+
+## The colours of the game in the theme drawn: the dark ones above, or the light theme's (the web's, game.js): a
+## greyboard ground, each player's panel a paper bezel, and the boards, hold and next black wells. `well_text` and
+## `well_dim` are for words on a board, `on_fg` for words on a tag in the colour of text, `dots` for the grid in a board,
+## `key` for an unlit key of the input display.
+static func bg() -> Color:
+	return Color("c9c7c0") if light else BG
+
+
+static func panel() -> Color:
+	return Color("f4f3ee") if light else PANEL
+
+
+static func line() -> Color:
+	return Color(0, 0, 0, 0.16) if light else LINE
+
+
+static func fg() -> Color:
+	return Color.BLACK if light else TEXT
+
+
+static func dim() -> Color:
+	return Color("4a4944") if light else DIM
+
+
+static func faint() -> Color:
+	return Color(0, 0, 0, 0.13) if light else FAINT
+
+
+static func ink() -> Color:
+	return Color.BLACK if light else INK
+
+
+static func orange() -> Color:
+	return Color("f08a1c") if light else ORANGE
+
+
+static func field() -> Color:
+	return Color.BLACK if light else FIELD
+
+
+static func dots() -> Color:
+	return Color("262626") if light else FAINT
+
+
+static func well_text() -> Color:
+	return Color("f4f3ee") if light else TEXT
+
+
+static func well_dim() -> Color:
+	return Color("a3a19a") if light else DIM
+
+
+static func on_fg() -> Color:
+	return Color("f4f3ee") if light else INK
+
+
+static func key() -> Color:
+	return Color("e3e1da") if light else PANEL
+
+
+static var _rounds := {}
+
+
+## Fills `r` in `color` with its corners rounded to `radius`, or only those corners given in `which` (top left, top
+## right, bottom right, bottom left).
+static func rounded(ci: CanvasItem, r: Rect2, color: Color, radius: float, which := [true, true, true, true]) -> void:
+	var id := [color, roundi(radius), which]
+	if not _rounds.has(id):
+		var s := StyleBoxFlat.new()
+		s.bg_color = color
+		var k := roundi(radius)
+		s.corner_radius_top_left = k if which[0] else 0
+		s.corner_radius_top_right = k if which[1] else 0
+		s.corner_radius_bottom_right = k if which[2] else 0
+		s.corner_radius_bottom_left = k if which[3] else 0
+		s.corner_detail = clampi(k / 2, 4, 16)
+		_rounds[id] = s
+	(_rounds[id] as StyleBoxFlat).draw(ci.get_canvas_item(), r)
+
+
+## The points around `r` with its corners rounded to `radius`, or only those corners given in `which` (top left, top
+## right, bottom right, bottom left).
+static func rounded_points(r: Rect2, radius: float, which := [true, true, true, true]) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	var corners := [[r.position, Vector2(1, 1), PI], [Vector2(r.end.x, r.position.y), Vector2(-1, 1), PI * 1.5],
+		[r.end, Vector2(-1, -1), 0.0], [Vector2(r.position.x, r.end.y), Vector2(1, -1), PI * 0.5]]
+	var steps := clampi(roundi(radius / 2.0), 4, 16)
+	for i in 4:
+		var at: Vector2 = corners[i][0]
+		if not which[i] or radius <= 0.0:
+			pts.append(at)
+			continue
+		var c: Vector2 = at + corners[i][1] * radius
+		for s in steps + 1:
+			var a: float = corners[i][2] + PI / 2.0 * s / steps
+			pts.append(c + Vector2(cos(a), sin(a)) * radius)
+	return pts
+
+
+static var _tiles := {}
+
+
+## The light theme's texture `name` (textures/SOURCES.txt) repeated from the top left over at least `size`, for any
+## surface on screen to take its own part of it and so line up with every other.
+static func tiles(name: String, size: Vector2) -> Texture2D:
+	var t: ImageTexture = _tiles.get(name)
+	if t and t.get_width() >= size.x and t.get_height() >= size.y:
+		return t
+	var tile := (load("res://textures/%s.webp" % name) as Texture2D).get_image()
+	if tile.is_compressed():
+		tile.decompress()
+	var step := tile.get_size()
+	var across := ceili(maxf(size.x, t.get_width() if t else 0.0) / step.x)
+	var down := ceili(maxf(size.y, t.get_height() if t else 0.0) / step.y)
+	var img := Image.create(across * step.x, down * step.y, false, tile.get_format())
+	for y in down:
+		for x in across:
+			img.blit_rect(tile, Rect2i(Vector2i.ZERO, step), Vector2i(x * step.x, y * step.y))
+	t = ImageTexture.create_from_image(img)
+	_tiles[name] = t
+	return t
+
+
+## Fills the polygon `pts` with the light theme's paper, or else its ground, tiled from the screen's top left.
+static func surface(ci: CanvasItem, pts: PackedVector2Array, on_paper := true) -> void:
+	var o := ci.get_global_transform().origin
+	var tex := tiles("paper" if on_paper else "ground", ci.get_viewport_rect().size + o.abs() + Vector2(64, 64))
+	var uvs := PackedVector2Array()
+	for p in pts:
+		uvs.append((p + o) / Vector2(tex.get_size()))
+	ci.draw_colored_polygon(pts, Color.WHITE, uvs, tex)
+
+
+## The light theme's ground over `r`.
+static func ground(ci: CanvasItem, r: Rect2) -> void:
+	var o := ci.get_global_transform().origin
+	var tex := tiles("ground", ci.get_viewport_rect().size + o.abs() + Vector2(64, 64))
+	ci.draw_texture_rect_region(tex, r, Rect2(r.position + o, r.size))
+
+
+## A piece of the light theme's paper: `r` with its corners rounded to `radius`, smooth at its edges.
+static func paper_rect(ci: CanvasItem, r: Rect2, radius: float) -> void:
+	rounded(ci, r, panel(), radius)
+	surface(ci, rounded_points(r.grow(-0.5), maxf(0.0, radius - 0.5)))
+
+
+## A black well for the light theme's boards, hold and next: a rounded rectangle.
+static func well(ci: CanvasItem, r: Rect2, radius: float) -> void:
+	rounded(ci, r, field(), radius)
+
+
+## The light theme's name for a well at `r`: a tab of what is around the well, the panel's paper when `on_panel` or else
+## the ground, cut into its top left corner and joined to its edges by two inverted curves. `unit` is a column.
+static func notch(ci: CanvasItem, r: Rect2, label: String, on_panel: bool, unit: float) -> void:
+	var x := r.position.x
+	var y := r.position.y
+	var size := roundi(unit * 1.3)
+	var tw := text_width(label, size, DISPLAY, 700, 0.12) + unit * 2.0
+	var th := unit * 1.75
+	var rad := th * 0.4
+	var edge := panel() if on_panel else bg()
+	# A pixel over the well's edges, so none of its rim shows past the tab.
+	var shapes: Array[PackedVector2Array] = [rounded_points(Rect2(x - 1, y - 1, tw + 1, th + 1), rad, [false, false, true, false])]
+	# The inverted curves: from the tab's right side along the well's top, and from its foot down the well's left.
+	for c: Vector2 in [Vector2(x + tw, y), Vector2(x, y + th)]:
+		var arc := PackedVector2Array()
+		for i in 9:
+			var a := -PI / 2.0 - PI / 2.0 * i / 8.0
+			arc.append(c + Vector2(rad, rad) + Vector2(cos(a), sin(a)) * rad)
+		ci.draw_polyline(arc, edge, 1.0, true)
+		shapes.append(PackedVector2Array([c]) + arc)
+	# And over the rim of the well's left edge, beside the lower curve.
+	shapes.append(PackedVector2Array([Vector2(x - 1, y + th - 1), Vector2(x + 0.5, y + th - 1), Vector2(x + 0.5, y + th + rad),
+		Vector2(x - 1, y + th + rad)]))
+	ci.draw_polyline(rounded_points(Rect2(x - 1, y - 1, tw + 1, th + 1), rad, [false, false, true, false]).slice(1, -1),
+		edge, 1.0, true)
+	for s in shapes:
+		surface(ci, s, on_panel)
+	# A little over the middle of the tab, which the curve below it makes look lower than it is.
+	text(ci, Vector2(x + unit * 0.9, y + th * 0.43 + baseline(size, DISPLAY, 700)), label, size, fg(), DISPLAY, 700, 0.12)
