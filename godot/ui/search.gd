@@ -107,7 +107,6 @@ func _all_items() -> Array:
 		out.append(_item(t[0], "Settings", "settings tab", "", func() -> void: app.jump("settings", t[1])))
 	for i in app.MODES.size():
 		out.append(_item(app.MODES[i].name, "Start a game", "play mode " + app.MODES[i].key, "", func() -> void:
-			app.close_drawer()
 			if app.game.in_replay() or app.game.in_practice():
 				app.game.stop_replay()
 			app.start_mode(i)))
