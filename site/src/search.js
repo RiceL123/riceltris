@@ -60,7 +60,8 @@ export function searchIndex(app, build, open) {
   const waiting = createMemo(() => !!resumable());
   return () => {
     const game = waiting() ? [{ id: "resume", label: "Resume", icon: "replays", hint: resumable, path: "In progress", words: "continue back game", front: true, verb: "Resume", run: () => app.resume() }] : [];
-    const items = deep.flatMap(([key, [page, icon], scene]) => scene.items().map((it) => ({
+    // An item set on more than one page is found once, on the page that is its home.
+    const items = deep.flatMap(([key, [page, icon], scene]) => scene.items().filter((it) => !it.home || it.home === key).map((it) => ({
       id: `${key}/${it.id}`, label: it.label, icon: it.icon ?? icon, lead: it.lead, value: it.value, hint: it.hint ?? it.text, path: path(key, page), words: wordsFor(key, it),
       verb: "Open", run: () => open(key, it.id), page: key, item: it,
     })));
