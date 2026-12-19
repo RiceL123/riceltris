@@ -169,28 +169,37 @@ func _draw_keyboard() -> void:
 		_key(o + Vector2(k[2] * U, (k[3] + 0.4) * U), U - G, U - G, _key_owners(k[0]), k[1])
 
 
-func _part(acts: Array, pts: PackedVector2Array, label: String, at: Vector2, glyph_size := 18.0) -> void:
+## A part the player can press, lit in the colour of what it does, with that action's glyph on it, or else its own
+## name. `opts` may hold: `size`, the name's size; `r`, how far from its middle a line to it starts; `glyph`, false to
+## leave the glyph off; `around`, the middle and radius of the group the part is in (a stick, the D-pad, the face
+## buttons) or that stands between it and its name, for a line from its far side to go round rather than across; and
+## `over`, for that line to go over the top of it.
+func _part(acts: Array, pts: PackedVector2Array, label: String, at: Vector2, opts := {}) -> void:
+	var size: float = opts.get("size", 14.0)
 	var a := _alpha(acts)
 	var bound := not acts.is_empty()
-	var scr := PackedVector2Array()
-	for p in pts:
-		scr.append(_p(p))
+	var scr := _screen(pts)
 	# Solid beneath, so a dimmed part does not show what it lies over.
 	draw_colored_polygon(scr, PLATE)
 	draw_colored_polygon(scr, Color(ACTION_COLORS[acts[0]] if bound else Color("2e3137"), a))
 	scr.append(scr[0])
-	draw_polyline(scr, Color(KEY_EDGE if bound else Color("44474f"), a), maxf(1.0, 1.5 * _scale))
+	draw_polyline(scr, Color(KEY_EDGE if bound else Color("4a4d56"), a), maxf(1.0, 1.5 * _scale), true)
 	var c := _p(at)
 	if bound:
-		var g := glyph_size * _scale
-		Icons.action(self, acts[0], Rect2(c - Vector2(g, g) / 2.0, Vector2(g, g)), Color(Style.INK, a))
+		if opts.get("glyph", true):
+			var g := size * 1.3 * _scale
+			Icons.action(self, acts[0], Rect2(c - Vector2(g, g) / 2.0, Vector2(g, g)), Color(Style.INK, a))
 		var bb := Rect2(scr[0], Vector2.ZERO)
 		for p in scr:
 			bb = bb.expand(p)
 		_hits.append([bb, acts])
-		_anchors.append([at, acts])
+		var around: Variant = opts.get("around")
+		var key: float = at.y
+		if opts.get("over", false):
+			key = around.y - around.z
+		_anchors.append({"at": at, "acts": acts, "r": opts.get("r", 14.0), "around": around, "key": key})
 	elif label != "":
-		var fs := maxi(6, roundi(12 * _scale))
+		var fs := maxi(6, roundi(size * _scale))
 		Style.text(self, Vector2(c.x - 40 * _scale, c.y + Style.baseline(fs, Style.MONO, 700)), label, fs, KEY_LABEL,
 			Style.MONO, 700, 0.0, HORIZONTAL_ALIGNMENT_CENTER, 80 * _scale)
 
@@ -202,8 +211,8 @@ func _poly(pts: Array) -> PackedVector2Array:
 	return out
 
 
-# The pad is drawn in curves, as one is held, from the same shapes as the web's (site/src/devices.js), in the 620 by
-# 340 it is drawn in.
+# The pad, in the 620 by 340 it is drawn in, from curves: from the same shapes as the web's (site/src/devices.js), so
+# the two look the same.
 func _cubic(from: Vector2, c1: Vector2, c2: Vector2, to: Vector2, steps := 14) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	for i in range(1, steps + 1):
@@ -253,97 +262,142 @@ func _circle(c: Vector2, r: float) -> PackedVector2Array:
 	return out
 
 
-## Half the body, from the middle of its top edge round the left grip to the middle of its bottom edge: the outline of a
-## modern pad seen from the front, its top edge almost level to round shoulders, its sides falling nearly straight to
-## full round grips, and between the grips a level edge a little under the D-pad and the right stick.
+func _arc(c: Vector2, r: float, from: float, to: float, steps := 12) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in steps + 1:
+		out.append(c + Vector2.from_angle(from + (to - from) * i / steps) * r)
+	return out
+
+
+## Half the body, from the middle of its top edge round the left grip to the middle of its bottom edge, as a modern pad
+## is seen from the front: a wide top edge dipping a little at the middle, round shoulders, sides falling and splaying
+## a little outward into full round grips, and between the grips a bottom edge arched up under the D-pad and the right
+## stick.
 func _pad_half() -> PackedVector2Array:
-	return _curve(Vector2(310, 70), [
-		[Vector2(260, 70), Vector2(205, 62), Vector2(168, 63)],
-		[Vector2(138, 64), Vector2(120, 80), Vector2(113, 104)],
-		[Vector2(104, 135), Vector2(96, 190), Vector2(96, 236)],
-		[Vector2(96, 290), Vector2(112, 336), Vector2(140, 335)],
-		[Vector2(164, 334), Vector2(180, 314), Vector2(196, 290)],
-		[Vector2(211, 267), Vector2(250, 262), Vector2(310, 262)],
+	return _curve(Vector2(310, 73), [
+		[Vector2(270, 73), Vector2(236, 65), Vector2(199, 65)],
+		[Vector2(160, 65), Vector2(134, 80), Vector2(126, 110)],
+		[Vector2(118, 140), Vector2(112, 190), Vector2(114, 240)],
+		[Vector2(116, 300), Vector2(140, 334), Vector2(172, 332)],
+		[Vector2(200, 330), Vector2(218, 302), Vector2(234, 284)],
+		[Vector2(252, 266), Vector2(280, 262), Vector2(310, 262)],
 	])
 
 
-## A band wrapping the outline from point `from` to point `to`, standing out of it by up to `width` and tapering round at
-## both ends: the bumper over a shoulder. It reaches a little inside the outline, where the body covers it.
-func _band(pts: PackedVector2Array, from: int, to: int, width: float) -> PackedVector2Array:
-	var outer := PackedVector2Array()
-	var inner := PackedVector2Array()
+## A bar lying along the outline from point `from` to point `to`, between `inner` and `outer` off it, with round ends:
+## the bumper over a shoulder.
+func _band(pts: PackedVector2Array, from: int, to: int, inner: float, outer: float) -> PackedVector2Array:
+	var outs := PackedVector2Array()
+	var ins := PackedVector2Array()
+	var dirs := PackedVector2Array()
 	for i in range(from, to + 1):
-		var t := pts[mini(i + 1, pts.size() - 1)] - pts[maxi(i - 1, 0)]
-		var n := Vector2(-t.y, t.x).normalized()
-		var out := width * sqrt(sin(PI * (i - from) / float(to - from)))
-		outer.append(pts[i] + n * out)
-		inner.append(pts[i] - n * 8.0)
-	inner.reverse()
-	outer.append_array(inner)
-	return outer
+		var t := (pts[i + 1] - pts[i - 1]).normalized()
+		var n := Vector2(t.y, -t.x)
+		dirs.append(t)
+		outs.append(pts[i] + n * outer)
+		ins.append(pts[i] + n * inner)
+	# A half circle from `p` to `q` bulging along `t`.
+	var cap := func(p: Vector2, q: Vector2, t: Vector2) -> PackedVector2Array:
+		var c := (p + q) / 2.0
+		var h := (p - q) / 2.0
+		var out := PackedVector2Array()
+		for i in 7:
+			var s := PI * (i + 1) / 8.0
+			out.append(c + h * cos(s) + t * h.length() * sin(s))
+		return out
+	var last := dirs.size() - 1
+	var out := PackedVector2Array(outs)
+	out.append_array(cap.call(outs[last], ins[last], dirs[last]))
+	for i in range(last, -1, -1):
+		out.append(ins[i])
+	out.append_array(cap.call(ins[0], outs[0], -dirs[0]))
+	return out
 
 
-func _stick(c: Vector2, r: float, ax: JoyAxis, ay: JoyAxis, press: JoyButton, label: String) -> void:
-	var w := r * 0.54
-	var n := r * 1.3
-	var tip := r * 1.77
-	_part(_axis_owners(ay, -1.0), _rounded(_poly([[c.x - w, c.y - n], [c.x + w, c.y - n], [c.x, c.y - tip]]), 2.5), "", c + Vector2(0, -n - 5), 12)
-	_part(_axis_owners(ay, 1.0), _rounded(_poly([[c.x - w, c.y + n], [c.x + w, c.y + n], [c.x, c.y + tip]]), 2.5), "", c + Vector2(0, n + 5), 12)
-	_part(_axis_owners(ax, -1.0), _rounded(_poly([[c.x - n, c.y - w], [c.x - n, c.y + w], [c.x - tip, c.y]]), 2.5), "", c + Vector2(-n - 5, 0), 12)
-	_part(_axis_owners(ax, 1.0), _rounded(_poly([[c.x + n, c.y - w], [c.x + n, c.y + w], [c.x + tip, c.y]]), 2.5), "", c + Vector2(n + 5, 0), 12)
-	_part(_button_owners(press), _circle(c, r), label, c)
+## A stick: its cap in a round well, and round the cap four arcs, one for each way it is pushed.
+func _stick(c: Vector2, ax: JoyAxis, ay: JoyAxis, press: JoyButton, label: String) -> void:
+	_well(c, 34)
+	for d in [[ay, -1.0, -PI / 2], [ay, 1.0, PI / 2], [ax, -1.0, PI], [ax, 1.0, 0.0]]:
+		var mid: float = d[2]
+		var sector := _arc(c, 31, mid - 0.6, mid + 0.6)
+		sector.append_array(_arc(c, 23, mid + 0.6, mid - 0.6))
+		_part(_axis_owners(d[0], d[1]), sector, "", c + Vector2.from_angle(mid) * 27,
+			{"r": 7.0, "glyph": false, "around": Vector3(c.x, c.y, 38)})
+	_part(_button_owners(press), _circle(c, 19.5), label, c, {"size": 12.0, "r": 19.0})
 	# The cap's dished top: a ring inside its rim.
-	draw_arc(_p(c), r * 0.74 * _scale, 0, TAU, 48, Color(0, 0, 0, 0.3), maxf(1.0, 1.5 * _scale), true)
+	draw_arc(_p(c), 14 * _scale, 0, TAU, 48, Color(0, 0, 0, 0.3), maxf(1.0, 1.5 * _scale), true)
 
 
 func _draw_pad() -> void:
 	_anchors = []
 	_off = Vector2(PAD_MARGIN, 0)
-	# Where the parts sit is taken from photographs of a modern pad: the left stick high on the left and the face
-	# buttons level with it on the right, the D-pad and the right stick lower and closer in.
 	var half := _pad_half()
-	var trigger := _curve(Vector2(142, 74), [[Vector2(142, 50), Vector2(148, 30), Vector2(174, 26)],
-		[Vector2(198, 22), Vector2(222, 22), Vector2(236, 30)], [Vector2(248, 38), Vector2(250, 56), Vector2(250, 74)]])
-	var bumper := _band(half, 5, 30, 17)
-	_part(_axis_owners(JOY_AXIS_TRIGGER_LEFT, 1.0), trigger, "LT", Vector2(196, 40))
-	_part(_axis_owners(JOY_AXIS_TRIGGER_RIGHT, 1.0), _mirror(trigger), "RT", Vector2(424, 40))
-	_part(_button_owners(JOY_BUTTON_LEFT_SHOULDER), bumper, "LB", Vector2(156, 57), 14)
-	_part(_button_owners(JOY_BUTTON_RIGHT_SHOULDER), _mirror(bumper), "RB", Vector2(464, 57), 14)
+	var trigger := _curve(Vector2(140, 92), [[Vector2(134, 60), Vector2(156, 30), Vector2(194, 28)],
+		[Vector2(226, 26), Vector2(250, 36), Vector2(256, 56)], [Vector2(259, 66), Vector2(259, 80), Vector2(258, 92)]])
+	var bumper := _band(half, 5, 25, -1, 15)
+	var seam := _curve(half[36], [[Vector2(160, 188), Vector2(212, 232), half[68]]])
 
+	# Where the parts sit is measured from photographs of a modern pad: the left stick high on the left and the face
+	# buttons level with it on the right, the D-pad and the right stick lower and closer in, the guide button high in
+	# the middle with the view and menu buttons either side under it.
+	_part(_axis_owners(JOY_AXIS_TRIGGER_LEFT, 1.0), trigger, "LT", Vector2(196, 41), {"size": 12.0, "r": 12.0})
+	_part(_axis_owners(JOY_AXIS_TRIGGER_RIGHT, 1.0), _mirror(trigger), "RT", Vector2(424, 41), {"size": 12.0, "r": 12.0})
 	var body := PackedVector2Array(half)
 	var other := _mirror(half)
 	body.append_array(other.slice(1, other.size() - 1))
-	_shape(body, Color("202226"), Color("3a3d45"), 2.0)
-	_shape(_circle(Vector2(310, 94), 13), Color("2a2d33"), Color("3a3d45"), 1.5)
+	_shape(body, Color("202226"), Color("3e414a"), 2.0)
+	# The grips, a shade darker below where they meet the face.
+	var grip := PackedVector2Array(seam)
+	for i in range(67, 36, -1):
+		grip.append(half[i])
+	draw_colored_polygon(_screen(grip), Color("1c1e22"))
+	draw_colored_polygon(_screen(_mirror(grip)), Color("1c1e22"))
+	draw_polyline(_screen(seam), Color("2f3238"), maxf(1.0, 1.5 * _scale), true)
+	draw_polyline(_screen(_mirror(seam)), Color("2f3238"), maxf(1.0, 1.5 * _scale), true)
+	_part(_button_owners(JOY_BUTTON_LEFT_SHOULDER), bumper, "LB", Vector2(186, 57), {"size": 10.0, "r": 8.0, "glyph": false})
+	_part(_button_owners(JOY_BUTTON_RIGHT_SHOULDER), _mirror(bumper), "RB", Vector2(434, 57), {"size": 10.0, "r": 8.0, "glyph": false})
 
-	_well(Vector2(187, 134), 44)
-	_stick(Vector2(187, 134), 22, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_BUTTON_LEFT_STICK, "LS")
+	_stick(Vector2(212, 133), JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_BUTTON_LEFT_STICK, "LS")
+	_stick(Vector2(359, 199), JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, JOY_BUTTON_RIGHT_STICK, "RS")
 
-	var d := Vector2(243, 204)
-	var a := 13.0
-	var l := 34.0
-	var arm := [1.0, 7.0, 7.0, 1.0, 1.0]
-	_well(d, 40)
-	_part(_button_owners(JOY_BUTTON_DPAD_UP), _rounded(_poly([[d.x - a, d.y - a], [d.x - a, d.y - l], [d.x + a, d.y - l], [d.x + a, d.y - a], [d.x, d.y - 4]]), arm), "↑", d + Vector2(0, -23))
-	_part(_button_owners(JOY_BUTTON_DPAD_DOWN), _rounded(_poly([[d.x - a, d.y + a], [d.x - a, d.y + l], [d.x + a, d.y + l], [d.x + a, d.y + a], [d.x, d.y + 4]]), arm), "↓", d + Vector2(0, 23))
-	_part(_button_owners(JOY_BUTTON_DPAD_LEFT), _rounded(_poly([[d.x - a, d.y - a], [d.x - l, d.y - a], [d.x - l, d.y + a], [d.x - a, d.y + a], [d.x - 4, d.y]]), arm), "←", d + Vector2(-23, 0))
-	_part(_button_owners(JOY_BUTTON_DPAD_RIGHT), _rounded(_poly([[d.x + a, d.y - a], [d.x + l, d.y - a], [d.x + l, d.y + a], [d.x + a, d.y + a], [d.x + 4, d.y]]), arm), "→", d + Vector2(23, 0))
+	# The D-pad: a cross of four arms meeting under a round middle, in a well.
+	var d := Vector2(261, 199)
+	var w := 10.0
+	var l := 28.0
+	var arm := [0.0, 5.0, 5.0, 0.0, 0.0]
+	var dpad := {"size": 12.0, "around": Vector3(d.x, d.y, 38)}
+	_well(d, 34)
+	_part(_button_owners(JOY_BUTTON_DPAD_UP), _rounded(_poly([[d.x - w, d.y - w], [d.x - w, d.y - l], [d.x + w, d.y - l], [d.x + w, d.y - w], [d.x, d.y]]), arm), "", d + Vector2(0, -18), dpad)
+	_part(_button_owners(JOY_BUTTON_DPAD_DOWN), _rounded(_poly([[d.x + w, d.y + w], [d.x + w, d.y + l], [d.x - w, d.y + l], [d.x - w, d.y + w], [d.x, d.y]]), arm), "", d + Vector2(0, 18), dpad)
+	_part(_button_owners(JOY_BUTTON_DPAD_LEFT), _rounded(_poly([[d.x - w, d.y + w], [d.x - l, d.y + w], [d.x - l, d.y - w], [d.x - w, d.y - w], [d.x, d.y]]), arm), "", d + Vector2(-18, 0), dpad)
+	_part(_button_owners(JOY_BUTTON_DPAD_RIGHT), _rounded(_poly([[d.x + w, d.y - w], [d.x + l, d.y - w], [d.x + l, d.y + w], [d.x + w, d.y + w], [d.x, d.y]]), arm), "", d + Vector2(18, 0), dpad)
+	_shape(_circle(d, 7), Color("26282d"), Color("4a4d56"), 1.5)
 
-	var f := Vector2(433, 134)
-	var s := 31.0
-	_part(_button_owners(JOY_BUTTON_Y), _circle(f + Vector2(0, -s), 16), "Y", f + Vector2(0, -s))
-	_part(_button_owners(JOY_BUTTON_X), _circle(f + Vector2(-s, 0), 16), "X", f + Vector2(-s, 0))
-	_part(_button_owners(JOY_BUTTON_B), _circle(f + Vector2(s, 0), 16), "B", f + Vector2(s, 0))
-	_part(_button_owners(JOY_BUTTON_A), _circle(f + Vector2(0, s), 16), "A", f + Vector2(0, s))
+	# The face buttons, a diamond: Y at the top, B right, A at the bottom and X left.
+	var f := Vector2(406, 134)
+	var s := 26.0
+	var face := {"size": 12.0, "r": 13.0, "around": Vector3(f.x, f.y, s + 17)}
+	_part(_button_owners(JOY_BUTTON_Y), _circle(f + Vector2(0, -s), 13), "Y", f + Vector2(0, -s), face)
+	_part(_button_owners(JOY_BUTTON_X), _circle(f + Vector2(-s, 0), 13), "X", f + Vector2(-s, 0), face)
+	_part(_button_owners(JOY_BUTTON_B), _circle(f + Vector2(s, 0), 13), "B", f + Vector2(s, 0), face)
+	_part(_button_owners(JOY_BUTTON_A), _circle(f + Vector2(0, s), 13), "A", f + Vector2(0, s), face)
 
-	_well(Vector2(377, 204), 44)
-	_stick(Vector2(377, 204), 22, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, JOY_BUTTON_RIGHT_STICK, "RS")
-
-	_part(_button_owners(JOY_BUTTON_BACK), _circle(Vector2(268, 134), 10), "", Vector2(268, 134), 12)
-	_part(_button_owners(JOY_BUTTON_START), _circle(Vector2(352, 134), 10), "", Vector2(352, 134), 12)
-	var fs := maxi(6, roundi(10 * _scale))
-	for t in [["BACK", 268.0], ["START", 352.0]]:
-		Style.text(self, _p(Vector2(t[1] - 30, 162)), t[0], fs, KEY_LABEL, Style.MONO, 500, 0.0, HORIZONTAL_ALIGNMENT_CENTER, 60 * _scale)
+	# The guide button, and the view and menu buttons, each marked as on the pad when nothing is set to it.
+	_shape(_circle(Vector2(310, 95), 14), Color("2a2d33"), Color("4a4d56"), 1.5)
+	draw_arc(_p(Vector2(310, 95)), 9 * _scale, 0, TAU, 40, Color("3e414a"), maxf(1.0, 1.5 * _scale), true)
+	var view := _button_owners(JOY_BUTTON_BACK)
+	var menu := _button_owners(JOY_BUTTON_START)
+	_part(view, _circle(Vector2(278, 133), 8), "", Vector2(278, 133), {"size": 11.0, "r": 8.0, "around": Vector3(212, 133, 45), "over": true})
+	_part(menu, _circle(Vector2(342, 133), 8), "", Vector2(342, 133), {"size": 11.0, "r": 8.0, "around": Vector3(406, 134, 47), "over": true})
+	var thin := maxf(1.0, 1.1 * _scale)
+	if view.is_empty():
+		draw_rect(Rect2(_p(Vector2(273.5, 129)), Vector2(6, 5) * _scale), KEY_LABEL, false, thin)
+		draw_rect(Rect2(_p(Vector2(276.5, 132)), Vector2(6, 5) * _scale), Color("2e3137"))
+		draw_rect(Rect2(_p(Vector2(276.5, 132)), Vector2(6, 5) * _scale), KEY_LABEL, false, thin)
+	if menu.is_empty():
+		for y in [130.5, 133.0, 135.5]:
+			draw_line(_p(Vector2(338.5, y)), _p(Vector2(345.5, y)), KEY_LABEL, thin)
+	_shape(_rounded(_poly([[303, 148], [317, 148], [317, 155], [303, 155]]), 3.5), Color("2a2d33"), Color("4a4d56"), 1.2)
 	_off = Vector2.ZERO
 	_leaders()
 
@@ -366,38 +420,83 @@ func _well(c: Vector2, r: float) -> void:
 	_shape(_circle(c, r), Color("17181b"), Color("33363d"), 1.5)
 
 
+## The line's way from its part to the bend at `elbow`, `ty`: straight out, or from a part on the far side of its group
+## round the group's edge until it can run straight.
+func _route(an: Dictionary, elbow: float, ty: float) -> PackedVector2Array:
+	var p: Vector2 = an.at
+	var r: float = an.r
+	var around: Variant = an.around
+	if around != null and (p.x - around.x) * (elbow - around.x) < 0:
+		var c := Vector2(around.x, around.y)
+		var rr: float = around.z
+		var t0 := atan2(p.y - c.y, p.x - c.x)
+		var way := signf(sin((PI / 2 if ty > c.y - 4 else -PI / 2) - t0))
+		if way == 0:
+			way = 1.0
+		var to := Vector2(elbow, ty) - c
+		var phi := to.angle()
+		var al := acos(minf(1.0, rr / to.length()))
+		var turn := INF
+		for t in [phi + al, phi - al]:
+			turn = minf(turn, fposmod(way * (t - t0), TAU))
+		var bend := _arc(c, rr, t0, t0 + way * turn, maxi(2, ceili(turn * 8)))
+		# From a part outside the group, first straight to it.
+		if p.distance_to(c) - rr > r:
+			bend.insert(0, p - Vector2.from_angle(t0) * (r + 4))
+		return bend
+	var dir := (Vector2(elbow, ty) - p).normalized()
+	return PackedVector2Array([p + dir * (r + 4)])
+
+
+## The lines out to the names, in a column down each side. Each starts at its part and runs straight to a bend at the
+## column's edge; where two would cross, the two names swap places.
 func _leaders() -> void:
 	var left: Array = []
 	var right: Array = []
 	for an in _anchors:
-		(left if (an[0] as Vector2).x < 310 else right).append(an)
+		(left if (an.at as Vector2).x < 310 else right).append(an)
 	for side in 2:
 		var list: Array = right if side == 1 else left
-		list.sort_custom(func(p: Array, q: Array) -> bool: return p[0].y < q[0].y)
-		var gap := 30.0
-		var y := 24.0 - gap
-		var ys: Array[float] = []
-		for an in list:
-			y = maxf(an[0].y, y + gap)
-			ys.append(y)
-		var floor_y := PAD_SIZE.y - 24
-		for i in range(ys.size() - 1, -1, -1):
-			ys[i] = minf(ys[i], floor_y)
-			floor_y -= gap
+		var elbow := 624.0 if side == 1 else -4.0
+		list.sort_custom(func(p: Dictionary, q: Dictionary) -> bool:
+			if p.key != q.key:
+				return p.key < q.key
+			return p.at.x > q.at.x if side == 1 else p.at.x < q.at.x)
+		var ys := _slots(list)
+		var swapped := true
+		var pass_ := 0
+		while swapped and pass_ < 40:
+			swapped = false
+			pass_ += 1
+			for i in list.size():
+				for j in range(i + 1, list.size()):
+					var a: Vector2 = _route(list[i], elbow, ys[i])[-1]
+					var b: Vector2 = _route(list[j], elbow, ys[j])[-1]
+					if Geometry2D.segment_intersects_segment(a, Vector2(elbow, ys[i]), b, Vector2(elbow, ys[j])) == null:
+						continue
+					var keep: Dictionary = list[i]
+					list[i] = list[j]
+					list[j] = keep
+					ys = _slots(list)
+					swapped = true
 		for i in list.size():
-			var an: Array = list[i]
-			var acts: Array = an[1]
+			var an: Dictionary = list[i]
+			var acts: Array = an.acts
 			var alpha := _alpha(acts)
 			var color := Color(ACTION_COLORS[acts[0]], alpha)
 			var ty := ys[i]
-			var p := Vector2(PAD_MARGIN + an[0].x, an[0].y)
 			var edge := PAD_SIZE.x - 12 if side == 1 else 12.0
-			var elbow := PAD_SIZE.x - PAD_MARGIN + 4 if side == 1 else PAD_MARGIN - 4.0
-			var dir := (Vector2(elbow, ty) - p).normalized()
-			var e := p + dir * 20.0
-			var end_x := edge - TAG_W if side == 1 else edge + TAG_W
-			draw_polyline(PackedVector2Array([_p(e), _p(Vector2(elbow, ty)), _p(Vector2(end_x, ty))]), color, maxf(1.0, 1.5 * _scale))
-			draw_rect(Rect2(_p(e - Vector2(2.5, 2.5)), Vector2(5, 5) * _scale), color)
+			var line := PackedVector2Array()
+			for q in _route(an, elbow, ty):
+				line.append(_p(q + Vector2(PAD_MARGIN, 0)))
+			var start := line[0]
+			line.append(_p(Vector2(PAD_MARGIN + elbow, ty)))
+			line.append(_p(Vector2(edge - TAG_W if side == 1 else edge + TAG_W, ty)))
+			# Dark beneath, so a line reads where it runs over the pad.
+			draw_polyline(line, Color(PLATE, alpha), maxf(2.0, 4.0 * _scale), true)
+			draw_polyline(line, color, maxf(1.0, 1.5 * _scale), true)
+			draw_circle(start, 3.5 * _scale, Color(PLATE, alpha))
+			draw_circle(start, 2.5 * _scale, color)
 			var tx := edge - TAG_W if side == 1 else edge
 			var tag := Rect2(_p(Vector2(tx, ty - 11)), Vector2(TAG_W, 22) * _scale)
 			draw_rect(tag, color)
@@ -410,3 +509,18 @@ func _leaders() -> void:
 				fs -= 1
 			Style.text(self, Vector2(tag.position.x + 8 * _scale, tag.get_center().y + Style.baseline(fs, Style.DISPLAY, 700)), text, fs,
 				Color(Style.INK, alpha), Style.DISPLAY, 700, 0.06)
+
+
+## Where the names down one side sit: each level with its part where there is room, 30 apart, within the plate.
+func _slots(list: Array) -> Array[float]:
+	var gap := 30.0
+	var y := 24.0 - gap
+	var ys: Array[float] = []
+	for an in list:
+		y = maxf(an.key, y + gap)
+		ys.append(y)
+	var floor_y := PAD_SIZE.y - 24
+	for i in range(ys.size() - 1, -1, -1):
+		ys[i] = minf(ys[i], floor_y)
+		floor_y -= gap
+	return ys
