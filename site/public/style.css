@@ -703,11 +703,14 @@ body.over-game .console { z-index: 1; background-color: rgba(16, 18, 20, 0.62); 
 .console.fitted .reel { display: flex; flex-flow: column nowrap; justify-content: center; gap: 12px; left: calc(360px - var(--fw) / 2); width: 460px; }
 .console.fitted .reel.long { justify-content: flex-start; gap: 10px; overflow: hidden auto; scrollbar-width: none; pointer-events: auto; overscroll-behavior: contain; }
 .console.fitted .reel.long::-webkit-scrollbar { display: none; }
+/* The room the list has, which a long one cuts down to whole rows and half of the next (fitRows in home.jsx). */
+.console.fitted .reel { --room: 560px; }
+.console.fitted .reel.long { height: var(--rows, var(--room)); }
 .console.fitted .reel.long { --up: 0px; --down: 0px; -webkit-mask-image: linear-gradient(transparent, #000 var(--up) calc(100% - var(--down)), transparent); mask-image: linear-gradient(transparent, #000 var(--up) calc(100% - var(--down)), transparent); }
 /* Only a strip at the edge, where a card is on its way out: a card in view stays solid, so the board behind it
    never shows through. */
 .console.fitted .reel.above { --up: 22px; }
-.console.fitted .reel.below { --down: 22px; }
+.console.fitted .reel.below { --down: 10px; }
 .console.fitted .item { position: relative; left: auto; top: auto; }
 
 /* what the frame shows */

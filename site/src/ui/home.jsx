@@ -187,6 +187,19 @@ export function Home(props) {
     column.classList.toggle("above", column.scrollTop > 2);
     column.classList.toggle("below", column.scrollTop + h < column.scrollHeight - 2);
   };
+  // A list longer than its room shows one card cut through its middle at the bottom, so it reads as going on: the
+  // room is cut down to whole rows and half of the next, by the rows' own height and spacing in the theme drawn.
+  const fitRows = () => {
+    const [a, b] = column.children;
+    const tall = parseFloat(getComputedStyle(column).getPropertyValue("--room"));
+    if (!fitted() || !long() || !b || !tall) {
+      column.style.removeProperty("--rows");
+      return;
+    }
+    const pitch = b.offsetTop - a.offsetTop;
+    const rows = Math.floor((tall - a.offsetHeight / 2) / pitch);
+    column.style.setProperty("--rows", `${rows * pitch + a.offsetHeight / 2}px`);
+  };
   const selectedCard = () => column.querySelector(".card.on");
   // Where the list is on its way to. The browser's own smooth scroll starts over with each card, and falls behind
   // a key that is held.
@@ -206,6 +219,7 @@ export function Home(props) {
   };
   let shownItems = null;
   createEffect(() => [items(), item()?.id, fitted()], ([list]) => {
+    fitRows();
     bring(list === shownItems);
     shownItems = list;
     bend();
@@ -375,6 +389,8 @@ export function Home(props) {
     intro(false);
     // Another theme sizes things its own way: aim at the focused item again where it now stands.
     const relook = () => {
+      fitRows();
+      bend();
       motion?.aim();
       wake();
     };
