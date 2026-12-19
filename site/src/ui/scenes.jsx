@@ -436,7 +436,8 @@ function about(app) {
     },
     credit(a.bot, "The opponent"),
     ...a.libraries.map((l) => credit(l, "Built with")),
-    ...(a.desktop ?? []).map((l) => credit(l, "The desktop app")),
+    // The rest of the project, which this version does not use: the desktop and terminal apps'.
+    ...(a.others ?? []).map((l) => credit(l, l.kicker)),
   ];
   return {
     width: BOARD, items: () => items, sweeps: true, plain: true,

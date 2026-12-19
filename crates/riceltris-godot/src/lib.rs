@@ -738,6 +738,13 @@ impl RiceltrisGame {
         for c in about::libraries(client) {
             libs.push(&entry(c));
         }
+        // The rest of the project, which this client does not use, with where it is used.
+        let mut others = VarArray::new();
+        for c in about::others(client) {
+            let mut d = entry(c).to::<VarDictionary>();
+            d.set("kicker", c.used_in());
+            others.push(&d.to_variant());
+        }
         let langs: PackedStringArray = about::LANGUAGES.iter().map(|s| GString::from(*s)).collect();
         vdict! {
             "name" => about::NAME,
@@ -748,6 +755,7 @@ impl RiceltrisGame {
             "languages" => &langs,
             "bot" => &entry(&about::BOT),
             "libraries" => &libs,
+            "others" => &others,
         }
     }
 

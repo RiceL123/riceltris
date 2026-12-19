@@ -475,6 +475,9 @@ func _about() -> Array:
 	]
 	for lib: Dictionary in a.libraries:
 		out.append(_credit(lib, "Built with"))
+	# The rest of the project, which this version does not use: the website's and the terminal app's.
+	for lib: Dictionary in a.get("others", []):
+		out.append(_credit(lib, str(lib.kicker)))
 	return out
 
 

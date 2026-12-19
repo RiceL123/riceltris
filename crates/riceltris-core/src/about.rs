@@ -35,6 +35,24 @@ impl Credit {
     pub fn used_by(&self, client: u8) -> bool {
         self.clients & client != 0
     }
+
+    /// Where it is used, for a client's About page that credits it though it does not use it: "The terminal app",
+    /// "The desktop app and the website", "Every version".
+    pub fn used_in(&self) -> String {
+        let places: Vec<&str> = [(TERMINAL, "the terminal app"), (GODOT, "the desktop app"), (WEB, "the website")]
+            .into_iter()
+            .filter(|&(bits, _)| self.clients & bits != 0)
+            .map(|(_, name)| name)
+            .collect();
+        let said = match places.as_slice() {
+            [_, _, _] => return "Every version".into(),
+            [one] => one.to_string(),
+            [a, b] => format!("{a} and {b}"),
+            _ => return String::new(),
+        };
+        let mut c = said.chars();
+        c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+    }
 }
 
 const fn credit(
@@ -49,9 +67,10 @@ const fn credit(
     Credit { name, role, author, license, url, version, clients }
 }
 
-/// What the desktop app is built on, which the browser client credits as well: the engine and its Rust bindings.
-pub fn engine() -> impl Iterator<Item = &'static Credit> {
-    LIBRARIES.iter().filter(|c| c.clients == GODOT)
+/// The libraries the other clients use and `client` does not, which its About page credits after its own: every
+/// client credits the whole project.
+pub fn others(client: u8) -> impl Iterator<Item = &'static Credit> {
+    LIBRARIES.iter().filter(move |c| !c.used_by(client))
 }
 
 /// The libraries used by a client, in the order they are credited.

@@ -416,6 +416,14 @@ fn draw_about(f: &mut Frame, scroll: u16) -> u16 {
     for c in about::libraries(about::TERMINAL) {
         lines.extend(credit(c));
     }
+    // The rest of the project, which the terminal app does not use, with where it is used.
+    lines.push(Line::raw(""));
+    lines.push(Line::from("  ELSEWHERE IN RICELTRIS").fg(DIM).bold());
+    for c in about::others(about::TERMINAL) {
+        let mut l = credit(c);
+        l[2] = Line::from(format!("    {}  ·  {}", c.role, c.used_in()));
+        lines.extend(l);
+    }
     lines.push(Line::raw(""));
     lines.push(Line::from(format!("  Languages: {}", about::LANGUAGES.join(", "))).fg(DIM));
     let area = f.area();
