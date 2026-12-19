@@ -9,6 +9,7 @@ const PAD := 6.0
 const PAGE_WORDS := {"play": "home menu main", "lan": "multiplayer friend room online host join", "replays": "watch history",
 	"scoring": "attack table damage", "about": "credits license version"}
 
+static var _token_run: RegEx
 var app: Node
 var _items: Array = []
 var _hits: Array = []
@@ -147,7 +148,7 @@ func _all_items() -> Array:
 	return out
 
 
-static func _rank(item: Dictionary, word: String) -> int:
+static func _rank(item: Dictionary, word: String, near := {}) -> int:
 	var label := " " + str(item.label).to_lower()
 	var rest := (" %s %s" % [item.path, item.words]).to_lower()
 	if label.begins_with(" " + word):
@@ -158,7 +159,80 @@ static func _rank(item: Dictionary, word: String) -> int:
 		return 2
 	if rest.contains(" " + word):
 		return 3
-	return 4 if rest.contains(word) else -1
+	if rest.contains(word):
+		return 4
+	# A word that matches nowhere may be a typo of one of the item's words: in its label first, then the rest.
+	var allowed := _typos_allowed(word)
+	if allowed == 0:
+		return -1
+	if not item.has("tokens"):
+		item.tokens = [_tokens(str(item.label)), _tokens("%s %s" % [item.path, item.words])]
+	if not near.has(word):
+		near[word] = {}
+	var seen: Dictionary = near[word]
+	for t: String in item.tokens[0]:
+		if _near(word, t, allowed, seen):
+			return 5
+	for t: String in item.tokens[1]:
+		if _near(word, t, allowed, seen):
+			return 6
+	return -1
+
+
+## How many slips a word may have and still count: none under four letters, one up to seven, two from eight.
+static func _typos_allowed(word: String) -> int:
+	if word.length() < 4:
+		return 0
+	return 1 if word.length() < 8 else 2
+
+
+## The runs of letters and digits in a text, lowercased, which a typo is weighed against.
+static func _tokens(text: String) -> PackedStringArray:
+	if _token_run == null:
+		_token_run = RegEx.create_from_string("[\\p{L}\\p{N}]+")
+	var out := PackedStringArray()
+	for m in _token_run.search_all(text.to_lower()):
+		out.append(m.get_string())
+	return out
+
+
+## A word is near a token when it is a few slips from the whole token or from its start, so "skuff" finds Scuffed.
+## The same words turn up in many items, so each answer is kept in seen, by token, for the rest of the search.
+static func _near(word: String, token: String, allowed: int, seen: Dictionary) -> bool:
+	if seen.has(token):
+		return seen[token]
+	var w := word.to_utf32_buffer().to_int32_array()
+	var t := token.to_utf32_buffer().to_int32_array()
+	var yes := t.size() > w.size() and _distance(w, t.slice(0, w.size()), allowed) <= allowed
+	yes = yes or _distance(w, t, allowed) <= allowed
+	seen[token] = yes
+	return yes
+
+
+## Edits between two words, a swap of two letters side by side counting as one, and more than enough once past the limit.
+static func _distance(a: PackedInt32Array, b: PackedInt32Array, limit: int) -> int:
+	var n := a.size()
+	var m := b.size()
+	if absi(n - m) > limit:
+		return limit + 1
+	var w := m + 1
+	var d := PackedInt32Array()
+	d.resize((n + 1) * w)
+	for j in m + 1:
+		d[j] = j
+	for i in range(1, n + 1):
+		d[i * w] = i
+		var low := i
+		for j in range(1, m + 1):
+			var cost := 0 if a[i - 1] == b[j - 1] else 1
+			var v := mini(mini(d[(i - 1) * w + j] + 1, d[i * w + j - 1] + 1), d[(i - 1) * w + j - 1] + cost)
+			if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+				v = mini(v, d[(i - 2) * w + j - 2] + 1)
+			d[i * w + j] = v
+			low = mini(low, v)
+		if low > limit:
+			return limit + 1
+	return d[n * w + m]
 
 
 ## Best matches first. When nothing matches outright, letters in order will do: "mvl" still finds Move left.
@@ -167,10 +241,11 @@ static func find(items: Array, query: String) -> Array:
 	if words.is_empty():
 		return items
 	var scored: Array = []
+	var near := {}
 	for i in items.size():
 		var total := 0
 		for w in words:
-			var r := _rank(items[i], w)
+			var r := _rank(items[i], w, near)
 			if r < 0:
 				total = -1
 				break
