@@ -168,7 +168,7 @@ func _controls() -> Array:
 					_changed(), {"quiet": true}),
 			]), {"find": "bind-" + action, "action": action}))
 	out.append(_item("hud", "Input display", _on_off("input_hud"), "The buttons you press, beside the board in solo play and replays.", _switch("input_hud")))
-	var uses := {"search": "Jump to a page or a setting, from anywhere.", "settings": "Open and close the panel beside the board."}
+	var uses := {"search": "Jump to a page or a setting, from anywhere.", "settings": "Open the settings from a game, and go back to it."}
 	for id: String in app.SHORTCUTS:
 		var text: String = app.shortcut_text(id)
 		out.append(_item("shortcut-" + id, app.SHORTCUT_LABELS[id], text if text != "" else "—", uses[id], _acts([

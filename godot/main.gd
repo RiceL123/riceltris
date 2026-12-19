@@ -308,13 +308,11 @@ func _build_hud() -> void:
 func _refresh_chips() -> void:
 	for c in _chips.get_children():
 		c.queue_free()
-	var settings := Pages.chip("Settings", "" if touch_on else shortcut_text("settings"), toggle_drawer)
+	var settings := Pages.chip("Settings", "" if touch_on else shortcut_text("settings"), func() -> void: open_settings())
 	var menu := Pages.chip("Menu", "" if touch_on else "Esc", func() -> void: _leave_game())
 	for b in [settings, menu]:
 		b.focus_mode = Control.FOCUS_NONE
 		_chips.add_child(b)
-	if pages:
-		pages.refresh_keys()
 	_place_chips.call_deferred()
 
 
@@ -324,14 +322,14 @@ func _place_chips() -> void:
 	var vp := get_viewport_rect().size
 	var w := _chips.get_combined_minimum_size()
 	_chips.size = w
-	_chips.position = Vector2(vp.x - 12 - w.x - (pages.drawer_width() if pages.drawer_open else 0.0), 10)
+	_chips.position = Vector2(vp.x - 12 - w.x, 10)
 	_hud.visible = not pages.is_open()
 	var fw := _finish.get_combined_minimum_size()
 	_finish.size = fw
-	_finish.position = Vector2((_stage().x - fw.x) / 2.0, vp.y - 10 - fw.y)
+	_finish.position = Vector2((vp.x - fw.x) / 2.0, vp.y - 10 - fw.y)
 	var vw := _vod.get_combined_minimum_size()
 	_vod.size = vw
-	_vod.position = Vector2(_stage().x - 12 - vw.x, vp.y - 10 - vw.y)
+	_vod.position = Vector2(vp.x - 12 - vw.x, vp.y - 10 - vw.y)
 
 
 func can_watch_last() -> bool:
@@ -458,30 +456,25 @@ func resume() -> void:
 	queue_redraw()
 
 
-func open_drawer() -> void:
-	if pages.drawer_open or pages.is_open():
+## The settings pages of the menu, on `tab`. From a game, which waits behind them as it does behind the menu, until
+## they are left.
+func open_settings(tab := "handling") -> void:
+	pages.settings_tab = maxi(0, Pages.SETTING_TABS.find_custom(func(t: Array) -> bool: return t[1] == tab))
+	if pages.is_open():
+		pages.show_page("settings")
 		return
 	_release_inputs()
-	pages.open_drawer()
-	pages.set_drawer_live(game_paused())
+	game.rest_bot()
+	pages.settings_from_game = true
+	pages.open("settings")
 	_place_chips()
-	queue_redraw()
 
 
-func close_drawer() -> void:
-	if not pages.drawer_open:
-		return
-	pages.close_drawer()
-	get_viewport().gui_release_focus()
-	_place_chips()
-	queue_redraw()
-
-
-func toggle_drawer() -> void:
-	if pages.drawer_open:
-		close_drawer()
-	else:
-		open_drawer()
+## The settings opened from a game were left for another page of the menu, which leads on to the menu, not the game. A
+## replay or practice is over then, as it is when Esc leaves it.
+func left_settings() -> void:
+	if game.in_replay() or game.in_practice():
+		game.stop_replay()
 
 
 func open_search() -> void:
@@ -495,30 +488,22 @@ func close_search() -> void:
 	queue_redraw()
 
 
-## Open a page, or the in-game panel when the game is up and the panel has that tab, and point out one setting on it.
+## Open a page, and point out one setting on it. The settings, from a game, lead back to it.
 func jump(page: String, tab := "", spot := "") -> void:
-	var drawer_at := Pages.DRAWER_TABS.find_custom(func(t: Array) -> bool: return t[1] == tab)
-	if not pages.is_open() and page == "settings" and drawer_at >= 0:
-		pages.drawer_tab = drawer_at
-		if pages.drawer_open:
-			pages.rebuild()
-		else:
-			open_drawer()
+	if page == "settings":
+		open_settings(tab if tab != "" else Pages.SETTING_TABS[pages.settings_tab][1])
+	elif pages.is_open():
+		pages.show_page(page)
 	else:
-		if tab != "":
-			pages.settings_tab = Pages.SETTING_TABS.find_custom(func(t: Array) -> bool: return t[1] == tab)
-		if pages.is_open():
-			pages.show_page(page)
-		else:
-			if game.in_replay():
-				game.stop_replay()
-			open_pages(page)
+		if game.in_replay():
+			game.stop_replay()
+		open_pages(page)
 	if spot != "":
 		pages.spotlight(spot)
 
 
 func game_paused() -> bool:
-	return (pages.drawer_open or pages.search_open()) and not net.get("active", false) and not game.in_replay()
+	return pages.search_open() and not net.get("active", false) and not game.in_replay()
 
 
 func has_game_to_resume() -> bool:
@@ -660,7 +645,7 @@ func shortcut_for(event: InputEvent) -> String:
 		if plain and get_viewport().gui_get_focus_owner() is LineEdit:
 			return ""
 		# While playing, keys that are all game keys belong to the game.
-		if not pages.is_open() and not pages.drawer_open and not pages.search_open() and _key_bound(chord.physical_keycode) \
+		if not pages.is_open() and not pages.search_open() and _key_bound(chord.physical_keycode) \
 				and (not chord.ctrl_pressed or _key_bound(KEY_CTRL) or _key_bound(KEY_META)) and (not chord.alt_pressed or _key_bound(KEY_ALT)):
 			return ""
 		return id
@@ -675,10 +660,10 @@ func _run_shortcut(id: String) -> void:
 			open_search()
 		return
 	close_search()
-	if not pages.is_open():
-		toggle_drawer()
-	elif pages.current != "settings":
-		pages.show_page("settings")
+	if pages.settings_from_game and pages.current == "settings":
+		resume()
+	elif not pages.is_open() or pages.current != "settings":
+		open_settings()
 
 
 func bind_shortcut(id: String, chord: InputEventKey) -> void:
@@ -1222,10 +1207,6 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-func _is_start(event: InputEvent) -> bool:
-	return event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START
-
-
 func _shoulder(event: InputEvent) -> int:
 	if event is InputEventJoypadButton and event.pressed:
 		if event.button_index == JOY_BUTTON_LEFT_SHOULDER:
@@ -1247,20 +1228,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event is InputEventKey and event.pressed and not event.echo and pages.handle_console_key(event):
 			get_viewport().set_input_as_handled()
-		return
-	if pages.drawer_open:
-		if _is_start(event):
-			open_pages()
-		elif event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and event.physical_keycode == KEY_ESCAPE):
-			close_drawer()
-		elif _shoulder(event) != 0:
-			pages.cycle_drawer_tab(_shoulder(event))
-		elif event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down") or event.is_action_pressed("ui_left") \
-				or event.is_action_pressed("ui_right") or event.is_action_pressed("ui_accept"):
-			pages.focus_drawer()
-		else:
-			return
-		get_viewport().set_input_as_handled()
 		return
 	if game.in_replay():
 		_replay_input(event)
@@ -1292,7 +1259,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func can_paint() -> bool:
-	return stats.get("paint", false) and not pages.drawer_open
+	return stats.get("paint", false)
 
 
 func _paint_input(event: InputEvent) -> bool:
@@ -1345,7 +1312,7 @@ func _place_brush() -> void:
 	var pad := 6.0
 	var head := 18.0
 	var h := pad * 2 + head + BRUSHES.size() * (BRUSH_CELL + 4) - 4
-	var top := floorf((_stage().y - h) / 2.0)
+	var top := floorf((get_viewport_rect().size.y - h) / 2.0)
 	for i in BRUSHES.size():
 		_brush_rects.append([BRUSHES[i], Rect2(12 + pad, top + pad + head + i * (BRUSH_CELL + 4), BRUSH_CELL, BRUSH_CELL)])
 	_brush_layer.put(draw_brushes, [Rect2(12, top, BRUSH_CELL + pad * 2, h), _brush_rects, brush, _skin()])
@@ -1408,13 +1375,6 @@ func _stick_input(event: InputEventJoypadMotion) -> void:
 				_push(action, want, _source_id(key))
 
 
-func _stage() -> Vector2:
-	var vp := get_viewport_rect().size
-	if pages.drawer_open:
-		vp.x = maxf(0.0, vp.x - pages.drawer_width())
-	return vp
-
-
 func _touch_layout(vp: Vector2) -> Rect2:
 	touch_buttons = []
 	if not touch_on:
@@ -1454,7 +1414,7 @@ func _touch_input(event: InputEvent) -> void:
 	if pages.is_open():
 		return
 	var pos: Vector2 = event.position
-	if pos.x >= _stage().x or Rect2(_chips.position, _chips.size).grow(6).has_point(pos):
+	if Rect2(_chips.position, _chips.size).grow(6).has_point(pos):
 		return
 	var idx: int = event.index
 	var action := _touch_button_at(pos)
@@ -1467,8 +1427,6 @@ func _touch_input(event: InputEvent) -> void:
 		if down and cmds.has(action):
 			game.replay_control(cmds[action])
 		get_viewport().set_input_as_handled()
-		return
-	if pages.drawer_open:
 		return
 	if down:
 		if action != "":
@@ -1513,8 +1471,6 @@ func _process(delta: float) -> void:
 	_net_web_send()
 	_net_follow()
 	_poll_web_import()
-	if pages.drawer_open:
-		pages.set_drawer_live(game_paused())
 	var now := Time.get_ticks_msec() / 1000.0
 	_fx_now = Time.get_ticks_usec() / 1000.0
 	game.fx_react(_fx_now)
@@ -1596,8 +1552,8 @@ func _process(delta: float) -> void:
 
 ## Everything on screen that can change without an event, to tell whether a still game needs drawing again.
 func _looks() -> Array:
-	return [stats, bot_stats, net, _stage(), cfg.input_hud, touch_on, pages.drawer_open, game_paused(), can_watch_last(),
-		_lit_keys(null), shortcut_parts("settings") if pages.drawer_open else null]
+	return [stats, bot_stats, net, get_viewport_rect().size, cfg.input_hud, touch_on, game_paused(), can_watch_last(),
+		_lit_keys(null)]
 
 
 func _callout_for(ev: Dictionary) -> Array:
@@ -2102,9 +2058,6 @@ func _overlays(ci: CanvasItem, f: Dictionary, s: Dictionary, now: float, opponen
 		retry = "WAITING FOR THE NEXT ROUND"
 	if not opponent and game_paused() and s.state in ["playing", "countdown"]:
 		_banner(ci, f, mid, "PAUSED", Style.YELLOW)
-		if pages.drawer_open:
-			var keys := "+".join(shortcut_parts("settings")).to_upper()
-			_center(ci, f, mid + 2, ("%s OR ESC" % keys if keys != "" else "ESC") + " TO CLOSE SETTINGS", Style.DIM, 0.9)
 	elif s.state == "countdown":
 		_center(ci, f, mid - 1, str(s.get("countdown", stats.countdown)), Style.TEXT, 5.0)
 	elif s.state == "playing" and now - go_at < 0.5:
@@ -2181,7 +2134,7 @@ func _draw() -> void:
 	_table.visible = not stats.is_empty() and not pages.is_open()
 	if not _table.visible:
 		return
-	var stage := _stage()
+	var stage := get_viewport_rect().size
 	draw_rect(Rect2(Vector2.ZERO, stage), Style.BG)
 	var play := _touch_layout(stage)
 	if touch_on:

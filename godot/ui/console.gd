@@ -527,6 +527,11 @@ func _draw_title() -> void:
 			Style.MONO, 600, 0.16)
 
 
+## What the button back leads to: the game the settings were opened from, or the menu.
+func _back_word() -> String:
+	return "GAME" if pages.settings_from_game and pages.current == "settings" else "MENU"
+
+
 func _draw_back(ci: Control, b: Button) -> void:
 	var hot := _hot(b)
 	var r := Rect2(Vector2.ZERO, b.size)
@@ -534,7 +539,7 @@ func _draw_back(ci: Control, b: Button) -> void:
 	ci.draw_rect(r.grow(-0.5), Style.YELLOW if hot else EDGE, false, 1.0)
 	var y := r.size.y / 2.0
 	ci.draw_colored_polygon(PackedVector2Array([Vector2(22, y - 7), Vector2(13, y), Vector2(22, y + 7)]), Style.INK if hot else Style.YELLOW)
-	Style.text(ci, Vector2(32, y + Style.baseline(18, Style.DISPLAY, 700)), "MENU", 18, Style.INK if hot else Color.WHITE, Style.DISPLAY, 700, 0.1)
+	Style.text(ci, Vector2(32, y + Style.baseline(18, Style.DISPLAY, 700)), _back_word(), 18, Style.INK if hot else Color.WHITE, Style.DISPLAY, 700, 0.1)
 	Style.text(ci, Vector2(r.size.x - 11 - Style.text_width("ESC", 11, Style.MONO, 600), y + Style.baseline(11, Style.MONO, 600)), "ESC", 11,
 		Style.INK if hot else DIM, Style.MONO, 600)
 
@@ -543,8 +548,9 @@ func _place_pills() -> void:
 	if _page == "":
 		_place_bag()
 		return
-	_back.size = Vector2(56.0 + Style.text_width("MENU", 18, Style.DISPLAY, 700, 0.1) + Style.text_width("ESC", 11, Style.MONO, 600), 40)
+	_back.size = Vector2(56.0 + Style.text_width(_back_word(), 18, Style.DISPLAY, 700, 0.1) + Style.text_width("ESC", 11, Style.MONO, 600), 40)
 	_back.position = _pills.position + Vector2(_title_rect().position.x - 14.0 - _back.size.x, 0)
+	_back.queue_redraw()
 	_pills.queue_redraw()
 
 

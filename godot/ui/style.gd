@@ -1,18 +1,14 @@
 class_name Style
 
-const PAPER := Color("e4e3de")
 const PAPER_3 := Color("f7f6f2")
-const GRID_INK := Color(0.07, 0.075, 0.086, 0.055)
 const HAIR := Color("c3c2bb")
 const INK := Color("121316")
-const INK_2 := Color("1b1d21")
 const INK_3 := Color("2a2d33")
 const INK_LINE := Color("3a3d45")
 const MUTE := Color("6a6c71")
 const MUTE_ON_INK := Color("8d9098")
 const ON_INK := Color("f2f1ec")
 const YELLOW := Color("ffe100")
-const RED := Color("e5402f")
 const GREEN := Color("2f9e57")
 
 const BG := Color("0d0e10")
@@ -90,10 +86,6 @@ static func label(text: String, size := 15, color := INK, family := SANS, weight
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
 	return l
-
-
-static func caps(text: String, size := 15, color := INK, weight := 600, tracking := 0.08) -> Label:
-	return label(text.to_upper(), size, color, DISPLAY, weight, tracking)
 
 
 static func box(bg: Color, border := Color(0, 0, 0, 0), border_w := 0, pad := Vector2(14, 8)) -> StyleBoxFlat:
@@ -241,17 +233,6 @@ static func tag(ci: CanvasItem, x: float, cy: float, s: String, size: int, bg: C
 	return w
 
 
-static func corners(ci: CanvasItem, r: Rect2, color: Color, length := 12.0, width := 2.0) -> void:
-	var x0 := r.position.x - 1
-	var y0 := r.position.y - 1
-	var x1 := r.end.x + 1
-	var y1 := r.end.y + 1
-	ci.draw_rect(Rect2(x1 - length, y0, length, width), color)
-	ci.draw_rect(Rect2(x1 - width, y0, width, length), color)
-	ci.draw_rect(Rect2(x0, y1 - width, length, width), color)
-	ci.draw_rect(Rect2(x0, y1 - length, width, length), color)
-
-
 static func frame(ci: CanvasItem, r: Rect2, tick: float) -> void:
 	var x := roundf(r.position.x)
 	var y := roundf(r.position.y)
@@ -271,23 +252,6 @@ static func hazard(ci: CanvasItem, r: Rect2, band := 6.0) -> void:
 		ci.draw_colored_polygon(PackedVector2Array([Vector2(x, r.end.y), Vector2(x + band, r.end.y),
 			Vector2(x + band + r.size.y, r.position.y), Vector2(x + r.size.y, r.position.y)]), YELLOW)
 		x += band * 2
-
-
-static func paper(ci: CanvasItem, r: Rect2, step: float, offset := Vector2.ZERO) -> void:
-	ci.draw_rect(r, PAPER)
-	var lines := PackedVector2Array()
-	var x := r.position.x + fposmod(-offset.x, step)
-	while x < r.end.x:
-		lines.append(Vector2(x + 0.5, r.position.y))
-		lines.append(Vector2(x + 0.5, r.end.y))
-		x += step
-	var y := r.position.y + fposmod(-offset.y, step)
-	while y < r.end.y:
-		lines.append(Vector2(r.position.x, y + 0.5))
-		lines.append(Vector2(r.end.x, y + 0.5))
-		y += step
-	if not lines.is_empty():
-		ci.draw_multiline(lines, GRID_INK, 1.0)
 
 
 static func notched(r: Rect2, top_right := 0.0, bottom_right := 0.0) -> PackedVector2Array:
