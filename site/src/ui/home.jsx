@@ -358,6 +358,18 @@ export function Home(props) {
     for (let i = 0; i < t.length; i += 2) drawBlock(ctx, 8 + t[i] * 12, 20 + t[i + 1] * 12, 12, 12, 6, sk);
   });
 
+  // Where the frame's name tab ends, for a theme that cuts the well around it: the tab is as wide as its name.
+  onSettled(() => {
+    const tab = frame.querySelector(".corner.tl");
+    const measure = () => {
+      frame.style.setProperty("--tab-right", `${tab.offsetLeft + tab.offsetWidth}px`);
+      frame.style.setProperty("--tab-bottom", `${tab.offsetTop + tab.offsetHeight}px`);
+    };
+    const ro = new ResizeObserver(measure);
+    ro.observe(tab);
+    return () => ro.disconnect();
+  });
+
   onSettled(() => {
     modeRecords().then(setRecords);
     intro(false);

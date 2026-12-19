@@ -255,20 +255,14 @@ html[data-theme=light] .console .frame::after { display: none; }
 html[data-theme=light] .console .frame .mark { display: none; }
 html[data-theme=light] .console .frame .corner { border: 0; }
 html[data-theme=light] .console .frame .corner:is(.bl, .br) { display: none; }
-/* the tab: paper, laid over the well's corner, joined to it by two inverted curves */
+/* the tab: the bezel's own paper, where the well is cut away around the name (see .well) */
 html[data-theme=light] .console .frame .corner.tl {
   left: -14px; top: -14px; z-index: 3; width: auto; height: 68px; padding: 14px 24px 0 36px;
-  display: flex; align-items: center; background: var(--lt-paper); border-radius: 26px 0 16px 0;
+  display: flex; align-items: center;
 }
 html[data-theme=light] .console .frame .corner.tl::before {
   content: "Play"; font: 900 22px/1 var(--lt-disp); font-stretch: 128%; letter-spacing: -0.01em; text-transform: uppercase; color: #000; white-space: nowrap;
   text-shadow: var(--lt-split);
-}
-html[data-theme=light] .console .frame .corner.tl::after {
-  content: ""; position: absolute; left: 0; top: 0; width: calc(100% + 18px); height: calc(100% + 18px); pointer-events: none;
-  background:
-    radial-gradient(circle at 100% 100%, #0000 17.5px, var(--lt-paper) 18px) right 0 top 14px / 18px 18px no-repeat,
-    radial-gradient(circle at 100% 100%, #0000 17.5px, var(--lt-paper) 18px) left 14px bottom 0 / 18px 18px no-repeat;
 }
 html[data-theme=light] .console:has(.card.on[data-mode="0"]) .frame .corner.tl::before { content: "Sprint"; }
 html[data-theme=light] .console:has(.card.on[data-mode="1"]) .frame .corner.tl::before { content: "Blitz"; }
@@ -322,6 +316,45 @@ html[data-theme=light] .console .well {
   background-image: radial-gradient(circle, rgba(255, 255, 255, 0.07) 1px, transparent 1.4px);
   background-size: 12px 12px;
 }
+/* The well is shaped around the name tab, not covered by it: the tab's inner corner rounds into the well (16px) and
+   the well's corners beside the tab round away from it (18px). --tab-right and --tab-bottom are where the tab ends,
+   measured by the page, since its name sets its width. Where shape() is missing, a mask of the same outline: its
+   pieces overlap by a pixel, so no seam shows where they meet. */
+html[data-theme=light] .console .well {
+  --tw: var(--tab-right, 0px); --th: var(--tab-bottom, 0px);
+  -webkit-mask:
+    linear-gradient(#000 0 0) calc(var(--tw) + 17px) 0 / 100% 100% no-repeat,
+    linear-gradient(#000 0 0) 0 calc(var(--th) + 17px) / 100% 100% no-repeat,
+    linear-gradient(#000 0 0) var(--tw) 17px / 100% 100% no-repeat,
+    linear-gradient(#000 0 0) 17px var(--th) / 100% 100% no-repeat,
+    radial-gradient(circle at 100% 100%, #000 17.5px, #0000 18px) var(--tw) 0 / 18px 18px no-repeat,
+    radial-gradient(circle at 100% 100%, #000 17.5px, #0000 18px) 0 var(--th) / 18px 18px no-repeat,
+    radial-gradient(circle at 0 0, #0000 15.5px, #000 16px) calc(var(--tw) - 16px) calc(var(--th) - 16px) / 17px 17px no-repeat;
+  mask:
+    linear-gradient(#000 0 0) calc(var(--tw) + 17px) 0 / 100% 100% no-repeat,
+    linear-gradient(#000 0 0) 0 calc(var(--th) + 17px) / 100% 100% no-repeat,
+    linear-gradient(#000 0 0) var(--tw) 17px / 100% 100% no-repeat,
+    linear-gradient(#000 0 0) 17px var(--th) / 100% 100% no-repeat,
+    radial-gradient(circle at 100% 100%, #000 17.5px, #0000 18px) var(--tw) 0 / 18px 18px no-repeat,
+    radial-gradient(circle at 100% 100%, #000 17.5px, #0000 18px) 0 var(--th) / 18px 18px no-repeat,
+    radial-gradient(circle at 0 0, #0000 15.5px, #000 16px) calc(var(--tw) - 16px) calc(var(--th) - 16px) / 17px 17px no-repeat;
+}
+@supports (clip-path: shape(from 0 0, line to 1px 1px)) {
+  html[data-theme=light] .console .well {
+    -webkit-mask: none; mask: none;
+    clip-path: shape(from 0 calc(var(--th) + 18px), arc to 18px var(--th) of 18px cw, hline to calc(var(--tw) - 16px), arc to var(--tw) calc(var(--th) - 16px) of 16px ccw, vline to 18px, arc to calc(var(--tw) + 18px) 0 of 18px cw, hline to calc(100% - 12px), arc to 100% 12px of 12px cw, vline to calc(100% - 12px), arc to calc(100% - 12px) 100% of 12px cw, hline to 12px, arc to 0 calc(100% - 12px) of 12px cw, close);
+  }
+  /* The ring round a board being tried follows the same outline: it, less the outline 3px within it. */
+  html[data-theme=light] .console .frame:has(.trying) .well { box-shadow: none; }
+  html[data-theme=light] .console .well::after {
+    content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; display: none; background: var(--lt-accent);
+    clip-path: shape(evenodd from 0 calc(var(--th) + 18px), arc to 18px var(--th) of 18px cw, hline to calc(var(--tw) - 16px), arc to var(--tw) calc(var(--th) - 16px) of 16px ccw, vline to 18px, arc to calc(var(--tw) + 18px) 0 of 18px cw, hline to calc(100% - 12px), arc to 100% 12px of 12px cw, vline to calc(100% - 12px), arc to calc(100% - 12px) 100% of 12px cw, hline to 12px, arc to 0 calc(100% - 12px) of 12px cw, close,
+      move to 3px calc(var(--th) + 18px), arc to 18px calc(var(--th) + 3px) of 15px cw, hline to calc(var(--tw) - 16px), arc to calc(var(--tw) + 3px) calc(var(--th) - 16px) of 19px ccw, vline to 18px, arc to calc(var(--tw) + 18px) 3px of 15px cw, hline to calc(100% - 12px), arc to calc(100% - 3px) 12px of 9px cw, vline to calc(100% - 12px), arc to calc(100% - 12px) calc(100% - 3px) of 9px cw, hline to 12px, arc to 3px calc(100% - 12px) of 9px cw, close);
+  }
+  html[data-theme=light] .console .frame:has(.trying) .well::after { display: block; }
+}
+/* Where the tab is put away, the well is whole. */
+html[data-theme=light] .console.scene:not(.fitted) .well { -webkit-mask: none; mask: none; clip-path: none; }
 html[data-theme=light] .console .frame:is(:hover, :focus-visible) .well { border: 0; }
 html[data-theme=light] .console .frame:has(.trying) .well { box-shadow: inset 0 0 0 3px var(--lt-accent); }
 html[data-theme=light] .console .far::before { display: none; }
