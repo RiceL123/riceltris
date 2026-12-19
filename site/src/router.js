@@ -34,7 +34,7 @@ export function go(page, query = {}, replace = false) {
   setRoute({ page, query: clean(query), known: true });
 }
 
-export function patch(changes) {
+function patch(changes) {
   const r = read();
   go(r.page, { ...r.query, ...changes }, true);
 }

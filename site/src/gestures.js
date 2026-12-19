@@ -57,7 +57,6 @@ export class Gestures {
   }
 
   start(t, now) {
-    if (this.app.paused()) return;
     const f = {
       id: t.identifier, x: t.clientX, y: t.clientY, startX: t.clientX, startY: t.clientY, at: now,
       // Where the next column and the next drop are measured from.

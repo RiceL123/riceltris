@@ -583,10 +583,6 @@ html[data-theme=light] .console .panel table.t th { font: 500 12px var(--sans); 
 html[data-theme=light] .console .panel table.t :is(th, td) { border-color: rgba(255, 255, 255, 0.12); }
 html[data-theme=light] .console .panel table.t td.n { font: 700 15px var(--sans); }
 
-/* the settings pages draw some of their own: keys and skins */
-html[data-theme=light] .console .keycap { border: 1.5px solid #000; border-bottom-width: 3px; border-radius: 7px; background: var(--lt-paper); font: 600 12px var(--sans); }
-html[data-theme=light] .console .legend span { font: 500 13px var(--sans); letter-spacing: 0; text-transform: none; }
-
 /* ---------- the intro: the board is assembled, piece by piece, and switched on ----------
    The board's tab clicks in and the bezel unrolls from it; the screen opens from a line. The cards and tiles snap in
    to their shapes, the chips click into their notches, the pills click shut, the field word slides in split into its

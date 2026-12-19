@@ -1,43 +1,10 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
 import { ACTION_COLORS } from "../game.js";
 import { TOUCH_LAYOUT } from "../app.js";
-import { route } from "../router.js";
-import { DRAWER_TABS } from "../modes.js";
-import { playing, drawerOpen, touchOn, touchHint, painting, setPainting, hud, held, settings, pads } from "../state.js";
+import { playing, touchOn, touchHint, painting, setPainting, hud, held, settings, pads } from "../state.js";
 import { GESTURES } from "../gestures.js";
 import { Brushes } from "./painter.jsx";
-import { Pane } from "./panes.jsx";
 import { Chord } from "./widgets.jsx";
-import { RoomRules } from "./lan.jsx";
-
-function Drawer(props) {
-  const app = props.app;
-  const net = app.net;
-  const tabs = () => (net.ui.room && (net.infoNow()?.host || net.infoNow()?.welcomed) ? [...DRAWER_TABS, ["Room", "room"]] : DRAWER_TABS);
-  const tab = () => {
-    const id = route().query.drawer;
-    return tabs().some((t) => t[1] === id) ? id : tabs()[0][1];
-  };
-  return (
-    <aside id="drawer" hidden={!drawerOpen()}>
-      <Show when={drawerOpen()}>
-        <div class="dhead">
-          <b>Settings</b>
-          <span class="live">{net.ui.room ? "LIVE · GAME RUNNING" : "GAME PAUSED"}</span>
-          <button class="chip-btn" onClick={() => app.closeDrawer()}><span>Close</span><Chord id="settings" /></button>
-        </div>
-        <div class="tabs">
-          <For each={tabs()}>
-            {([label, id]) => <button class={{ on: tab() === id }} onClick={() => app.openDrawer(id)}>{label}</button>}
-          </For>
-        </div>
-        <Show when={tab() === "room"} fallback={<Pane app={app} tab={tab()} />}>
-          <RoomRules app={app} />
-        </Show>
-      </Show>
-    </aside>
-  );
-}
 
 function Chat(props) {
   const net = props.app.net;
@@ -65,7 +32,7 @@ export function Stage(props) {
   const busy = createMemo(() => playing() || app.net.ui.room || pads());
   createEffect(busy, (on) => (on ? app.run() : undefined));
   return (
-    <div id="stage" hidden={!playing()} class={{ "drawer-open": drawerOpen(), touch: touchOn(), "touch-buttons": touchOn() && settings.touch === "buttons" }}>
+    <div id="stage" hidden={!playing()} class={{ touch: touchOn(), "touch-buttons": touchOn() && settings.touch === "buttons" }}>
       <canvas id="screen" />
       <div id="touch" hidden={!touchOn() || settings.touch !== "buttons"}>
         <For each={TOUCH_LAYOUT}>
@@ -79,7 +46,7 @@ export function Stage(props) {
       </div>
       <div id="stage-bar">
         <button id="paint-button" hidden={!touchOn() || !hud.paint} class={{ "chip-btn": true, on: painting() }} onClick={() => setPainting(!painting())}><span>Paint</span></button>
-        <button id="settings-button" class="chip-btn" title="Settings" onClick={() => app.toggleDrawer()}><span>Settings</span><Chord id="settings" /></button>
+        <button id="settings-button" class="chip-btn" title="Settings" onClick={() => app.openSettings()}><span>Settings</span><Chord id="settings" /></button>
         <button id="menu-button" class="chip-btn" title="Menu (Esc)" onClick={() => app.openMenu()}><span>Menu</span><kbd>Esc</kbd></button>
       </div>
       <div id="brush" class="brushes" hidden={!hud.paint || (touchOn() && !painting())}><Brushes /></div>
@@ -92,7 +59,6 @@ export function Stage(props) {
         <button id="practice-button" class="chip-btn" hidden={!hud.replay} onClick={() => app.practice()}><span>Practice from here</span><kbd>Z</kbd></button>
         <button id="back-button" class="chip-btn" hidden={!hud.practice} onClick={() => app.backToReplay()}><span>Back to replay</span><kbd>Esc</kbd></button>
       </div>
-      <Drawer app={app} />
       <Show when={app.net.ui.overlay}>
         <Chat app={app} />
       </Show>

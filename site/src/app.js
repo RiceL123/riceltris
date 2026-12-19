@@ -12,10 +12,10 @@ import { GameScreen } from "./game.js";
 import { Net } from "./net.js";
 import { whenIdle } from "./idle.js";
 import { SessionFeed } from "./feeds.js";
-import { MODES, URL_MODES, TABS, DRAWER_TABS } from "./modes.js";
-import { go, patch, current, onPop } from "./router.js";
+import { MODES, URL_MODES, TABS } from "./modes.js";
+import { go, current, onPop } from "./router.js";
 import {
-  settings, setSettings, skin, setSkin, setPlaying, setDrawerOpen, touchOn, setTouchOn,
+  settings, setSettings, skin, setSkin, setPlaying, touchOn, setTouchOn,
   brush, setBrush, painting, setPainting, touchHint, setTouchHint, capturing, hud, setHud, setResumable, bumpReplays, setHeld,
 } from "./state.js";
 
@@ -47,11 +47,12 @@ export class App {
     this.net = new Net(this);
     this.touchButtons = new Map();
     this.fingers = new Map();
-    this.drawerOpen = false;
     this.botRan = false;
     this.consoleApi = null;
     // Where the search was opened from: a page of the menu, or with `game` the stage.
     this.searchFrom = null;
+    // Whether the settings were opened from a game, which leaving them goes back to.
+    this.settingsFromGame = false;
     this.lastMenu = { page: "", query: {} };
     this.gameRoute = null;
     this.watching = null;
@@ -131,8 +132,6 @@ export class App {
         this.gameRoute = { page: "play", query: { mode: q.mode } };
         this.show();
       } else this.start(i, false);
-      if (q.drawer !== undefined) this.openDrawer(q.drawer);
-      else this.closeDrawer();
       return;
     }
     if (r.page === "replays" && q.watch) {
@@ -305,7 +304,7 @@ export class App {
     if (nav === "push") {
       // A game started from the search came from where that was opened.
       const now = current().page === "search" ? this.searchFrom ?? { page: "", query: {} } : current();
-      if (!this.playing && !now.game && now.page !== "play" && !now.query.watch) this.lastMenu = { page: now.page, query: now.query };
+      if (!this.playing && !now.game && !this.settingsFromGame && now.page !== "play" && !now.query.watch) this.lastMenu = { page: now.page, query: now.query };
       go(r.page, r.query);
     } else if (nav === "replace") go(r.page, r.query, true);
     this.gameRoute = r;
@@ -330,38 +329,33 @@ export class App {
     this.last = performance.now();
   }
 
-  drawerTabs() {
-    const info = this.net.info;
-    return this.net.room && (info?.host || info?.welcomed) ? [...DRAWER_TABS, ["Room", "room"]] : DRAWER_TABS;
+  /** The settings pages of the menu. From a game, which waits behind them as it does behind the menu, until they are left. */
+  openSettings() {
+    if (this.playing) {
+      this.settingsFromGame = true;
+      this.toMenu(true);
+    }
+    if (current().page !== "settings") go("settings");
   }
 
-  openDrawer(tab) {
-    const ids = this.drawerTabs().map((t) => t[1]);
-    const id = ids.includes(tab) ? tab : ids.includes(current().query.drawer) ? current().query.drawer : ids[0];
-    if (current().query.drawer !== id) patch({ drawer: id });
-    if (this.drawerOpen) return;
-    this.input.releaseAll();
-    this.drawerOpen = true;
-    setDrawerOpen(true);
-    flush();
-    document.querySelector("#drawer .tabs .on")?.focus({ preventScroll: true });
-    this.screen.dirty = true;
+  /** Leaves the settings for the game they were opened from. */
+  closeSettings() {
+    // Still marked as from the game while it goes back, so the menu Esc leads to is still the one it was started from.
+    this.backToGame(this.gameRoute);
+    this.settingsFromGame = false;
   }
 
-  closeDrawer() {
-    if (current().query.drawer !== undefined && this.playing) patch({ drawer: undefined });
-    if (!this.drawerOpen) return;
-    if (this.input.capture) this.input.capture.done(null);
-    this.drawerOpen = false;
-    setDrawerOpen(false);
-    document.activeElement?.blur();
-    this.screen.dirty = true;
-    this.last = performance.now();
+  /** The settings were left for another page of the menu: leaving that one goes on to the menu, not the game. */
+  leftSettings() {
+    this.settingsFromGame = false;
   }
 
-  toggleDrawer() {
-    if (this.drawerOpen) this.closeDrawer();
-    else this.openDrawer();
+  /** Back on the stage from the menu, to game route `r`: a game or replay that was left, or the room's. */
+  backToGame(r) {
+    if (this.canResume()) this.resume();
+    else if (r?.query.mode === "lan") go("lan");
+    else if (r) this.enterStage(r, "push");
+    else go("");
   }
 
   /** The search page of the menu, from any other page or from a game, which waits there as it does behind the menu. */
@@ -383,12 +377,7 @@ export class App {
       go(page, query);
       return;
     }
-    if (this.canResume()) this.resume();
-    else if (query.mode === "lan") {
-      go("lan");
-      return;
-    } else this.enterStage(this.gameRoute, "push");
-    if (query.drawer !== undefined) this.openDrawer(query.drawer);
+    this.backToGame(this.gameRoute);
   }
 
   /** The search went on to another page. A replay it was opened from is over then, as it is in the menu. */
@@ -402,17 +391,8 @@ export class App {
     return chordParts(settings.shortcuts.settings, keyLabel).join("+");
   }
 
-  paused() {
-    return this.drawerOpen && !this.net.room && !this.session.in_replay();
-  }
-
   /** With `keep`, a replay can be gone back to. */
   toMenu(keep = false) {
-    if (this.drawerOpen) {
-      if (this.input.capture) this.input.capture.done(null);
-      this.drawerOpen = false;
-      setDrawerOpen(false);
-    }
     this.input.releaseAll();
     if (!keep && this.playing && this.session.in_replay()) this.session.stop_replay();
     this.playing = false;
@@ -534,7 +514,7 @@ export class App {
   }
 
   focusables() {
-    const scope = document.getElementById(this.drawerOpen ? "drawer" : "page");
+    const scope = document.getElementById("page");
     return [...scope.querySelectorAll("button, [tabindex='0'], input, textarea")].filter((e) => e.offsetParent && e.tabIndex !== -1);
   }
 
@@ -546,7 +526,7 @@ export class App {
       if (document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { code: key, repeat: again, bubbles: true, cancelable: true })) && key === "Escape") this.back();
       return;
     }
-    if (!this.drawerOpen && this.consoleApi) {
+    if (this.consoleApi) {
       const dir = { b14: [-1, 0], "a0-": [-1, 0], b15: [1, 0], "a0+": [1, 0], b12: [0, -1], "a1-": [0, -1], b13: [0, 1], "a1+": [0, 1] }[name];
       if (dir) { this.consoleApi.move(dir); return; }
       if (name === "b0") { this.consoleApi.press(); return; }
@@ -557,7 +537,7 @@ export class App {
     if (name === "b13" || name === "a1+") items[Math.min(items.length - 1, i + 1)]?.focus();
     if (name === "b0") document.activeElement?.click();
     if (name === "b1") this.back();
-    if ((name === "b4" || name === "b5") && !this.drawerOpen) {
+    if (name === "b4" || name === "b5") {
       const ids = TABS.map((t) => t[0]);
       go(ids[(ids.indexOf(current().page) + (name === "b5" ? 1 : ids.length - 1)) % ids.length]);
     }
@@ -569,8 +549,8 @@ export class App {
 
   back() {
     if (capturing()) return;
-    if (this.drawerOpen) this.closeDrawer();
-    else if (this.consoleApi?.leave()) return;
+    if (this.consoleApi?.leave()) return;
+    else if (this.settingsFromGame && current().page === "settings") this.closeSettings();
     else if (current().page !== "") go("");
     else if (this.canResume()) this.resume();
     else this.consoleApi?.intro();
@@ -583,7 +563,7 @@ export class App {
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
     if (plain && TEXT.includes(e.target.tagName)) return null;
     // While playing, keys that are all game keys belong to the game.
-    if (this.playing && !this.drawerOpen && this.input.bound(e.code)) {
+    if (this.playing && this.input.bound(e.code)) {
       const held = [[e.ctrlKey, "Control"], [e.metaKey, "Meta"], [e.altKey, "Alt"]].filter(([on]) => on);
       if (held.every(([, key]) => this.input.bound(`${key}Left`) || this.input.bound(`${key}Right`))) return null;
     }
@@ -596,8 +576,8 @@ export class App {
       else this.openSearch();
       return;
     }
-    if (this.playing) this.toggleDrawer();
-    else if (current().page !== "settings") go("settings");
+    if (this.settingsFromGame && current().page === "settings") this.closeSettings();
+    else this.openSettings();
   }
 
   bindKeys() {
@@ -625,10 +605,6 @@ export class App {
         }
         const n = Number(e.key);
         if (!typing && current().page === "" && n >= 1 && n <= MODES.length) this.consoleApi?.select(n - 1);
-        return;
-      }
-      if (this.drawerOpen) {
-        if (e.code === "Escape") { this.closeDrawer(); e.preventDefault(); }
         return;
       }
       if (e.code === "KeyW" && !this.input.bound(e.code) && this.canWatchLast()) { this.watchLast(); e.preventDefault(); return; }
@@ -685,7 +661,7 @@ export class App {
       setTouchOn(true);
       this.audio.unlock();
       for (const t of e.changedTouches) {
-        if (t.target.closest?.("#stage-bar, #drawer, #finish, #brush, #vod")) return;
+        if (t.target.closest?.("#stage-bar, #finish, #brush, #vod")) return;
         if (this.gestures.on) {
           if (!painting()) this.gestures.start(t, e.timeStamp);
           continue;
@@ -700,7 +676,6 @@ export class App {
       e.preventDefault();
     }, { passive: false });
     stage.addEventListener("touchmove", (e) => {
-      if (e.target.closest?.("#drawer")) return;
       for (const t of e.changedTouches) {
         if (this.gestures.on) {
           this.gestures.move(t, e.timeStamp);
@@ -769,14 +744,14 @@ export class App {
     if (document.hidden) return;
     this.input.pollPads(this.playing);
     if (this.net.room) this.net.tick(dt);
-    else if (this.playing && !this.paused()) {
+    else if (this.playing) {
       this.session.tick(dt);
       for (const msg of JSON.parse(this.session.bot_take_messages())) {
         this.worker.postMessage(msg);
         this.botRan = true;
       }
     }
-    if (!this.paused()) this.gestures.ticked();
+    this.gestures.ticked();
     if (this.playing) this.screen.update(t);
     else this.syncResume();
   }

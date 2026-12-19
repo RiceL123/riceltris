@@ -1,5 +1,6 @@
 import { createEffect, createMemo, onSettled, Show } from "solid-js";
 import { playing } from "../state.js";
+import { route } from "../router.js";
 import { Home, sceneKey } from "./home.jsx";
 import { Stage } from "./stage.jsx";
 
@@ -63,6 +64,8 @@ export function Root(props) {
       return;
     }
     if (shown === "search") app.leftSearch();
+    // Settings opened from a game go back to it, until another page of the menu is opened.
+    if (!["settings", "search"].includes(route().page)) app.leftSettings();
     const back = p === "" || (shown === null && p === launchedFrom);
     shown = p;
     window.scrollTo(0, 0);

@@ -1177,10 +1177,7 @@ export class GameScreen {
     const mid = Math.floor(f.h / 2);
     const retry = this.app.touchOn ? "tap to retry" : this.app.lastReplay ? "R retry · W watch replay" : "R to retry";
     const net = this.app.net?.room;
-    if (!bot && this.app.paused() && (s.state === "playing" || s.state === "countdown")) {
-      this.banner(f, mid, "PAUSED", C.accent, C.ink);
-      if (this.app.drawerOpen) this.center(f, mid + 2, `${[this.app.settingsKey(), "Esc"].filter(Boolean).join(" or ")} to close settings`, C.dim, 0.9);
-    } else if (s.state === "countdown") this.center(f, mid - 1, String(s.countdown), C.text, 5);
+    if (s.state === "countdown") this.center(f, mid - 1, String(s.countdown), C.text, 5);
     else if (s.state === "playing" && now - this.goAt < 500) this.banner(f, mid, "GO", C.accent, C.ink);
     else if (bot) {
       if (s.state === "top_out") this.banner(f, mid, "K.O.", C.bad, C.ink);

@@ -101,7 +101,7 @@ export class Input {
 
   /** Whether the controller moves about in a menu, and not a piece. */
   steering(playing) {
-    return !this.capture && (!!this.app.searchApi || !playing || !!this.app.drawerOpen);
+    return !this.capture && (!!this.app.searchApi || !playing);
   }
 
   navigate(name, again = false) {

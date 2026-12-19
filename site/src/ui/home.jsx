@@ -488,7 +488,7 @@ export function Home(props) {
               <span class="pill bag"><small>Bag</small><Seg labels={["7", "14", "Rnd"]} current={settings.randomizer} onPick={(i) => app.set("randomizer", i)} /></span>
             </>
           }>
-            <button class="pill back" onClick={() => app.back()}><i aria-hidden="true" /><b>{scene().leave ? "Back" : "Menu"}</b><kbd>Esc</kbd></button>
+            <button class="pill back" onClick={() => app.back()}><i aria-hidden="true" /><b>{scene().leave ? "Back" : app.settingsFromGame && route().page === "settings" ? "Game" : "Menu"}</b><kbd>Esc</kbd></button>
             <span class="pill"><b>{title()}</b><Show when={long()}><small>{`${items().indexOf(item()) + 1} / ${items().length}`}</small></Show></span>
           </Show>
         </div>

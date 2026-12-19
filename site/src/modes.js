@@ -20,7 +20,6 @@ export const MENU_PAGES = [
   ["About", "about", "about", "Who made it, and what it is made with."],
 ];
 export const SETTING_TABS = [["Handling", "handling"], ["Controls", "controls"], ["Cold Clear", "coldclear"], ["Sound", "sound"], ["Skin", "skins"]];
-export const DRAWER_TABS = [["Handling", "handling"], ["Controls", "controls"], ["Sound", "sound"], ["Skin", "skins"]];
 
 // What the weights of Cold Clear's search are called, and how far they go: key, name, low, high, step, what it is.
 export const NODE_LADDER = [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 300000, 500000, 1000000];
