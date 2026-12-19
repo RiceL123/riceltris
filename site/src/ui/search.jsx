@@ -69,7 +69,7 @@ export function searchScene(app, ui, build) {
   const items = createMemo(() => find(index(), query()).map((hit) => ({
     ...hit,
     hint: () => [hit.page && hit.path, read(hit.hint)].filter(Boolean).join(" · "),
-    prompt: () => (touchOn() ? "Tap to open" : "Enter or click to open"),
+    prompt: () => `${touchOn() ? "Tap" : "Enter or click"} to ${hit.verb.toLowerCase()}`,
     control: { type: "acts", acts: () => [{ label: hit.verb, run: hit.run }] },
   })));
   const ask = (text) => {

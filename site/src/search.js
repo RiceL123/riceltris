@@ -1,6 +1,7 @@
 import { createMemo, flush } from "solid-js";
 import { MENU_PAGES, MODES, SETTING_TABS } from "./modes.js";
 import { resumable, settings } from "./state.js";
+import { THEMES, pickTheme, themeNow } from "./themes.js";
 
 // The pages whose items can be found one by one, and not only as a page.
 const DEEP = ["handling", "controls", "skins", "sound", "scoring", "coldclear", "lan", "about"];
@@ -48,6 +49,12 @@ export function searchIndex(app, build, open) {
       },
     },
   ];
+  // Each theme as a result of its own, which switches to it at once.
+  const THEME_HINTS = { system: "Dark or light, as the system prefers.", light: "Greyboard and paper.", dark: "The original: black and lines." };
+  const themes = THEMES.map(([id, name, icon]) => ({
+    id: `theme/${id}`, label: `Theme: ${name}`, icon, hint: THEME_HINTS[id], value: () => (themeNow() === id ? "Current" : ""), path: "Theme",
+    words: `switch change look appearance mode ${id === "system" ? "auto automatic os device" : ""}`, verb: "Switch", run: () => pickTheme(app, id),
+  }));
   const deep = DEEP.map((key) => [key, menu.find((p) => p[2] === key), build(key)]);
   const path = (key, page) => (tabs.has(key) ? `Settings › ${page}` : page);
   const waiting = createMemo(() => !!resumable());
@@ -57,7 +64,7 @@ export function searchIndex(app, build, open) {
       id: `${key}/${it.id}`, label: it.label, icon: it.icon ?? icon, lead: it.lead, value: it.value, hint: it.hint ?? it.text, path: path(key, page), words: wordsFor(key, it),
       verb: "Open", run: () => open(key, it.id), page: key, item: it,
     })));
-    return [...game, ...pages, ...games, ...rest, ...items];
+    return [...game, ...pages, ...games, ...rest, ...themes, ...items];
   };
 }
 
