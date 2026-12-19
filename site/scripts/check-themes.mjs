@@ -4,9 +4,10 @@
 // fails on any rule of a theme that sets where or how big one of those parts is on the stage. Their pseudo-elements
 // are paint, and the narrow, stacked layout (:not(.fitted)) has no stage, so neither is held to it.
 // Run with node; exits 1 and lists what it found if a theme breaks it.
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, globSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("../public/themes/", import.meta.url);
+const ROOT = fileURLToPath(new URL("../public/themes/", import.meta.url));
 // The layers of the stage, and the items placed on its arc and its grid. What is inside one (a pill in the row, a
 // button under the board) sizes itself to suit.
 const PARTS = ["topl", "pills", "notice", "cards", "card", "cables", "cable", "frame", "under", "tiles", "tile", "badge", "foot"];
@@ -97,10 +98,9 @@ const placesPart = (sel) => {
 };
 
 const problems = [];
-for (const id of existsSync(ROOT) ? readdirSync(ROOT) : []) {
-  const file = new URL(`${id}/theme.css`, ROOT);
-  if (!existsSync(file)) continue;
-  for (const { selectors, decls } of rules(readFileSync(file, "utf8"))) {
+for (const path of globSync("*/theme.css", { cwd: ROOT })) {
+  const id = path.split("/")[0];
+  for (const { selectors, decls } of rules(readFileSync(ROOT + path, "utf8"))) {
     const placing = decls.filter(([prop]) => PLACING.test(prop));
     if (!placing.length) continue;
     for (const sel of selectors) {
