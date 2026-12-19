@@ -1,4 +1,5 @@
-# The in-game updater (crates/riceltris-tui/src/update.rs) expects exactly these asset names plus SHA256SUMS.
+# The in-game updaters (crates/riceltris-tui/src/update.rs, godot/ui/updater.gd) expect exactly these asset names plus
+# SHA256SUMS. The desktop app's are zips on every platform: Godot unpacks zips itself.
 name: Release
 
 on:
@@ -64,7 +65,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, preset: Linux, editor: Godot_v4.7.2-stable_linux.x86_64.zip, asset: riceltris-gui-linux-x86_64.tar.gz }
+          - { os: ubuntu-latest, preset: Linux, editor: Godot_v4.7.2-stable_linux.x86_64.zip, asset: riceltris-gui-linux-x86_64.zip }
           - { os: windows-latest, preset: Windows, editor: Godot_v4.7.2-stable_win64.exe.zip, asset: riceltris-gui-windows-x86_64.zip }
           - { os: macos-latest, preset: macOS, editor: Godot_v4.7.2-stable_macos.universal.zip, asset: riceltris-gui-macos.zip }
     runs-on: ${{ matrix.os }}
@@ -131,7 +132,7 @@ jobs:
           "$GODOT" --headless --path godot --export-release "${{ matrix.preset }}"
           mkdir dist
           case "$RUNNER_OS" in
-            Linux) tar -C godot/desktop/linux -czf "dist/${{ matrix.asset }}" . ;;
+            Linux) (cd godot/desktop/linux && zip -qr "../../../dist/${{ matrix.asset }}" .) ;;
             Windows) (cd godot/desktop/windows && 7z a -tzip "../../../dist/${{ matrix.asset }}" .) ;;
             macOS) cp godot/desktop/macos/riceltris.zip "dist/${{ matrix.asset }}" ;;
           esac

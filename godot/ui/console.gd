@@ -738,8 +738,16 @@ func _build_notice() -> void:
 	_notice = _button(_draw_notice, func() -> void:
 		if app.has_game_to_resume():
 			app.resume()
+		elif app.updater.offered():
+			app.updater.act()
 		else:
 			pages.open_scene("lan"))
+	# A method, not a lambda: the connection goes when this menu does.
+	app.updater.changed.connect(_on_update)
+
+
+func _on_update() -> void:
+	_repaint(_notice)
 
 
 func _draw_notice(ci: Control, b: Button) -> void:
@@ -747,6 +755,24 @@ func _draw_notice(ci: Control, b: Button) -> void:
 	var tag := "IN PROGRESS" if live else "LAN"
 	var title := "RESUME" if live else "PLAY A FRIEND"
 	var sub: String = app.resume_summary() if live else "One room code, no server"
+	# A new version of the app, when there is one and no game waits: it is lit as a game to resume is.
+	if not live and app.updater.offered():
+		live = true
+		var u: Updater = app.updater
+		tag = "UPDATE"
+		match u.state:
+			Updater.State.AVAILABLE:
+				title = "UPDATE TO V" + u.version
+				sub = "You have v%s · downloads and restarts" % Updater.current()
+			Updater.State.DOWNLOADING:
+				title = "UPDATING…"
+				sub = "Downloading %d%%" % roundi(u.progress() * 100.0) if u.progress() >= 0.0 else "Downloading…"
+			Updater.State.INSTALLED:
+				title = "RESTART"
+				sub = "v%s is in · press to start it" % u.version
+			_:
+				title = "UPDATE FAILED"
+				sub = u.error.left(1).to_upper() + u.error.substr(1) + " · press to try again"
 	if Style.light:
 		Light.notice(ci, b, live, tag, title, sub, _hot(b))
 		return
@@ -2665,6 +2691,8 @@ func _process(dt: float) -> void:
 	var live: bool = app.has_game_to_resume()
 	if live != _notice_live:
 		_notice_live = live
+		_repaint(_notice)
+	if app.updater.state == Updater.State.DOWNLOADING:
 		_repaint(_notice)
 	_keep_focus()
 	if _page == "":

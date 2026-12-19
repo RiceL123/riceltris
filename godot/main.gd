@@ -98,6 +98,8 @@ var bot_params := {}
 ## Shortcut id to its key, or null when it has none.
 var shortcuts := {}
 var pages: Pages
+## Updates the desktop app from the project's releases (ui/updater.gd).
+var updater := Updater.new()
 var played := false
 var reduced_motion := false
 ## The theme chosen for this visit from the address (?theme=), shown in place of the setting until one is picked.
@@ -256,6 +258,7 @@ func _ready() -> void:
 	RenderingServer.canvas_item_set_parent(_over, get_canvas_item())
 	RenderingServer.canvas_item_set_draw_index(_over, 1 << 20)
 	_fx_sync()
+	add_child(updater)
 	pages = Pages.new(self)
 	add_child(pages)
 	_build_hud()

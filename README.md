@@ -35,9 +35,13 @@ one row per line or `/` between rows, bottom row last: `.` empty, `#` garbage,
 
 ## Desktop version
 
-`riceltris-gui-linux-x86_64.tar.gz`, `riceltris-gui-windows-x86_64.zip` or
+`riceltris-gui-linux-x86_64.zip`, `riceltris-gui-windows-x86_64.zip` or
 `riceltris-gui-macos.zip`: unpack and run `riceltris`. The macOS app isn't
 notarized, so open it with right-click → Open the first time.
+
+When a new version is out, the menu offers it in its top right corner: press it
+and the app downloads it, checks it and starts again. `riceltris --update` does
+the same without opening a window. Keep the app somewhere you can write to.
 
 ## Terminal version
 
