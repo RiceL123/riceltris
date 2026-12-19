@@ -70,6 +70,30 @@ export function searchIndex(app, build, open) {
   };
 }
 
+// How far apart two words are: letters added, dropped, changed or swapped with the next (optimal string alignment).
+function distance(a, b) {
+  const rows = [];
+  for (let i = 0; i <= a.length; i++) {
+    rows.push([i]);
+    for (let j = 1; j <= b.length; j++) {
+      if (i === 0) { rows[0].push(j); continue; }
+      let d = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, rows[i - 2][j - 2] + 1);
+      rows[i].push(d);
+    }
+  }
+  return rows[a.length][b.length];
+}
+
+const tokens = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+// Whether `word` is a typo of one of `words`, or of the start of one: one slip in a word of four to seven letters, two
+// in a longer one, none in a shorter one.
+function typo(word, words) {
+  const slips = word.length >= 8 ? 2 : word.length >= 4 ? 1 : 0;
+  return slips > 0 && words.some((w) => Math.min(distance(word, w), distance(word, w.slice(0, word.length))) <= slips);
+}
+
 function rank(item, word) {
   const label = ` ${item.label.toLowerCase()}`;
   const rest = ` ${item.path} ${item.words}`.toLowerCase();
@@ -77,7 +101,11 @@ function rank(item, word) {
   if (label.includes(` ${word}`)) return 1;
   if (label.includes(word)) return 2;
   if (rest.includes(` ${word}`)) return 3;
-  return rest.includes(word) ? 4 : Infinity;
+  if (rest.includes(word)) return 4;
+  // A word spelt a little wrong still finds what it was meant to, after everything spelt right.
+  item.tokens ??= [tokens(item.label), tokens(`${item.path} ${item.words}`)];
+  if (typo(word, item.tokens[0])) return 5;
+  return typo(word, item.tokens[1]) ? 6 : Infinity;
 }
 
 // Letters in order anywhere in the label, so "mvl" still finds Move left when nothing matches outright.
