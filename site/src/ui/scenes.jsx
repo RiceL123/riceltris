@@ -404,7 +404,7 @@ function about(app) {
   const a = JSON.parse(app.wasm.about_info());
   const visit = (label, url, quiet) => ({ label, quiet, run: () => window.open(url, "_blank", "noopener") });
   const credit = (c, kicker) => ({
-    id: c.name, label: c.name, kicker, text: c.role, facts: [["By", c.author], ["Licence", c.license]],
+    id: c.name, label: c.name, kicker, text: c.role, facts: [["By", c.author], ...(c.version ? [["Version", c.version]] : []), ["Licence", c.license]],
     prompt: () => "Click to open its website",
     control: { type: "acts", acts: () => [visit("Open website", c.url)] },
   });
@@ -412,7 +412,7 @@ function about(app) {
     {
       id: "riceltris", label: a.name, kicker: `Version ${a.version}`,
       text: "A falling-block puzzle game for the browser, the desktop and the terminal. Rules, replays and netcode live in one Rust core; the browser runs it as WebAssembly, with no server behind it.",
-      facts: [["Written in", (a.languages || []).join(", ")], ["Licence", a.license]],
+      facts: [["Created by", a.author], ["Written in", (a.languages || []).join(", ")], ["Licence", a.license]],
       prompt: () => "Click to see the source",
       control: { type: "acts", acts: () => [visit("Source code", a.repository), visit("Desktop app", `${a.repository}/releases/latest`, true)] },
     },

@@ -439,7 +439,7 @@ func _scoring() -> Array:
 func _credit(c: Dictionary, kicker: String) -> Dictionary:
 	return _item(str(c.name), str(c.name), "", "", _acts([_act("Open website", func() -> void: OS.shell_open(c.url))]), {
 		"prompt": "Click to open its website",
-		"view": {"kind": "credit", "kicker": kicker, "title": str(c.name), "text": str(c.role), "facts": [["By", c.author], ["Licence", c.license]]},
+		"view": {"kind": "credit", "kicker": kicker, "title": str(c.name), "text": str(c.role), "facts": [["By", c.author]] + ([["Version", c.version]] if str(c.get("version", "")) != "" else []) + [["Licence", c.license]]},
 	})
 
 
@@ -452,7 +452,7 @@ func _about() -> Array:
 				"kind": "credit", "kicker": "Version %s" % a.version, "title": str(a.name),
 				"text": "A falling-block puzzle game for the desktop, the browser and the terminal. Rules, replays and netcode live in one Rust core; "
 					+ "this window is a Godot shell around it, with no server behind it.",
-				"facts": [["Written in", ", ".join(a.languages)], ["Licence", a.license]],
+				"facts": [["Created by", a.author], ["Written in", ", ".join(a.languages)], ["Licence", a.license]],
 			},
 		}),
 		_credit(a.bot, "The opponent"),

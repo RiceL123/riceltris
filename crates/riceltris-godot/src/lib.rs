@@ -718,18 +718,31 @@ impl RiceltrisGame {
     #[func]
     fn about() -> VarDictionary {
         use riceltris_core::about::{self, Credit};
+        // The engine's version is the running engine's: "4.7.1", or "4.8.beta2" before a release.
+        let info = godot::classes::Engine::singleton().get_version_info();
+        let part = |k: &str| info.get(k).map(|v| v.to_string()).unwrap_or_default();
+        let status = part("status");
+        let engine = match (part("patch").as_str(), status.as_str()) {
+            ("0", "stable") => format!("{}.{}", part("major"), part("minor")),
+            (patch, "stable") => format!("{}.{}.{patch}", part("major"), part("minor")),
+            ("0", _) => format!("{}.{}.{status}", part("major"), part("minor")),
+            (patch, _) => format!("{}.{}.{patch}.{status}", part("major"), part("minor")),
+        };
         let entry = |c: &Credit| {
-            vdict! { "name" => c.name, "role" => c.role, "author" => c.author, "license" => c.license, "url" => c.url }
+            let version = if c.name == about::GODOT_ENGINE { engine.as_str() } else { c.version };
+            vdict! { "name" => c.name, "role" => c.role, "author" => c.author, "license" => c.license, "url" => c.url, "version" => version }
                 .to_variant()
         };
+        let client = if cfg!(target_os = "emscripten") { about::DESKTOP_WEB } else { about::DESKTOP };
         let mut libs = VarArray::new();
-        for c in about::LIBRARIES {
+        for c in about::libraries(client) {
             libs.push(&entry(c));
         }
         let langs: PackedStringArray = about::LANGUAGES.iter().map(|s| GString::from(*s)).collect();
         vdict! {
             "name" => about::NAME,
             "version" => about::VERSION,
+            "author" => about::AUTHOR,
             "license" => about::LICENSE,
             "repository" => about::REPOSITORY,
             "languages" => &langs,
