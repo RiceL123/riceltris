@@ -64,7 +64,9 @@ export function searchIndex(app, build, open) {
       id: `${key}/${it.id}`, label: it.label, icon: it.icon ?? icon, lead: it.lead, value: it.value, hint: it.hint ?? it.text, path: path(key, page), words: wordsFor(key, it),
       verb: "Open", run: () => open(key, it.id), page: key, item: it,
     })));
-    return [...game, ...pages, ...games, ...rest, ...themes, ...items];
+    // The switches to each theme come straight after the Theme setting itself.
+    const at = items.findIndex((it) => it.id === "skins/theme") + 1;
+    return [...game, ...pages, ...games, ...rest, ...items.slice(0, at), ...themes, ...items.slice(at)];
   };
 }
 
