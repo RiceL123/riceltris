@@ -1,0 +1,9 @@
+Textures of the light theme's game, from the web's (site/public/themes/light/textures, SOURCES.txt there). Both are CC0
+(public domain) from ambientCG. Each is already laid in soft-light over its colour, as the web lays it, so that it is
+drawn as it is.
+
+ground.webp  Paper002 (Paper 002, cartonage)  https://ambientcg.com/view?id=Paper002  CC0
+             The ground under the game: greyboard.webp in soft-light over #c9c7c0, a 512px tile.
+paper.webp   Paper001 (Paper 001, white)      https://ambientcg.com/view?id=Paper001  CC0
+             The paper of each player's bezel and the tabs on it: tooth.webp scaled to a 360px tile, in soft-light over
+             #f4f3ee, then #f4f3ee at 45% over it.
