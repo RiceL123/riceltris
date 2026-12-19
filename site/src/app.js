@@ -449,6 +449,16 @@ export class App {
     return `${this.feed.title(s)} · ${Math.floor(s.time_ms / 1000)}s in`;
   }
 
+  /**
+   * Whether the game goes on while the menu is open: a solo round against the clock (sprint, blitz, cheese) is not
+   * paused by leaving it for the menu, the settings or the search, so its time is honest. Zen and versus wait.
+   */
+  runsBehind() {
+    if (this.playing || this.net.room || this.session.in_replay() || this.session.in_practice()) return false;
+    const s = this.screen?.stats ?? {};
+    return !!(s.sprint || s.blitz || s.cheese) && this.canResume();
+  }
+
   syncResume() {
     setResumable(this.canResume() ? this.resumeSummary() : null);
   }
@@ -766,8 +776,9 @@ export class App {
     this.last = t;
     if (document.hidden) return;
     this.input.pollPads(this.playing);
+    const behind = this.runsBehind();
     if (this.net.room) this.net.tick(dt);
-    else if (this.playing) {
+    else if (this.playing || behind) {
       this.session.tick(dt);
       for (const msg of JSON.parse(this.session.bot_take_messages())) {
         this.worker.postMessage(msg);
@@ -775,8 +786,8 @@ export class App {
       }
     }
     this.gestures.ticked();
-    if (this.playing) this.screen.update(t);
-    else this.syncResume();
+    if (this.playing || behind) this.screen.update(t);
+    if (!this.playing) this.syncResume();
   }
 }
 

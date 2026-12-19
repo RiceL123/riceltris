@@ -54,6 +54,7 @@ var _bag: Control
 var _back: Button
 var _notice: Button
 var _notice_live := false
+var _notice_said := ""
 var _cards: Array[Button] = []
 var _frame: Button
 var _boards: Array[Attract] = []
@@ -2689,8 +2690,11 @@ func _process(dt: float) -> void:
 	if _dirty:
 		_load()
 	var live: bool = app.has_game_to_resume()
-	if live != _notice_live:
+	# A game going on behind the menu counts its seconds on the notice.
+	var said: String = app.resume_summary() if live else ""
+	if live != _notice_live or said != _notice_said:
 		_notice_live = live
+		_notice_said = said
 		_repaint(_notice)
 	if app.updater.state == Updater.State.DOWNLOADING:
 		_repaint(_notice)

@@ -598,7 +598,15 @@ func jump(page: String, tab := "", spot := "") -> void:
 
 
 func game_paused() -> bool:
-	return pages.search_open() and not net.get("active", false) and not game.in_replay()
+	return pages.search_open() and not net.get("active", false) and not game.in_replay() and not runs_behind()
+
+
+## Whether the game goes on while the menu, the settings or the search is open: a solo round against the clock (sprint,
+## blitz, cheese) is not paused by leaving it, so its time is honest. Zen and versus wait.
+func runs_behind() -> bool:
+	if net.get("active", false) or game.in_replay() or game.in_practice() or not has_game_to_resume():
+		return false
+	return stats.get("sprint", false) or stats.get("blitz", false) or stats.get("cheese", false)
 
 
 func has_game_to_resume() -> bool:
@@ -1574,7 +1582,7 @@ func _process(delta: float) -> void:
 	if net_role == "host" and RiceltrisGame.net_native() and game.net_poll_host():
 		pages.refresh("lan")
 	var live: bool = net.get("active", false)
-	if live or (not pages.is_open() and not game_paused()):
+	if live or (not pages.is_open() and not game_paused()) or (pages.is_open() and runs_behind()):
 		game.tick(delta)
 	_net_web_send()
 	_net_follow()
@@ -1619,7 +1627,8 @@ func _process(delta: float) -> void:
 				_shoot(1, ev)
 			"lines_cleared":
 				bot_flashes.append([ev.rows, now])
-	if pages.is_open():
+	# Behind the menu a game is only followed while it goes on there.
+	if pages.is_open() and not runs_behind():
 		return
 	var new_board := game.get_board_bytes()
 	var new_bot := game.get_bot_board_bytes() if stats.get("versus", false) else PackedByteArray()

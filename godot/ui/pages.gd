@@ -100,9 +100,16 @@ func is_open() -> bool:
 	return _root.visible
 
 
-## Whether the menu shows settings opened from a game, which then waits behind it, still to be seen.
+## Whether the menu is open over a game, which then waits behind it, still to be seen: settings opened from one, or any
+## page while there is a game to go back to.
 func over_game() -> bool:
-	return is_open() and settings_from_game
+	return is_open() and (settings_from_game or app.has_game_to_resume())
+
+
+## A game against the clock goes on behind the menu and can end there: the veil goes with it.
+func _process(_dt: float) -> void:
+	if _veil and _veil.visible != over_game():
+		_sync_over_game()
 
 
 ## Shows the game behind the menu, or hides it, as `over_game()` now says.
