@@ -1,5 +1,6 @@
 import { accent } from "./accent.js";
 import { ACTION_IDS, SDF_INSTANT } from "./store.js";
+import { ACTION_COLORS, OVERLAY } from "./game.js";
 import { BlockSprites, GHOST as GHOST_ROW, GridCache, PLAIN, drawBomb, drawPiece } from "./blocks.js";
 
 const BOMB = 0x20;
@@ -35,6 +36,9 @@ export class LiveBoard {
     this.raf = 0;
     this.live = true;
     this.shown = { board: [], queue: "", skin: null };
+    // What is held and when each was last pressed, for the input display (opts.hud) under the hold box.
+    this.held = {};
+    this.pressedAt = {};
     this.worker = null;
     this.cells = [null];
     for (let k = 1; k <= 7; k++) this.cells.push(app.wasm.piece_cells(k));
@@ -94,11 +98,14 @@ export class LiveBoard {
     const action = this.app.input.actionForKey(code);
     if (action === undefined) return false;
     if (action === "restart") { if (pressed) this.restart(); return true; }
+    this.held[action] = pressed;
+    if (pressed) this.pressedAt[action] = performance.now();
     this.s.push_input(ACTION_IDS[action], pressed, 1);
     return true;
   }
 
   releaseAll() {
+    this.held = {};
     this.s.release_all();
   }
 
@@ -133,12 +140,27 @@ export class LiveBoard {
   changed() {
     const board = this.bytes();
     const { skin } = this.app;
-    const queue = this.opts.queue ? this.queueKey() : "";
+    const queue = (this.opts.queue ? this.queueKey() : "") + this.litKey();
     const { shown } = this;
     // Bombs pulse, so a board with one is never still.
     if (shown.skin === skin && shown.queue === queue && !board.includes(BOMB) && same(shown.board, board)) return false;
     this.shown = { board, queue, skin };
     return true;
+  }
+
+  // The input display, when it is shown: which keys are lit. A tap stays lit a moment, as in a game.
+  hud() {
+    return !!this.opts.hud?.();
+  }
+
+  lit(action, now = performance.now()) {
+    return !!this.held[action] || now - (this.pressedAt[action] ?? -1e9) < 120;
+  }
+
+  litKey() {
+    if (!this.hud()) return "";
+    const now = performance.now();
+    return ` hud ${OVERLAY.flat().map(([a]) => (this.lit(a, now) ? 1 : 0)).join("")}`;
   }
 
   queueKey() {
@@ -211,7 +233,39 @@ export class LiveBoard {
     ctx.fillText("HOLD", left, top);
     ctx.fillText("NEXT", right, top);
     if (st.hold > 0) drawPiece(ctx, this.cells[st.hold], st.hold, left, top + cell, size, skin, st.hold_used, this.sprites.sheet(skin, size));
+    if (this.hud()) {
+      // Right under the hold box, as wide as there is room for up to about seven cells.
+      const end = x0 - cell * 0.6;
+      const w = Math.min(cell * 7, end - cell * 0.4);
+      this.overlay(end - w, top + cell * 4.2, w, cell);
+    }
     (st.next || []).forEach((k, i) => drawPiece(ctx, this.cells[k], k, right, top + cell + i * cell * 2.2, size, skin, false, this.sprites.sheet(skin, size)));
+  }
+
+  // The keys you press, two rows of four under the hold box, as the game draws them beside its board.
+  overlay(x, y, w, cell) {
+    const { ctx } = this;
+    const gap = Math.max(1, Math.round(cell * 0.12));
+    const kw = (w - gap * 3) / 4;
+    const kh = Math.round(Math.min(kw * 0.8, cell * 1.3));
+    const now = performance.now();
+    ctx.font = `700 ${Math.max(9, Math.round(kh * 0.55))}px "JetBrains Mono", monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    OVERLAY.forEach((line, r) => line.forEach(([action, glyph], i) => {
+      const kx = x + i * (kw + gap);
+      const ky = y + r * (kh + gap);
+      const on = this.lit(action, now);
+      ctx.fillStyle = on ? ACTION_COLORS[action] : "#24262b";
+      ctx.fillRect(kx, ky, kw, kh);
+      if (!on) {
+        ctx.fillStyle = "#33363d";
+        ctx.fillRect(kx, ky + kh - 2, kw, 2);
+      }
+      ctx.fillStyle = on ? "#121316" : "#7e818a";
+      ctx.fillText(glyph, kx + kw / 2, ky + kh / 2 + 1);
+    }));
+    ctx.textAlign = "left";
   }
 
   column(top, cell) {

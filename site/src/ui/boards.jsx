@@ -84,7 +84,7 @@ export function TryBoard(props) {
     };
     const onRestart = (b) => { if (b.kind === "zen") b.paint(STACK); };
     fit(canvas);
-    board = new LiveBoard(app, canvas, props.kind, { queue: true, spawn: true, onFrame, onRestart, paused: () => !bot() && !ui.trying() });
+    board = new LiveBoard(app, canvas, props.kind, { queue: true, spawn: true, onFrame, onRestart, paused: () => !bot() && !ui.trying(), hud: props.hud && (() => settings.input_hud) });
     const refit = () => fit(canvas, board);
     const ro = new ResizeObserver(refit);
     ro.observe(canvas);
@@ -114,7 +114,7 @@ export function TryBoard(props) {
   watch(() => settings.randomizer, (v) => `${RANDOMIZERS[v] ?? "Piece order"} applied, board reset`);
   watch(() => (bot() ? JSON.stringify([settings.bot_pps, settings.bot_think, settings.bot_params]) : ""), () => "Restarted with new settings");
 
-  createEffect(() => [ui.trying(), skin()], () => { board?.wake(); });
+  createEffect(() => [ui.trying(), skin(), settings.input_hud], () => { board?.wake(); });
   createEffect(() => [settings.das, settings.arr, settings.sdf], () => { board?.configure(); });
   createEffect(() => settings.randomizer, () => { board?.restart(); });
 

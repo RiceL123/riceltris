@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import { capture } from "../bindings.js";
 import { drawBlock } from "../blocks.js";
 import { ACTION_GLYPHS } from "../devices.js";
@@ -71,7 +71,7 @@ function handling(app, ui) {
   return { width: BOARD, items: () => items, View: tryView(app, ui) };
 }
 
-function controls(app) {
+function controls(app, ui) {
   const keys = (a) => (settings.keys[a] ?? []).map(keyLabel);
   const pads = (a) => (settings.pad[a] ?? []).map((p) => PAD_LABEL[p] || p);
   const listening = (kind, id) => capturing()?.kind === kind && capturing()?.action === id;
@@ -101,7 +101,7 @@ function controls(app) {
   };
   const chords = SHORTCUT_ORDER.map((id) => ({
     id: `shortcut-${id}`, label: SHORTCUT_LABELS[id], value: () => chordParts(settings.shortcuts[id], keyLabel).join(" ") || "—",
-    hint: { search: "Jump to a page or a setting, from anywhere.", settings: "Open and close the panel beside the board." }[id],
+    hint: { search: "Jump to a page or a setting, from anywhere.", settings: "Open the settings from a game, and go back to it." }[id],
     control: {
       type: "acts",
       acts: () => [
@@ -119,11 +119,15 @@ function controls(app) {
   return {
     width: WIDE, items: () => items,
     View: (props) => (
-      <Show when={props.item?.id === "touch"} fallback={<Devices action={aim(props.item)} />}>
-        <div class="gestures">
-          <For each={GESTURES}>{([glyph, how, what]) => <p><i aria-hidden="true">{glyph}</i><span>{how}</span><b>{what}</b></p>}</For>
-        </div>
-      </Show>
+      <Switch fallback={<Devices action={aim(props.item)} />}>
+        <Match when={props.item?.id === "touch"}>
+          <div class="gestures">
+            <For each={GESTURES}>{([glyph, how, what]) => <p><i aria-hidden="true">{glyph}</i><span>{how}</span><b>{what}</b></p>}</For>
+          </div>
+        </Match>
+        {/* A board to try, with the keys you press beside it while the display is on. */}
+        <Match when={props.item?.id === "hud" && !touchOn()}><TryBoard app={app} ui={ui} kind="zen" hud /></Match>
+      </Switch>
     ),
   };
 }

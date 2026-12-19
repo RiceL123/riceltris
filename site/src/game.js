@@ -76,7 +76,7 @@ const REPLAY_ROWS = 2;
 const GHOST_CELL = 0x40;
 // Cells that move or animate: the falling piece, its ghost and bombs.
 const LIVE = 0x80 | GHOST_CELL | BOMB;
-const OVERLAY = [
+export const OVERLAY = [
   [["rotate_ccw", "↺"], ["rotate_cw", "↻"], ["rotate_180", "⟲"], ["hold", "H"]],
   [["move_left", "←"], ["soft_drop", "↓"], ["move_right", "→"], ["hard_drop", "⤓"]],
 ];
