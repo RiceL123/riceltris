@@ -186,6 +186,9 @@ func _controls() -> Array:
 	var waiting: String = pages.capture_action
 	for it: Dictionary in out:
 		it.view = {"kind": "devices", "action": waiting if waiting in app.ACTION_ORDER else it.get("action", "")}
+		# A board to try, with the keys you press beside it while the display is on.
+		if it.id == "hud":
+			it.view = {"kind": "try", "board": "zen", "hud": true}
 	return out
 
 

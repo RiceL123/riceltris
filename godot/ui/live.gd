@@ -19,7 +19,10 @@ var playing := false:
 		_held = {}
 		game.release_all()
 		queue_redraw()
+## Draws the input display under HOLD while the setting is on, as the game does beside its board.
+var hud := false
 var _held := {}
+var _pressed_at := {}
 var _set: Array = []
 var _params := {}
 var _shown: Array = []
@@ -140,7 +143,7 @@ func _process(dt: float) -> void:
 	_flashes = _flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
 	_bytes = _read_board()
 	var shown := [_bytes, _stats.get("can_hold", true), _stats.get("hold", 0), _stats.get("next", null), now if not _flashes.is_empty() else 0.0,
-		app.skin_tex, app.skin_style, app.skin_colors]
+		app.skin_tex, app.skin_style, app.skin_colors, _lit_keys(now) if _hud_on() else null]
 	if shown != _shown:
 		_shown = shown
 		queue_redraw()
@@ -157,11 +160,45 @@ func key(e: InputEvent) -> bool:
 		if down == bool(_held.get(a, false)) or not (down or e.is_action_released(a)):
 			continue
 		_held[a] = down
+		if down:
+			_pressed_at[a] = Time.get_ticks_msec() / 1000.0
 		if a != "restart":
 			game.push_input(app.ACTION_IDS[a], down, 1)
 		elif down:
 			restart()
 	return ours
+
+
+func _hud_on() -> bool:
+	return hud and not bare and bool(app.cfg.input_hud)
+
+
+func _lit_keys(now: float) -> Array:
+	var lit := []
+	for row: Array in app.OVERLAY_LAYOUT:
+		for action: String in row:
+			lit.append(bool(_held.get(action, false)) or now - float(_pressed_at.get(action, -10.0)) < app.OVERLAY_FLASH)
+	return lit
+
+
+## The keys you press, two rows of four under the hold box.
+func _draw_keys(x: float, y: float, w: float, cell: float) -> void:
+	var gap := maxf(1.0, roundf(cell * 0.12))
+	var kw := (w - gap * 3.0) / 4.0
+	var kh := roundf(minf(kw * 0.8, cell * 1.3))
+	var lit := _lit_keys(Time.get_ticks_msec() / 1000.0)
+	var n := 0
+	for r in app.OVERLAY_LAYOUT.size():
+		for i in app.OVERLAY_LAYOUT[r].size():
+			var action: String = app.OVERLAY_LAYOUT[r][i]
+			var on: bool = lit[n]
+			n += 1
+			var rect := Rect2(x + i * (kw + gap), y + r * (kh + gap), kw, kh)
+			draw_rect(rect, InputDiagram.ACTION_COLORS[action] if on else Color("24262b"))
+			if not on:
+				draw_rect(Rect2(rect.position.x, rect.end.y - 2, rect.size.x, 2), Color("33363d"))
+			var g := minf(rect.size.x, rect.size.y) * 0.8
+			Icons.action(self, action, Rect2(rect.get_center() - Vector2(g, g) / 2.0, Vector2(g, g)), Style.BG if on else Color("7e818a"))
 
 
 func tally() -> String:
@@ -212,6 +249,10 @@ func _draw() -> void:
 	var m := cell * 0.62
 	if _stats.get("can_hold", true):
 		_mini(Vector2(x0 - 8.0 - m * 4.0, fy), m, int(_stats.get("hold", 0)), "HOLD")
+	if _hud_on():
+		var end := x0 - 8.0
+		var kw := minf(cell * 7.0, end - 4.0)
+		_draw_keys(end - kw, fy + 14.0 + m * 3.0, kw, cell)
 	var next: PackedByteArray = _stats.get("next", PackedByteArray())
 	for i in mini(next.size(), 5):
 		_mini(Vector2(x0 + w * cell + 8.0, fy + i * m * 3.4), m, next[i], "NEXT" if i == 0 else "")

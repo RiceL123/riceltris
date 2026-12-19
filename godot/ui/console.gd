@@ -1469,6 +1469,9 @@ func _show_view(view: Dictionary) -> void:
 			(_view_node as Painter).load_map(view.map)
 		"info":
 			(_view_node as Notes).tell(view)
+		"try":
+			(_view_node as LiveBoard).hud = bool(view.get("hud", false))
+			_view_node.queue_redraw()
 		"devices":
 			for d in _view_node.get_children():
 				(d as InputDiagram).set_focus_action(view.action)
