@@ -253,15 +253,34 @@ func _circle(c: Vector2, r: float) -> PackedVector2Array:
 	return out
 
 
+## Half the body, from the middle of its top edge round the left grip to the middle of its bottom edge: the outline of a
+## modern pad seen from the front, its top edge almost level to round shoulders, its sides falling nearly straight to
+## full round grips, and between the grips a level edge a little under the D-pad and the right stick.
 func _pad_half() -> PackedVector2Array:
-	return _curve(Vector2(310, 96), [
-		[Vector2(260, 96), Vector2(222, 82), Vector2(172, 85)],
-		[Vector2(122, 88), Vector2(88, 110), Vector2(72, 142)],
-		[Vector2(56, 180), Vector2(32, 258), Vector2(44, 300)],
-		[Vector2(54, 334), Vector2(94, 336), Vector2(108, 316)],
-		[Vector2(132, 290), Vector2(170, 288), Vector2(214, 294)],
-		[Vector2(254, 300), Vector2(284, 292), Vector2(310, 292)],
+	return _curve(Vector2(310, 70), [
+		[Vector2(260, 70), Vector2(205, 62), Vector2(168, 63)],
+		[Vector2(138, 64), Vector2(120, 80), Vector2(113, 104)],
+		[Vector2(104, 135), Vector2(96, 190), Vector2(96, 236)],
+		[Vector2(96, 290), Vector2(112, 336), Vector2(140, 335)],
+		[Vector2(164, 334), Vector2(180, 314), Vector2(196, 290)],
+		[Vector2(211, 267), Vector2(250, 262), Vector2(310, 262)],
 	])
+
+
+## A band wrapping the outline from point `from` to point `to`, standing out of it by up to `width` and tapering round at
+## both ends: the bumper over a shoulder. It reaches a little inside the outline, where the body covers it.
+func _band(pts: PackedVector2Array, from: int, to: int, width: float) -> PackedVector2Array:
+	var outer := PackedVector2Array()
+	var inner := PackedVector2Array()
+	for i in range(from, to + 1):
+		var t := pts[mini(i + 1, pts.size() - 1)] - pts[maxi(i - 1, 0)]
+		var n := Vector2(-t.y, t.x).normalized()
+		var out := width * sqrt(sin(PI * (i - from) / float(to - from)))
+		outer.append(pts[i] + n * out)
+		inner.append(pts[i] - n * 8.0)
+	inner.reverse()
+	outer.append_array(inner)
+	return outer
 
 
 func _stick(c: Vector2, r: float, ax: JoyAxis, ay: JoyAxis, press: JoyButton, label: String) -> void:
@@ -273,57 +292,58 @@ func _stick(c: Vector2, r: float, ax: JoyAxis, ay: JoyAxis, press: JoyButton, la
 	_part(_axis_owners(ax, -1.0), _rounded(_poly([[c.x - n, c.y - w], [c.x - n, c.y + w], [c.x - tip, c.y]]), 2.5), "", c + Vector2(-n - 5, 0), 12)
 	_part(_axis_owners(ax, 1.0), _rounded(_poly([[c.x + n, c.y - w], [c.x + n, c.y + w], [c.x + tip, c.y]]), 2.5), "", c + Vector2(n + 5, 0), 12)
 	_part(_button_owners(press), _circle(c, r), label, c)
+	# The cap's dished top: a ring inside its rim.
+	draw_arc(_p(c), r * 0.74 * _scale, 0, TAU, 48, Color(0, 0, 0, 0.3), maxf(1.0, 1.5 * _scale), true)
 
 
 func _draw_pad() -> void:
 	_anchors = []
 	_off = Vector2(PAD_MARGIN, 0)
-	var trigger := _curve(Vector2(136, 64), [[Vector2(138, 38), Vector2(164, 22), Vector2(204, 22)],
-		[Vector2(230, 22), Vector2(244, 32), Vector2(244, 48)]])
-	trigger.append_array(PackedVector2Array([Vector2(244, 70), Vector2(136, 70)]))
-	var bumper := _curve(Vector2(96, 124), [[Vector2(110, 82), Vector2(160, 58), Vector2(240, 58)],
-		[Vector2(256, 58), Vector2(264, 72), Vector2(264, 100)], [Vector2(200, 104), Vector2(140, 120), Vector2(110, 140)]])
-	_part(_axis_owners(JOY_AXIS_TRIGGER_LEFT, 1.0), trigger, "LT", Vector2(192, 42))
-	_part(_axis_owners(JOY_AXIS_TRIGGER_RIGHT, 1.0), _mirror(trigger), "RT", Vector2(428, 42))
-	_part(_button_owners(JOY_BUTTON_LEFT_SHOULDER), bumper, "LB", Vector2(192, 73), 14)
-	_part(_button_owners(JOY_BUTTON_RIGHT_SHOULDER), _mirror(bumper), "RB", Vector2(428, 73), 14)
-
+	# Where the parts sit is taken from photographs of a modern pad: the left stick high on the left and the face
+	# buttons level with it on the right, the D-pad and the right stick lower and closer in.
 	var half := _pad_half()
+	var trigger := _curve(Vector2(142, 74), [[Vector2(142, 50), Vector2(148, 30), Vector2(174, 26)],
+		[Vector2(198, 22), Vector2(222, 22), Vector2(236, 30)], [Vector2(248, 38), Vector2(250, 56), Vector2(250, 74)]])
+	var bumper := _band(half, 5, 30, 17)
+	_part(_axis_owners(JOY_AXIS_TRIGGER_LEFT, 1.0), trigger, "LT", Vector2(196, 40))
+	_part(_axis_owners(JOY_AXIS_TRIGGER_RIGHT, 1.0), _mirror(trigger), "RT", Vector2(424, 40))
+	_part(_button_owners(JOY_BUTTON_LEFT_SHOULDER), bumper, "LB", Vector2(156, 57), 14)
+	_part(_button_owners(JOY_BUTTON_RIGHT_SHOULDER), _mirror(bumper), "RB", Vector2(464, 57), 14)
+
 	var body := PackedVector2Array(half)
 	var other := _mirror(half)
 	body.append_array(other.slice(1, other.size() - 1))
 	_shape(body, Color("202226"), Color("3a3d45"), 2.0)
-	_shape(_circle(Vector2(310, 114), 15), Color("2a2d33"), Color("3a3d45"), 1.5)
+	_shape(_circle(Vector2(310, 94), 13), Color("2a2d33"), Color("3a3d45"), 1.5)
 
-	_well(Vector2(160, 158), 52)
-	_stick(Vector2(160, 158), 26, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_BUTTON_LEFT_STICK, "LS")
+	_well(Vector2(187, 134), 44)
+	_stick(Vector2(187, 134), 22, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_BUTTON_LEFT_STICK, "LS")
 
-	var d := Vector2(240, 232)
-	var a := 17.0
-	var l := 44.0
-	var arm := [1.0, 8.0, 8.0, 1.0, 1.0]
-	_well(d, 52)
-	_part(_button_owners(JOY_BUTTON_DPAD_UP), _rounded(_poly([[d.x - a, d.y - a], [d.x - a, d.y - l], [d.x + a, d.y - l], [d.x + a, d.y - a], [d.x, d.y - 4]]), arm), "↑", d + Vector2(0, -30))
-	_part(_button_owners(JOY_BUTTON_DPAD_DOWN), _rounded(_poly([[d.x - a, d.y + a], [d.x - a, d.y + l], [d.x + a, d.y + l], [d.x + a, d.y + a], [d.x, d.y + 4]]), arm), "↓", d + Vector2(0, 30))
-	_part(_button_owners(JOY_BUTTON_DPAD_LEFT), _rounded(_poly([[d.x - a, d.y - a], [d.x - l, d.y - a], [d.x - l, d.y + a], [d.x - a, d.y + a], [d.x - 4, d.y]]), arm), "←", d + Vector2(-30, 0))
-	_part(_button_owners(JOY_BUTTON_DPAD_RIGHT), _rounded(_poly([[d.x + a, d.y - a], [d.x + l, d.y - a], [d.x + l, d.y + a], [d.x + a, d.y + a], [d.x + 4, d.y]]), arm), "→", d + Vector2(30, 0))
+	var d := Vector2(243, 204)
+	var a := 13.0
+	var l := 34.0
+	var arm := [1.0, 7.0, 7.0, 1.0, 1.0]
+	_well(d, 40)
+	_part(_button_owners(JOY_BUTTON_DPAD_UP), _rounded(_poly([[d.x - a, d.y - a], [d.x - a, d.y - l], [d.x + a, d.y - l], [d.x + a, d.y - a], [d.x, d.y - 4]]), arm), "↑", d + Vector2(0, -23))
+	_part(_button_owners(JOY_BUTTON_DPAD_DOWN), _rounded(_poly([[d.x - a, d.y + a], [d.x - a, d.y + l], [d.x + a, d.y + l], [d.x + a, d.y + a], [d.x, d.y + 4]]), arm), "↓", d + Vector2(0, 23))
+	_part(_button_owners(JOY_BUTTON_DPAD_LEFT), _rounded(_poly([[d.x - a, d.y - a], [d.x - l, d.y - a], [d.x - l, d.y + a], [d.x - a, d.y + a], [d.x - 4, d.y]]), arm), "←", d + Vector2(-23, 0))
+	_part(_button_owners(JOY_BUTTON_DPAD_RIGHT), _rounded(_poly([[d.x + a, d.y - a], [d.x + l, d.y - a], [d.x + l, d.y + a], [d.x + a, d.y + a], [d.x + 4, d.y]]), arm), "→", d + Vector2(23, 0))
 
-	var f := Vector2(460, 158)
-	var s := 36.0
-	_well(f, 62)
-	_part(_button_owners(JOY_BUTTON_Y), _circle(f + Vector2(0, -s), 19), "Y", f + Vector2(0, -s))
-	_part(_button_owners(JOY_BUTTON_X), _circle(f + Vector2(-s, 0), 19), "X", f + Vector2(-s, 0))
-	_part(_button_owners(JOY_BUTTON_B), _circle(f + Vector2(s, 0), 19), "B", f + Vector2(s, 0))
-	_part(_button_owners(JOY_BUTTON_A), _circle(f + Vector2(0, s), 19), "A", f + Vector2(0, s))
+	var f := Vector2(433, 134)
+	var s := 31.0
+	_part(_button_owners(JOY_BUTTON_Y), _circle(f + Vector2(0, -s), 16), "Y", f + Vector2(0, -s))
+	_part(_button_owners(JOY_BUTTON_X), _circle(f + Vector2(-s, 0), 16), "X", f + Vector2(-s, 0))
+	_part(_button_owners(JOY_BUTTON_B), _circle(f + Vector2(s, 0), 16), "B", f + Vector2(s, 0))
+	_part(_button_owners(JOY_BUTTON_A), _circle(f + Vector2(0, s), 16), "A", f + Vector2(0, s))
 
-	_well(Vector2(380, 232), 48)
-	_stick(Vector2(380, 232), 22, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, JOY_BUTTON_RIGHT_STICK, "RS")
+	_well(Vector2(377, 204), 44)
+	_stick(Vector2(377, 204), 22, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, JOY_BUTTON_RIGHT_STICK, "RS")
 
-	_part(_button_owners(JOY_BUTTON_BACK), _rounded(_poly([[266, 140], [298, 140], [298, 156], [266, 156]]), 8.0), "", Vector2(282, 148), 12)
-	_part(_button_owners(JOY_BUTTON_START), _rounded(_poly([[322, 140], [354, 140], [354, 156], [322, 156]]), 8.0), "", Vector2(338, 148), 12)
+	_part(_button_owners(JOY_BUTTON_BACK), _circle(Vector2(268, 134), 10), "", Vector2(268, 134), 12)
+	_part(_button_owners(JOY_BUTTON_START), _circle(Vector2(352, 134), 10), "", Vector2(352, 134), 12)
 	var fs := maxi(6, roundi(10 * _scale))
-	for t in [["BACK", 282.0], ["START", 338.0]]:
-		Style.text(self, _p(Vector2(t[1] - 30, 175)), t[0], fs, KEY_LABEL, Style.MONO, 500, 0.0, HORIZONTAL_ALIGNMENT_CENTER, 60 * _scale)
+	for t in [["BACK", 268.0], ["START", 352.0]]:
+		Style.text(self, _p(Vector2(t[1] - 30, 162)), t[0], fs, KEY_LABEL, Style.MONO, 500, 0.0, HORIZONTAL_ALIGNMENT_CENTER, 60 * _scale)
 	_off = Vector2.ZERO
 	_leaders()
 
