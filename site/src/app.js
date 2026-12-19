@@ -15,7 +15,7 @@ import { SessionFeed } from "./feeds.js";
 import { MODES, URL_MODES, TABS } from "./modes.js";
 import { go, current, onPop } from "./router.js";
 import {
-  settings, setSettings, skin, setSkin, setPlaying, touchOn, setTouchOn,
+  settings, setSettings, skin, setSkin, setPlaying, overGame, setOverGame, touchOn, setTouchOn,
   brush, setBrush, painting, setPainting, touchHint, setTouchHint, capturing, hud, setHud, setResumable, bumpReplays, setHeld,
 } from "./state.js";
 
@@ -327,6 +327,15 @@ export class App {
     this.screen.resize();
     this.screen.dirty = true;
     this.last = performance.now();
+  }
+
+
+  get settingsFromGame() {
+    return overGame();
+  }
+
+  set settingsFromGame(on) {
+    setOverGame(on);
   }
 
   /** The settings pages of the menu. From a game, which waits behind them as it does behind the menu, until they are left. */

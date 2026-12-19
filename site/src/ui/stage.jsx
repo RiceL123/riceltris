@@ -1,7 +1,7 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
 import { ACTION_COLORS } from "../game.js";
 import { TOUCH_LAYOUT } from "../app.js";
-import { playing, touchOn, touchHint, painting, setPainting, hud, held, settings, pads } from "../state.js";
+import { overGame, playing, touchOn, touchHint, painting, setPainting, hud, held, settings, pads } from "../state.js";
 import { GESTURES } from "../gestures.js";
 import { Brushes } from "./painter.jsx";
 import { Chord } from "./widgets.jsx";
@@ -32,7 +32,7 @@ export function Stage(props) {
   const busy = createMemo(() => playing() || app.net.ui.room || pads());
   createEffect(busy, (on) => (on ? app.run() : undefined));
   return (
-    <div id="stage" hidden={!playing()} class={{ touch: touchOn(), "touch-buttons": touchOn() && settings.touch === "buttons" }}>
+    <div id="stage" hidden={!playing() && !overGame()} inert={!playing()} class={{ touch: touchOn(), "touch-buttons": touchOn() && settings.touch === "buttons" }}>
       <canvas id="screen" />
       <div id="touch" hidden={!touchOn() || settings.touch !== "buttons"}>
         <For each={TOUCH_LAYOUT}>

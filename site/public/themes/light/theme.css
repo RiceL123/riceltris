@@ -70,6 +70,7 @@ html[data-theme=light] .console {
 html[data-theme=light][data-on-accent=light] .console { --lt-arrow-on: var(--lt-arrow-w); }
 html[data-theme=light] .console .ico { stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 html[data-theme=light] .console :focus-visible { outline-color: #000; }
+html[data-theme=light] body.over-game .console { background-color: rgba(201, 199, 192, 0.6); background-image: none; }
 html[data-theme=light] ::selection { background: var(--lt-accent); color: var(--lt-on); }
 
 /* ---------- the field: halftone, and the mode's name set huge as a graphic ---------- */

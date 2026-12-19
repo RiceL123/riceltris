@@ -4,6 +4,8 @@ import { loadSettings } from "./store.js";
 export const [settings, setSettings] = createStore(loadSettings());
 export const [skin, setSkin] = createSignal({ style: "flat", colors: [] });
 export const [playing, setPlaying] = createSignal(false);
+// The settings were opened from a game, which waits behind them, still to be seen.
+export const [overGame, setOverGame] = createSignal(false);
 export const [touchOn, setTouchOn] = createSignal(matchMedia("(pointer: coarse)").matches);
 export const [brush, setBrush] = createSignal(8);
 // On a touch screen painting has to be turned on, as touching the board plays.
