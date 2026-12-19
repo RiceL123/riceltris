@@ -459,9 +459,15 @@ func pick_theme(id: String) -> void:
 	set_setting("theme", id)
 
 
-## The theme after the one chosen, on the button that steps through them.
-func next_theme() -> String:
-	return THEMES[(theme_index(theme_choice()) + 1) % THEMES.size()][0]
+## The theme drawn, "light" or "dark", the system's looked up when that is the choice.
+func theme_drawn() -> String:
+	return "light" if Style.light else "dark"
+
+
+## The theme the button on the menu switches to: the other of light and dark from the one drawn. The system's is
+## picked on the Skins page or from the search.
+func flip_theme() -> String:
+	return "dark" if Style.light else "light"
 
 
 static func os_dark() -> bool:

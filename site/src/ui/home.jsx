@@ -10,7 +10,7 @@ import { Rates } from "./rates.jsx";
 import { MenuMotion } from "./motion.js";
 import { followTilt } from "./tilt.js";
 import { MenuFocus } from "./focus.js";
-import { nextTheme, pickTheme, themeIcon, themeName, themeNow } from "../themes.js";
+import { flipTheme, pickTheme, themeDrawn, themeIcon, themeName } from "../themes.js";
 import { buildScene } from "./scenes.jsx";
 import { Control } from "./under.jsx";
 import { Icon, Seg, ago, keyLabel } from "./widgets.jsx";
@@ -487,7 +487,7 @@ export function Home(props) {
           </button>
           <nav class="quick">
             <button title="Settings" onClick={() => open("handling")}><Icon name="settings" /></button>
-            <button title={`Theme: ${themeName(themeNow())}`} onClick={() => pickTheme(app, nextTheme(themeNow()))}><Icon name={themeIcon(themeNow())} /></button>
+            <button title={`Switch to ${themeName(flipTheme())}`} onClick={() => pickTheme(app, flipTheme())}><Icon name={themeIcon(themeDrawn())} /></button>
             <button title="About" onClick={() => open("about")}><Icon name="about" /></button>
             <button title="Search" class={{ on: scene()?.key === "search" }} onClick={() => app.openSearch()}><Icon name="search" /></button>
           </nav>

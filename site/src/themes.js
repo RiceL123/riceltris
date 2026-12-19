@@ -8,8 +8,8 @@ import { accent } from "./accent.js";
 // is the base's too (--at), so a theme only decides how.
 // Picked on the Skins page and kept in the settings; ?theme=<id> picks one for the visit. A theme picked once the
 // page is drawn wipes in over the old one along a slanted edge, the old held as a picture until the edge has passed.
-// The choices, in the order of the light/dark/system switch the button on the menu steps through: the system's
-// (dark or light, as it prefers), the light one, the dark one.
+// The choices: the system's (dark or light, as it prefers), the light one, the dark one. The button on the menu only
+// switches between light and dark; the system's is picked on the Skins page or from the search.
 export const THEMES = [
   ["system", "System", "system"],
   ["light", "Light", "sun"],
@@ -20,8 +20,6 @@ const known = (id) => THEMES.some(([k]) => k === id);
 const entry = (id) => THEMES.find(([k]) => k === id) ?? THEMES[0];
 export const themeName = (id) => entry(id)[1];
 export const themeIcon = (id) => entry(id)[2];
-/** The choice after `id` on the button that steps through them. */
-export const nextTheme = (id) => THEMES[(THEMES.indexOf(entry(id)) + 1) % THEMES.length][0];
 const prefersDark = matchMedia("(prefers-color-scheme: dark)");
 /** The theme drawn for choice `id`. */
 const resolve = (id) => (id === "system" ? (prefersDark.matches ? "dark" : "light") : id);
@@ -33,6 +31,11 @@ let wanted = null;
 // The choice on show, which may be the system's.
 const [shown, setShown] = createSignal(THEMES[0][0]);
 export const themeNow = shown;
+// The theme drawn, light or dark, the system's looked up when that is the choice.
+const [drawn, setDrawn] = createSignal(resolve(THEMES[0][0]));
+export const themeDrawn = drawn;
+/** The theme the button on the menu switches to: the other of light and dark from the one drawn. */
+export const flipTheme = () => (drawn() === "light" ? "dark" : "light");
 
 // For the visit, from the address, until one is picked.
 const asked = new URLSearchParams(location.search).get("theme");
@@ -61,12 +64,15 @@ function fetchTheme(id) {
 export function showTheme(id, wipe = true) {
   if (!known(id)) id = "system";
   setShown(id);
+  setDrawn(resolve(id));
   return drawTheme(resolve(id), wipe);
 }
 
 // The system's choice follows it when it turns light or dark.
 prefersDark.addEventListener("change", () => {
-  if (shown() === "system") drawTheme(resolve("system"));
+  if (shown() !== "system") return;
+  setDrawn(resolve("system"));
+  drawTheme(resolve("system"));
 });
 
 async function drawTheme(id, wipe = true) {

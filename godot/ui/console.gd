@@ -516,7 +516,7 @@ func _build_brand() -> void:
 				if q[0] == "search":
 					app.open_search()
 				elif q[0] == "theme":
-					app.pick_theme(app.next_theme())
+					app.pick_theme(app.flip_theme())
 				else:
 					pages.open_scene(q[1]))
 		b.tooltip_text = q[2]
@@ -525,11 +525,11 @@ func _build_brand() -> void:
 
 
 func _theme_icon() -> String:
-	return app.THEMES[app.theme_index(app.theme_choice())][2]
+	return app.THEMES[app.theme_index(app.theme_drawn())][2]
 
 
 func _name_theme() -> void:
-	_quick[1].tooltip_text = "Theme: " + str(app.THEMES[app.theme_index(app.theme_choice())][1])
+	_quick[1].tooltip_text = "Switch to " + str(app.THEMES[app.theme_index(app.flip_theme())][1])
 
 
 ## The theme changed: everything on the menu draws itself again, in its colours.
