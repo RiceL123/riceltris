@@ -46,6 +46,50 @@ function loadTextures(then) {
     img.src = url;
   }
 }
+// The dark theme's ground, as its menu draws it (style.css, .console): near-black, a faint line every 3 pixels and a
+// grid of faint blue lines 96 pixels apart. One tile of it, drawn once.
+let darkTile = null;
+function darkGround() {
+  if (darkTile) return darkTile;
+  darkTile = document.createElement("canvas");
+  darkTile.width = darkTile.height = 96;
+  const t = darkTile.getContext("2d");
+  t.fillStyle = "#101214";
+  t.fillRect(0, 0, 96, 96);
+  t.fillStyle = "rgba(255, 255, 255, 0.022)";
+  for (let y = 95; y >= 0; y -= 3) t.fillRect(0, y, 96, 1);
+  t.fillStyle = "rgba(150, 200, 240, 0.045)";
+  t.fillRect(0, 0, 96, 1);
+  t.fillRect(0, 0, 1, 96);
+  return darkTile;
+}
+// The light theme's halftone, as its menu prints it (themes/light/theme.css, .sweep): dots 9 pixels apart in two
+// patches that fade out, one at the top left and a bigger one at the bottom right. Drawn once for a screen size and
+// pixel density, `w` by `h` CSS pixels.
+let halftone = null;
+function lightHalftone(w, h, dpr) {
+  if (halftone?.width === Math.ceil(w * dpr) && halftone?.height === Math.ceil(h * dpr)) return halftone;
+  halftone = document.createElement("canvas");
+  halftone.width = Math.ceil(w * dpr);
+  halftone.height = Math.ceil(h * dpr);
+  const t = halftone.getContext("2d");
+  t.scale(dpr, dpr);
+  // Each: its middle, half its width and height, its darkest, and how far out from the middle it stays that dark.
+  const patches = [[260, 160, 380, 280, 0.2, 0], [w - 290, h - 120, 450, 300, 0.22, 0.2]];
+  for (const [cx, cy, rx, ry, dark, flat] of patches) {
+    for (let y = Math.max(4.5, Math.floor((cy - ry) / 9) * 9 + 4.5); y < Math.min(h, cy + ry); y += 9) {
+      for (let x = Math.max(4.5, Math.floor((cx - rx) / 9) * 9 + 4.5); x < Math.min(w, cx + rx); x += 9) {
+        const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+        if (d >= 1) continue;
+        t.fillStyle = `rgba(0, 0, 0, ${dark * Math.min(1, (1 - d) / (1 - flat))})`;
+        t.beginPath();
+        t.arc(x, y, 1.8, 0, Math.PI * 2);
+        t.fill();
+      }
+    }
+  }
+  return halftone;
+}
 function setPalette() {
   light = document.documentElement.dataset.theme === "light";
   Object.assign(C, light ? LIGHT : DARK);
@@ -502,17 +546,25 @@ export class GameScreen {
     ctx.restore();
   }
 
-  /** Fills the current path with the ground: the dark theme's black, or the light theme's greyboard. */
+  /** Fills the current path with the ground: the dark theme's, as its menu has it, or the light theme's greyboard and halftone. */
   groundPath() {
     const ctx = this.ctx;
-    ctx.fillStyle = C.bg;
+    // Tiled from the screen's top left, where the menu's starts.
+    ctx.fillStyle = light ? C.bg : ctx.createPattern(darkGround(), "repeat");
     ctx.fill();
-    if (!light || !textures.ground) return;
-    ctx.save();
-    ctx.globalCompositeOperation = "soft-light";
-    ctx.fillStyle = this.texture("ground");
+    if (!light) return;
+    if (textures.ground) {
+      ctx.save();
+      ctx.globalCompositeOperation = "soft-light";
+      ctx.fillStyle = this.texture("ground");
+      ctx.fill();
+      ctx.restore();
+    }
+    // The halftone over it, from the screen's top left.
+    const dots = ctx.createPattern(lightHalftone(this.L.cssW, this.L.cssH, this.dpr), "no-repeat");
+    dots.setTransform(new DOMMatrix().scaleSelf(1 / this.dpr));
+    ctx.fillStyle = dots;
     ctx.fill();
-    ctx.restore();
   }
 
   ground(x, y, w, h) {
