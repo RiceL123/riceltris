@@ -449,6 +449,24 @@ static func surface(ci: CanvasItem, pts: PackedVector2Array, on_paper := true) -
 	ci.draw_colored_polygon(pts, Color.WHITE, uvs, tex)
 
 
+## The dark theme's ground over `size` from the top left, as its menu has it and the game behind it: `bg`, a faint line
+## every 3 pixels and a grid of faint blue lines 96 pixels apart.
+static func dark_ground(ci: CanvasItem, size: Vector2, bg := Color("101214")) -> void:
+	ci.draw_rect(Rect2(Vector2.ZERO, size), bg)
+	var y := 0.0
+	while y < size.y:
+		ci.draw_rect(Rect2(0, y, size.x, 1), Color(1, 1, 1, 0.022))
+		y += 3
+	var x := 0.0
+	while x < size.x:
+		ci.draw_rect(Rect2(x, 0, 1, size.y), Color(0.588, 0.784, 0.941, 0.045))
+		x += 96
+	y = 0.0
+	while y < size.y:
+		ci.draw_rect(Rect2(0, y, size.x, 1), Color(0.588, 0.784, 0.941, 0.045))
+		y += 96
+
+
 ## The light theme's ground over `r`.
 static func ground(ci: CanvasItem, r: Rect2) -> void:
 	var o := ci.get_global_transform().origin

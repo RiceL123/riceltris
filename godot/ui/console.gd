@@ -23,8 +23,6 @@ const DIM := Color("8a8d94")
 const PANEL := Color("16191c")
 const PILL := Color("1b1e22")
 const EDGE := Color("3a3e45")
-const GRID := Color(0.588, 0.784, 0.941, 0.045)
-const SCAN := Color(1, 1, 1, 0.022)
 ## How much of the ground covers a game waiting behind settings opened from it, in each theme.
 const OVER_DARK := 0.62
 const OVER_LIGHT := Color(201 / 255.0, 199 / 255.0, 192 / 255.0, 0.6)
@@ -432,19 +430,7 @@ func _draw() -> void:
 		else:
 			Light.back(self, size)
 		return
-	draw_rect(Rect2(Vector2.ZERO, size), Color(BG, OVER_DARK) if over else BG)
-	var y := 0.0
-	while y < size.y:
-		draw_rect(Rect2(0, y, size.x, 1), SCAN)
-		y += 3
-	var x := 0.0
-	while x < size.x:
-		draw_rect(Rect2(x, 0, 1, size.y), GRID)
-		x += 96
-	y = 0.0
-	while y < size.y:
-		draw_rect(Rect2(0, y, size.x, 1), GRID)
-		y += 96
+	Style.dark_ground(self, size, Color(BG, OVER_DARK) if over else BG)
 
 
 func _draw_deco() -> void:

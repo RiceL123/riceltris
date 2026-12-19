@@ -2308,7 +2308,7 @@ func _draw() -> void:
 	if Style.light:
 		Style.ground(self, Rect2(Vector2.ZERO, stage))
 	else:
-		draw_rect(Rect2(Vector2.ZERO, stage), Style.BG)
+		Style.dark_ground(self, stage)
 	var play := _touch_layout(stage)
 	if touch_on:
 		_draw_touch()
