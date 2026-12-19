@@ -16,7 +16,8 @@ pub const WEB: u8 = 8;
 const GODOT: u8 = DESKTOP | DESKTOP_WEB;
 const ALL: u8 = TERMINAL | GODOT | WEB;
 
-/// The name of the engine's credit, whose version the Godot client takes from the running engine.
+/// The name of the engine's credit. Its version is the one the release workflow exports with; the Godot client gives the
+/// running engine's.
 pub const GODOT_ENGINE: &str = "Godot Engine";
 
 pub struct Credit {
@@ -48,6 +49,11 @@ const fn credit(
     Credit { name, role, author, license, url, version, clients }
 }
 
+/// What the desktop app is built on, which the browser client credits as well: the engine and its Rust bindings.
+pub fn engine() -> impl Iterator<Item = &'static Credit> {
+    LIBRARIES.iter().filter(|c| c.clients == GODOT)
+}
+
 /// The libraries used by a client, in the order they are credited.
 pub fn libraries(client: u8) -> impl Iterator<Item = &'static Credit> {
     LIBRARIES.iter().filter(move |c| c.used_by(client))
@@ -67,7 +73,7 @@ pub const BOT: Credit = credit(
 // and site/public/themes/light/fonts/): change them with the files.
 pub const LIBRARIES: &[Credit] = &[
     credit("Rust", "Language and compiler of the core", "The Rust Project Developers", "MIT OR Apache-2.0", "https://www.rust-lang.org", env!("RICELTRIS_V_RUSTC"), ALL),
-    credit(GODOT_ENGINE, "Desktop frontend", "Juan Linietsky, Ariel Manzur and contributors", "MIT", "https://godotengine.org", "", GODOT),
+    credit(GODOT_ENGINE, "Desktop frontend", "Juan Linietsky, Ariel Manzur and contributors", "MIT", "https://godotengine.org", env!("RICELTRIS_V_GODOT_ENGINE"), GODOT),
     credit("godot-rust (gdext)", "Rust bindings for Godot", "godot-rust contributors", "MPL-2.0", "https://github.com/godot-rust/gdext", env!("RICELTRIS_V_GODOT"), GODOT),
     credit("Emscripten", "Cold Clear in the browser", "Emscripten contributors", "MIT OR NCSA", "https://emscripten.org", env!("RICELTRIS_V_EMSCRIPTEN"), DESKTOP_WEB | WEB),
     credit("ratatui", "Terminal UI", "ratatui developers", "MIT", "https://github.com/ratatui/ratatui", env!("RICELTRIS_V_RATATUI"), TERMINAL),

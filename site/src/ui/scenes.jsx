@@ -436,6 +436,7 @@ function about(app) {
     },
     credit(a.bot, "The opponent"),
     ...a.libraries.map((l) => credit(l, "Built with")),
+    ...(a.desktop ?? []).map((l) => credit(l, "The desktop app")),
   ];
   return {
     width: BOARD, items: () => items, sweeps: true, plain: true,

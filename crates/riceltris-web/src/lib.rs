@@ -633,6 +633,7 @@ pub fn about_info() -> String {
         "languages": about::LANGUAGES,
         "bot": credit(&about::BOT),
         "libraries": about::libraries(about::WEB).map(credit).collect::<Vec<_>>(),
+        "desktop": about::engine().map(credit).collect::<Vec<_>>(),
     })
     .to_string()
 }
