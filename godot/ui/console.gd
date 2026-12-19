@@ -30,7 +30,7 @@ const OVER_DARK := 0.62
 const OVER_LIGHT := Color(201 / 255.0, 199 / 255.0, 192 / 255.0, 0.6)
 const STROKE := 1.4
 ## What each tile says, its icon, and the page it opens.
-const TILES := [["Handling", "settings", "handling"], ["Controls", "controls", "controls"], ["Skins", "skins", "skin"],
+const TILES := [["Handling", "settings", "handling"], ["Controls", "controls", "controls"], ["Appearance", "skins", "skin"],
 	["Sound", "sound", "sound"], ["Replays", "replays", "replays"], ["Scoring", "scoring", "scoring"],
 	["Cold Clear", "bot", "bot"], ["About", "about", "about"]]
 const TILT := preload("res://ui/tilt.gdshader")

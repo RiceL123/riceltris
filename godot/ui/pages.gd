@@ -5,7 +5,7 @@ extends CanvasLayer
 const RANDOMIZERS := ["7-bag", "14-bag", "Random"]
 const TABS := ["play", "lan", "replays", "scoring", "settings", "about"]
 const TAB_LABELS := {"play": "Play", "lan": "LAN", "replays": "Replays", "scoring": "Scoring", "settings": "Settings", "about": "About"}
-const SETTING_TABS := [["Handling", "handling"], ["Controls", "controls"], ["Cold Clear", "bot"], ["Sound", "sound"], ["Skin", "skin"]]
+const SETTING_TABS := [["Handling", "handling"], ["Controls", "controls"], ["Cold Clear", "bot"], ["Sound", "sound"], ["Appearance", "skin"]]
 ## The menu and its pages in the order the shoulder buttons go through them.
 const SCENE_ORDER := ["", "handling", "controls", "skin", "sound", "replays", "scoring", "bot", "about", "lan"]
 

@@ -62,7 +62,7 @@ func build(key: String) -> Dictionary:
 		"controls": more = {"items": _controls(), "width": WIDE}
 		"bot": more = {"items": _bot()}
 		"sound": more = {"items": _sound()}
-		"skin": more = {"items": _skin_items(), "start": "skin:" + str(app.cfg.skin), "sweeps": true}
+		"skin": more = {"items": _skin_items(), "start": "theme", "sweeps": true}
 		"replays": more = {"items": _replays(), "sweeps": true}
 		"scoring": more = {"items": _scoring(), "width": WIDE, "sweeps": true}
 		"about": more = {"items": _about(), "sweeps": true, "plain": true}
@@ -286,7 +286,15 @@ func _skin_items() -> Array:
 	if _skins.is_empty():
 		for value: String in app.skin_choices():
 			_skins.append([value, app.skin_data(value)])
+	# The page's settings come first, where they are seen; the skins, of which there are many, after them.
 	var out: Array = []
+	var theme: int = app.theme_index(app.theme_choice())
+	out.append(_item("theme", "Theme", str(app.THEMES[theme][1]), "How the menu is drawn: light, dark, or as your system is.",
+		_pick(app.THEMES.map(func(t: Array) -> String: return t[1]), theme, func(i: int) -> void:
+			app.pick_theme(app.THEMES[i][0])
+			_changed())))
+	out.append(_item("shake", "Board shake", _on_off("shake"), "On clears, spins and incoming garbage.", _switch("shake")))
+	out.append(_item("effects", "Clear effects", _on_off("effects"), "Pixel bursts on clears and spins.", _switch("effects")))
 	for s: Array in _skins:
 		var value: String = s[0]
 		var data: Dictionary = s[1]
@@ -307,13 +315,6 @@ func _skin_items() -> Array:
 				"find": "skin" if used else "", "skin": data, "view": DEMO if broken != "" else {"kind": "demo", "skin": data},
 				"prompt": "" if used or broken != "" else "Click the board to use it",
 			}))
-	var theme: int = app.theme_index(app.theme_choice())
-	out.append(_item("theme", "Theme", str(app.THEMES[theme][1]), "How the menu is drawn: light, dark, or as your system is.",
-		_pick(app.THEMES.map(func(t: Array) -> String: return t[1]), theme, func(i: int) -> void:
-			app.pick_theme(app.THEMES[i][0])
-			_changed())))
-	out.append(_item("shake", "Board shake", _on_off("shake"), "On clears, spins and incoming garbage.", _switch("shake")))
-	out.append(_item("effects", "Clear effects", _on_off("effects"), "Pixel bursts on clears and spins.", _switch("effects")))
 	out.append(_item("import", "Add a skin", "", "An image strip: Jstris (9:1) or TETR.IO legacy (372×30).",
 		_acts([_files_act(app.SKIN_DIR, "skin", "Choose an image")])))
 	return out

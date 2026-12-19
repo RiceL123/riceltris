@@ -6,10 +6,10 @@ import { accent } from "./accent.js";
 // nothing the menu's motion measures: where those parts stand is the base's, and a theme moves them only through
 // the variables the base places them with (scripts/check-themes.mjs holds them to it). When each part comes in
 // is the base's too (--at), so a theme only decides how.
-// Picked on the Skins page and kept in the settings; ?theme=<id> picks one for the visit. A theme picked once the
+// Picked on the Appearance page and kept in the settings; ?theme=<id> picks one for the visit. A theme picked once the
 // page is drawn wipes in over the old one along a slanted edge, the old held as a picture until the edge has passed.
 // The choices: the system's (dark or light, as it prefers), the light one, the dark one. The button on the menu only
-// switches between light and dark; the system's is picked on the Skins page or from the search.
+// switches between light and dark; the system's is picked on the Appearance page or from the search.
 export const THEMES = [
   ["system", "System", "system"],
   ["light", "Light", "sun"],

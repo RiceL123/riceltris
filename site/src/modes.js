@@ -12,14 +12,14 @@ export const TABS = [["", "play", "Play"], ["lan", "lan", "LAN"], ["replays", "r
 export const MENU_PAGES = [
   ["Handling", "settings", "handling", "How pieces move when you hold a direction."],
   ["Controls", "controls", "controls", "Keyboard and controller bindings."],
-  ["Skins", "skins", "skins", "Block style for every board."],
+  ["Appearance", "skins", "skins", "Theme, accent, effects and the blocks' style."],
   ["Sound", "sound", "sound", "Sound pack, voice and volume."],
   ["Replays", "replays", "replays", "Watch, export or delete your recent rounds."],
   ["Scoring", "scoring", "scoring", "How lines turn into attack."],
   ["Cold Clear", "bot", "coldclear", "How the versus bot plays."],
   ["About", "about", "about", "Who made it, and what it is made with."],
 ];
-export const SETTING_TABS = [["Handling", "handling"], ["Controls", "controls"], ["Cold Clear", "coldclear"], ["Sound", "sound"], ["Skin", "skins"]];
+export const SETTING_TABS = [["Handling", "handling"], ["Controls", "controls"], ["Cold Clear", "coldclear"], ["Sound", "sound"], ["Appearance", "skins"]];
 
 // What the weights of Cold Clear's search are called, and how far they go: key, name, low, high, step, what it is.
 export const NODE_LADDER = [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 300000, 500000, 1000000];

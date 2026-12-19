@@ -465,7 +465,7 @@ func theme_drawn() -> String:
 
 
 ## The theme the button on the menu switches to: the other of light and dark from the one drawn. The system's is
-## picked on the Skins page or from the search.
+## picked on the Appearance page or from the search.
 func flip_theme() -> String:
 	return "dark" if Style.light else "light"
 

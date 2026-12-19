@@ -256,7 +256,8 @@ function skins(app, ui) {
     ui.pick(`file:${f.name}`);
   });
   const add = { label: "Add your own", quiet: true, run: bring };
-  const extras = [
+  // The page's settings come first, where they are seen; the skins, of which there are many, after them.
+  const looks = [
     {
       id: "theme", label: "Theme", value: () => themeName(themeNow()), hint: "How the menu is drawn, in your accent.",
       control: { type: "pick", labels: () => THEMES.map(([, name]) => name), current: () => THEMES.findIndex(([id]) => id === themeNow()), pick: (i) => pickTheme(app, THEMES[i][0]) },
@@ -269,9 +270,12 @@ function skins(app, ui) {
     { id: "scuffed", label: "Scuffed", value: () => (isScuffed() ? "On" : "Off"), hint: "A bad upload: crunchy sound, a blocky picture, explosions and far more shake.", control: onOff(isScuffed, (on) => scuff(app, on)) },
     { id: "shake", label: "Board shake", value: () => (settings.shake ? "On" : "Off"), hint: "On clears, spins and incoming garbage.", control: onOff(() => settings.shake, (on) => app.set("shake", on)) },
     { id: "effects", label: "Clear effects", value: () => (settings.effects ? "On" : "Off"), hint: "Pixel bursts on clears and spins.", control: onOff(() => settings.effects, (on) => app.set("effects", on)) },
+  ];
+  const importer = [
     { id: "import", label: "Add a skin", hint: "An image strip: Jstris (9:1) or TETR.IO legacy (372×30).", control: { type: "acts", acts: () => [{ label: "Choose an image", run: bring }] } },
   ];
   const items = createMemo(() => (choices().length ? [
+    ...looks,
     ...choices().map((c) => ({
       id: c.id, label: c.name, skin: c.skin,
       lead: () => <Swatch skin={c.skin} />,
@@ -280,9 +284,9 @@ function skins(app, ui) {
       prompt: () => (used(c) ? "" : "Click the board to use it"),
       control: { type: "acts", acts: () => [used(c) ? { label: "In use", off: true } : { label: "Select skin", icon: "skins", run: () => use(c.id) }, add] },
     })),
-    ...extras,
+    ...importer,
   ] : []));
-  return { width: BOARD, items, sweeps: true, start: () => settings.skin, View: (props) => <DemoBoard skin={props.item?.skin} /> };
+  return { width: BOARD, items, sweeps: true, start: () => "theme", View: (props) => <DemoBoard skin={props.item?.skin} /> };
 }
 
 // What each saved round came to. A round never changes, so it is only worked out once.

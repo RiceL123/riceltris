@@ -255,7 +255,8 @@ html[data-theme=light] .console .frame::after { display: none; }
 html[data-theme=light] .console .frame .mark { display: none; }
 html[data-theme=light] .console .frame .corner { border: 0; }
 html[data-theme=light] .console .frame .corner:is(.bl, .br) { display: none; }
-/* the tab: the bezel's own paper, where the well is cut away around the name (see .well) */
+/* the tab: the bezel's own paper, where the well is cut away around the name (see .well); the heading in the well
+   starts past it, at --tab-right */
 html[data-theme=light] .console .frame .corner.tl {
   left: -14px; top: -14px; z-index: 3; width: auto; height: 68px; padding: 14px 24px 0 36px;
   display: flex; align-items: center;
@@ -272,7 +273,7 @@ html[data-theme=light] .console:has(.card.on[data-mode="4"]) .frame .corner.tl::
 html[data-theme=light] .console.viewing:has(.card.on[data-mode]) .frame .corner.tl::before { content: "Preview"; }
 html[data-theme=light] .console.scene:has(.tile.on[data-tile="0"]) .frame .corner.tl::before { content: "Handling"; }
 html[data-theme=light] .console.scene:has(.tile.on[data-tile="1"]) .frame .corner.tl::before { content: "Controls"; }
-html[data-theme=light] .console.scene:has(.tile.on[data-tile="2"]) .frame .corner.tl::before { content: "Skins"; }
+html[data-theme=light] .console.scene:has(.tile.on[data-tile="2"]) .frame .corner.tl::before { content: "Appearance"; }
 html[data-theme=light] .console.scene:has(.tile.on[data-tile="3"]) .frame .corner.tl::before { content: "Sound"; }
 html[data-theme=light] .console.scene:has(.tile.on[data-tile="4"]) .frame .corner.tl::before { content: "Replays"; }
 html[data-theme=light] .console.scene:has(.tile.on[data-tile="5"]) .frame .corner.tl::before { content: "Scoring"; }
@@ -383,10 +384,10 @@ html[data-theme=light] .console .fsub { font: 400 14px/1.35 var(--sans); letter-
 html[data-theme=light] .console.solo.fitted .fsub { font-size: 13px; max-width: 290px; }
 /* On the menu the tab carries the mode's name; the title shows again over a preview. */
 html[data-theme=light] .console:not(.scene, .viewing) .fname { display: none; }
-html[data-theme=light] .console.fitted .fhead { left: 236px; top: 19px; right: 26px; min-height: 28px; align-items: center; }
+html[data-theme=light] .console.fitted .fhead { left: calc(var(--tab-right, 202px) + 34px); top: 19px; right: 26px; min-height: 28px; align-items: center; }
 html[data-theme=light] .console .fname { white-space: nowrap; flex: none; }
 html[data-theme=light] .console.fitted.solo .fhead { left: 22px; right: 22px; top: 70px; }
-html[data-theme=light] .console.mid.fitted .fhead { left: 236px; right: 18px; top: 14px; flex-direction: column; align-items: flex-start; gap: 5px; }
+html[data-theme=light] .console.mid.fitted .fhead { left: calc(var(--tab-right, 202px) + 34px); right: 18px; top: 14px; flex-direction: column; align-items: flex-start; gap: 5px; }
 html[data-theme=light] .console.mid.fitted .fname { font-size: 22px; }
 html[data-theme=light] .console.mid.fitted .fsub { max-width: none; font-size: 13px; text-align: left; text-wrap: balance; }
 html[data-theme=light] .console.scene.fitted:not(.mid) .fsub {

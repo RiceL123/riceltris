@@ -3,12 +3,12 @@ import { settings } from "./state.js";
 
 // Scuffed: the game as a bad upload. A game is shown through a starved video codec (codec.js) and the menu through
 // a filter that fakes one, every sound is crushed like a low-bitrate rip (audio.js), hard drops and clears go off
-// like explosions, and the boards shake far harder. On from the Skins page, or for one visit with ?lq in the address.
+// like explosions, and the boards shake far harder. On from the Appearance page, or for one visit with ?lq in the address.
 export const [lq, setLq] = createSignal(new URLSearchParams(location.search).has("lq"));
 export const scuffed = { on: false };
 export const isScuffed = () => settings.scuffed || lq();
 
-// From the Skins page: kept in the settings, and the visit's ?lq let go. Turned on, it says so with a bang.
+// From the Appearance page: kept in the settings, and the visit's ?lq let go. Turned on, it says so with a bang.
 export function scuff(app, on) {
   setLq(false);
   app.set("scuffed", on);
