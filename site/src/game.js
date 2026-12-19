@@ -423,46 +423,50 @@ export class GameScreen {
     this.ctx.fill();
   }
 
-  /** A black well for the light theme's boards: a rounded rectangle. */
-  well(x, y, w, h, r = this.L.cw * WELL_R) {
+  /**
+   * A black well for the light theme's boards: a rounded rectangle, or with `tab` (from tab()) cut out of its top left
+   * corner for a name, the tab's foot rounding into the well and the well's corners beside it rounding away. The well
+   * is shaped, not covered, so nothing of it shows at the tab's edges.
+   */
+  well(x, y, w, h, r = this.L.cw * WELL_R, tab = null) {
     const ctx = this.ctx;
     ctx.fillStyle = C.field;
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
+    if (!tab) ctx.roundRect(x, y, w, h, r);
+    else {
+      const { tw, th, round: k } = tab;
+      ctx.moveTo(x, y + th + k);
+      ctx.arcTo(x, y + th, x + k, y + th, k);
+      ctx.arcTo(x + tw, y + th, x + tw, y, k);
+      ctx.arcTo(x + tw, y, x + w, y, k);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.closePath();
+    }
     ctx.fill();
   }
 
-  /**
-   * The light theme's name for a well: a tab of what is around the well, the panel's paper when `onPanel` or else the
-   * ground, cut into its top left corner and joined to its edges by two inverted curves.
-   */
-  notch(x, y, label, onPanel, unit = this.L.cw) {
+  /** The size of a well's name tab for `label`: its width, its height and the radius its corners round by. */
+  tab(label, unit = this.L.cw) {
     const ctx = this.ctx;
     const size = unit * 1.3;
     ctx.font = `700 ${size}px ${DISPLAY}`;
     ctx.letterSpacing = `${Math.round(size * 0.12)}px`;
-    const tw = ctx.measureText(label).width + unit * 2;
     const th = unit * 1.75;
-    const r = th * 0.4;
-    ctx.beginPath();
-    // A pixel over the well's edges, so none of its rim shows past the tab.
-    ctx.roundRect(x - 1, y - 1, tw + 1, th + 1, [0, 0, r, 0]);
-    // The inverted curves: from the tab's right side along the well's top, and from its foot down the well's left.
-    for (const [cx, cy] of [[x + tw, y], [x, y + th]]) {
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + r, cy);
-      ctx.arc(cx + r, cy + r, r, -Math.PI / 2, Math.PI, true);
-      ctx.closePath();
-    }
-    // And over the rim of the well's left edge, beside the lower curve.
-    ctx.rect(x - 1, y + th - 1, 1.5, r + 1);
-    if (onPanel) this.paper();
-    else this.groundPath();
+    return { tw: ctx.measureText(label).width + unit * 2, th, round: th * 0.4, size };
+  }
+
+  /** The name in a well's tab, on what lies around the well, which shows there as the well is cut away. */
+  tabLabel(x, y, label, tab, unit = this.L.cw) {
+    const ctx = this.ctx;
+    ctx.font = `700 ${tab.size}px ${DISPLAY}`;
+    ctx.letterSpacing = `${Math.round(tab.size * 0.12)}px`;
     ctx.fillStyle = C.text;
     ctx.textBaseline = "middle";
     ctx.textAlign = "left";
     // A little over the middle of the tab, which the curve below it makes look lower than it is.
-    ctx.fillText(label, x + unit * 0.9, y + th * 0.43);
+    ctx.fillText(label, x + unit * 0.9, y + tab.th * 0.43);
   }
 
   /** Fills the current path with the light theme's paper: its colour, the tooth laid in soft-light, a veil of the colour. */
@@ -566,7 +570,7 @@ export class GameScreen {
     const rect = this.boxRect(col, row, w, h);
     const [l, r] = this.boxInset(side).map((v) => v * this.L.cw);
     const up = light ? this.L.ch * BOX_LIFT : 0;
-    this.titled([rect[0] + l, rect[1] - up, rect[2] - l - r, rect[3] + up], title, this.L.cw, !this.L.portrait);
+    this.titled([rect[0] + l, rect[1] - up, rect[2] - l - r, rect[3] + up], title, this.L.cw);
   }
 
   /**
@@ -577,11 +581,12 @@ export class GameScreen {
     return !light ? [0, 0] : side < 0 ? [0.2, 0.6] : side > 0 ? [0.85, 0.2] : [0, 0];
   }
 
-  /** A box for hold or next at `rect`, in pixels, named `title`; `onPanel` when it sits on a player's panel. */
-  titled(rect, title, unit, onPanel) {
+  /** A box for hold or next at `rect`, in pixels, named `title`. */
+  titled(rect, title, unit) {
     if (light) {
-      this.well(...rect, unit * WELL_R);
-      this.notch(rect[0], rect[1], title, onPanel, unit);
+      const tab = this.tab(title, unit);
+      this.well(...rect, unit * WELL_R, tab);
+      this.tabLabel(rect[0], rect[1], title, tab, unit);
       return;
     }
     this.ctx.fillStyle = C.panel;
@@ -773,7 +778,7 @@ export class GameScreen {
     const { hold, next: queue, across, piece, k } = this.L;
     const { skin } = this.app;
     const sheet = this.sprites.sheet(skin, piece, this.dpr);
-    const box = (rect, title) => this.titled(rect, title, 6.4 * k, false);
+    const box = (rect, title) => this.titled(rect, title, 6.4 * k);
     const put = (kind, x, y, w, h, used) => drawPiece(this.ctx, this.pieceCells[kind], kind, x + (w - 4 * piece) / 2, y + (h - 2 * piece) / 2, piece, skin, used, sheet);
     const lip = 5 * k;
     if (s.can_hold) box(hold, "HOLD");
