@@ -207,7 +207,11 @@ export function Home(props) {
   const bring = (smooth) => {
     const el = fitted() && scene() && selectedCard();
     if (!el) return;
-    const to = Math.max(0, Math.min(column.scrollHeight - column.clientHeight, el.offsetTop + el.offsetHeight / 2 - column.clientHeight / 2));
+    // In whole rows, so the card at the bottom stays cut through its middle (fitRows), until the list's end.
+    const [a, b] = column.children;
+    const pitch = b ? b.offsetTop - a.offsetTop : 1;
+    const centred = el.offsetTop + el.offsetHeight / 2 - column.clientHeight / 2;
+    const to = Math.max(0, Math.min(column.scrollHeight - column.clientHeight, Math.round(centred / pitch) * pitch));
     glide = smooth && !reduced() ? { to, at: column.scrollTop } : null;
     if (!glide) column.scrollTop = to;
   };

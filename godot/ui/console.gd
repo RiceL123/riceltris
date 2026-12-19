@@ -991,7 +991,8 @@ func _measure_reel() -> void:
 ## the pointer then, for the second click.
 func _center_item(smooth: bool) -> void:
 	var top := _item * (_row.y + _row_gap)
-	var want := top + _row.y / 2.0 - _reel.size.y / 2.0
+	# In whole rows, so the card at the bottom stays cut through its middle (_measure_reel), until the list's end.
+	var want := roundf((top + _row.y / 2.0 - _reel.size.y / 2.0) / (_row.y + _row_gap)) * (_row.y + _row_gap)
 	if smooth and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		want = clampf(_scroll_to, top + _row.y - _reel.size.y, top)
 	_scroll_to = clampf(want, 0.0, _scroll_max)
