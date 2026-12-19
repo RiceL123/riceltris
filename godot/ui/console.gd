@@ -762,7 +762,7 @@ func _draw_notice(ci: Control, b: Button) -> void:
 		tag = "UPDATE"
 		match u.state:
 			Updater.State.AVAILABLE:
-				title = "UPDATE TO V" + u.version
+				title = "GET V" + u.version
 				sub = "You have v%s · downloads and restarts" % Updater.current()
 			Updater.State.DOWNLOADING:
 				title = "UPDATING…"
