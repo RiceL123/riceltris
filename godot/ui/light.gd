@@ -231,6 +231,7 @@ static func sentence(s: String) -> String:
 ## The ground of the whole menu.
 static func back(ci: CanvasItem, size: Vector2) -> void:
 	ground(ci, Rect2(Vector2.ZERO, size))
+	Style.halftone(ci, size)
 
 
 ## The name of the mode or page, set huge and outlined along the bottom of the menu as a graphic.

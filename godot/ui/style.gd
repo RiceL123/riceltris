@@ -467,6 +467,40 @@ static func dark_ground(ci: CanvasItem, size: Vector2, bg := Color("101214")) ->
 		y += 96
 
 
+static var _halftone: ImageTexture
+static var _halftone_size := Vector2i.ZERO
+
+
+## The light theme's halftone over `size` from the top left, as the web's menu and game print it (site/src/game.js):
+## dots 9 pixels apart in two patches that fade out, one at the top left and a bigger one at the bottom right. Made
+## once for a size, as a picture.
+static func halftone(ci: CanvasItem, size: Vector2) -> void:
+	var s := Vector2i(size.ceil())
+	if s.x <= 0 or s.y <= 0:
+		return
+	if _halftone == null or _halftone_size != s:
+		var im := Image.create_empty(s.x, s.y, false, Image.FORMAT_RGBA8)
+		# Each: its middle, half its width and height, its darkest, and how far out from the middle it stays that dark.
+		for p: Array in [[260.0, 160.0, 380.0, 280.0, 0.2, 0.0], [s.x - 290.0, s.y - 120.0, 450.0, 300.0, 0.22, 0.2]]:
+			var c := Vector2(p[0], p[1])
+			var rad := Vector2(p[2], p[3])
+			var y := maxf(4.0, floorf((c.y - rad.y) / 9.0) * 9.0 + 4.0)
+			while y < minf(s.y - 3.0, c.y + rad.y):
+				var x := maxf(4.0, floorf((c.x - rad.x) / 9.0) * 9.0 + 4.0)
+				while x < minf(s.x - 3.0, c.x + rad.x):
+					var d := ((Vector2(x, y) - c) / rad).length()
+					if d < 1.0:
+						var col := Color(0, 0, 0, p[4] * minf(1.0, (1.0 - d) / (1.0 - p[5])))
+						# A round dot about 4 pixels across, the plus of two bars, its corners softer.
+						im.fill_rect(Rect2i(int(x) - 1, int(y) - 2, 2, 4), col)
+						im.fill_rect(Rect2i(int(x) - 2, int(y) - 1, 4, 2), col)
+					x += 9.0
+				y += 9.0
+		_halftone = ImageTexture.create_from_image(im)
+		_halftone_size = s
+	ci.draw_texture(_halftone, Vector2.ZERO)
+
+
 ## The light theme's ground over `r`.
 static func ground(ci: CanvasItem, r: Rect2) -> void:
 	var o := ci.get_global_transform().origin

@@ -2307,6 +2307,7 @@ func _draw() -> void:
 	var stage := get_viewport_rect().size
 	if Style.light:
 		Style.ground(self, Rect2(Vector2.ZERO, stage))
+		Style.halftone(self, stage)
 	else:
 		Style.dark_ground(self, stage)
 	var play := _touch_layout(stage)
