@@ -57,6 +57,15 @@ const orderItem = (app) => ({
 // Boards take keys, so on a touch screen they play themselves.
 const tryView = (app, ui) => () => <Show when={!touchOn()} fallback={<DemoBoard />}><TryBoard app={app} ui={ui} kind="zen" /></Show>;
 
+// The input display is set on the Controls page and on the Appearance page both; Controls is its home, where the search leads.
+const hudItem = (app) => ({
+  id: "hud", label: "Input display", value: () => (settings.input_hud ? "On" : "Off"), hint: "The buttons you press, beside the board in solo play and replays.",
+  control: onOff(() => settings.input_hud, (on) => app.set("input_hud", on)), home: "controls",
+});
+
+// A board to try, with the keys you press beside it while the display is on.
+const HudBoard = (props) => <TryBoard app={props.app} ui={props.ui} kind="zen" hud />;
+
 function handling(app, ui) {
   const step = (id, label, hint, fmt, props) => ({
     id, label, hint, value: () => fmt(settings[id]),
@@ -95,10 +104,7 @@ function controls(app, ui) {
     hint: "On a touch screen: fingers on the board, or buttons under it.",
     control: { type: "pick", labels: () => ["Gestures", "Buttons"], current: () => Math.max(0, touchKinds.indexOf(settings.touch)), pick: (i) => app.set("touch", touchKinds[i]) },
   };
-  const hud = {
-    id: "hud", label: "Input display", value: () => (settings.input_hud ? "On" : "Off"), hint: "The buttons you press, beside the board in solo play and replays.",
-    control: onOff(() => settings.input_hud, (on) => app.set("input_hud", on)),
-  };
+  const hud = hudItem(app);
   const chords = SHORTCUT_ORDER.map((id) => ({
     id: `shortcut-${id}`, label: SHORTCUT_LABELS[id], value: () => chordParts(settings.shortcuts[id], keyLabel).join(" ") || "—",
     hint: { search: "Jump to a page or a setting, from anywhere.", settings: "Open the settings from a game, and go back to it." }[id],
@@ -125,8 +131,7 @@ function controls(app, ui) {
             <For each={GESTURES}>{([glyph, how, what]) => <p><i aria-hidden="true">{glyph}</i><span>{how}</span><b>{what}</b></p>}</For>
           </div>
         </Match>
-        {/* A board to try, with the keys you press beside it while the display is on. */}
-        <Match when={props.item?.id === "hud" && !touchOn()}><TryBoard app={app} ui={ui} kind="zen" hud /></Match>
+        <Match when={props.item?.id === "hud" && !touchOn()}><HudBoard app={app} ui={ui} /></Match>
       </Switch>
     ),
   };
@@ -270,6 +275,7 @@ function skins(app, ui) {
     { id: "scuffed", label: "Scuffed", value: () => (isScuffed() ? "On" : "Off"), hint: "A bad upload: crunchy sound, a blocky picture, explosions and far more shake.", control: onOff(isScuffed, (on) => scuff(app, on)) },
     { id: "shake", label: "Board shake", value: () => (settings.shake ? "On" : "Off"), hint: "On clears, spins and incoming garbage.", control: onOff(() => settings.shake, (on) => app.set("shake", on)) },
     { id: "effects", label: "Clear effects", value: () => (settings.effects ? "On" : "Off"), hint: "Pixel bursts on clears and spins.", control: onOff(() => settings.effects, (on) => app.set("effects", on)) },
+    hudItem(app),
   ];
   const importer = [
     { id: "import", label: "Add a skin", hint: "An image strip: Jstris (9:1) or TETR.IO legacy (372×30).", control: { type: "acts", acts: () => [{ label: "Choose an image", run: bring }] } },
@@ -286,7 +292,10 @@ function skins(app, ui) {
     })),
     ...importer,
   ] : []));
-  return { width: BOARD, items, sweeps: true, start: () => "theme", View: (props) => <DemoBoard skin={props.item?.skin} /> };
+  const View = (props) => (
+    <Show when={props.item?.id === "hud" && !touchOn()} fallback={<DemoBoard skin={props.item?.skin} />}><HudBoard app={app} ui={ui} /></Show>
+  );
+  return { width: BOARD, items, sweeps: true, start: () => "theme", View };
 }
 
 // What each saved round came to. A round never changes, so it is only worked out once.

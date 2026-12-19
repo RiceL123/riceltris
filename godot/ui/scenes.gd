@@ -167,7 +167,7 @@ func _controls() -> Array:
 					app.save_settings()
 					_changed(), {"quiet": true}),
 			]), {"find": "bind-" + action, "action": action}))
-	out.append(_item("hud", "Input display", _on_off("input_hud"), "The buttons you press, beside the board in solo play and replays.", _switch("input_hud")))
+	out.append(_hud_item())
 	var uses := {"search": "Jump to a page or a setting, from anywhere.", "settings": "Open the settings from a game, and go back to it."}
 	for id: String in app.SHORTCUTS:
 		var text: String = app.shortcut_text(id)
@@ -185,11 +185,16 @@ func _controls() -> Array:
 	]), {"careful": true}))
 	var waiting: String = pages.capture_action
 	for it: Dictionary in out:
-		it.view = {"kind": "devices", "action": waiting if waiting in app.ACTION_ORDER else it.get("action", "")}
-		# A board to try, with the keys you press beside it while the display is on.
-		if it.id == "hud":
-			it.view = {"kind": "try", "board": "zen", "hud": true}
+		if it.id != "hud":
+			it.view = {"kind": "devices", "action": waiting if waiting in app.ACTION_ORDER else it.get("action", "")}
 	return out
+
+
+## The input display, which is set on the Controls page and on the Appearance page both. With it, a board to try, with
+## the keys you press beside it while the display is on.
+func _hud_item() -> Dictionary:
+	return _item("hud", "Input display", _on_off("input_hud"), "The buttons you press, beside the board in solo play and replays.",
+		_switch("input_hud"), {"view": {"kind": "try", "board": "zen", "hud": true}})
 
 
 func _bot() -> Array:
@@ -295,6 +300,7 @@ func _skin_items() -> Array:
 			_changed())))
 	out.append(_item("shake", "Board shake", _on_off("shake"), "On clears, spins and incoming garbage.", _switch("shake")))
 	out.append(_item("effects", "Clear effects", _on_off("effects"), "Pixel bursts on clears and spins.", _switch("effects")))
+	out.append(_hud_item())
 	for s: Array in _skins:
 		var value: String = s[0]
 		var data: Dictionary = s[1]
