@@ -22,6 +22,30 @@ const LIGHT = {
 };
 const C = { ...DARK, get accent() { return accent.hex; }, get onAccent() { return accent.on; } };
 let light = false;
+// The light theme's panels, in columns: the bezel's corners, how far in from its edges the wells in its corners stand,
+// and so the wells' own corners, which keep the curve of the bezel's around them. Its boxes reach this many rows higher
+// than the dark theme's, for the tab with their name to clear the first piece.
+const BEZEL_R = 1.8;
+const BEZEL_PAD = 0.6;
+const WELL_R = BEZEL_R - BEZEL_PAD;
+const BOX_LIFT = 0.35;
+// The light theme's textures (themes/light/textures/SOURCES.txt), laid in soft-light as its menu lays them: the
+// greyboard of the ground, at its own size, and the tooth of the paper, at 360 pixels a tile.
+const TEXTURES = { ground: ["themes/light/textures/greyboard.webp", 1], tooth: ["themes/light/textures/tooth.webp", 360 / 512] };
+const textures = {};
+/** Loads the light theme's textures, once, calling `then` as each arrives. */
+function loadTextures(then) {
+  for (const [name, [url]] of Object.entries(TEXTURES)) {
+    if (textures[name] !== undefined) continue;
+    textures[name] = null;
+    const img = new Image();
+    img.onload = () => {
+      textures[name] = img;
+      then();
+    };
+    img.src = url;
+  }
+}
 function setPalette() {
   light = document.documentElement.dataset.theme === "light";
   Object.assign(C, light ? LIGHT : DARK);
@@ -106,8 +130,10 @@ export class GameScreen {
     document.fonts.addEventListener("loadingdone", () => this.redraw());
     canvas.addEventListener("contextrestored", () => this.redraw());
     setPalette();
+    if (light) loadTextures(() => this.redraw());
     document.addEventListener("theme-change", () => {
       setPalette();
+      if (light) loadTextures(() => this.redraw());
       this.redraw();
     });
   }
@@ -398,7 +424,7 @@ export class GameScreen {
   }
 
   /** A black well for the light theme's boards: a rounded rectangle. */
-  well(x, y, w, h, r = this.L.cw * 0.9) {
+  well(x, y, w, h, r = this.L.cw * WELL_R) {
     const ctx = this.ctx;
     ctx.fillStyle = C.field;
     ctx.beginPath();
@@ -407,10 +433,10 @@ export class GameScreen {
   }
 
   /**
-   * The light theme's name for a well: a tab in the colour around the well, `behind`, cut into its top left corner and
-   * joined to its edges by two inverted curves.
+   * The light theme's name for a well: a tab of what is around the well, the panel's paper when `onPanel` or else the
+   * ground, cut into its top left corner and joined to its edges by two inverted curves.
    */
-  notch(x, y, label, behind, unit = this.L.cw) {
+  notch(x, y, label, onPanel, unit = this.L.cw) {
     const ctx = this.ctx;
     const size = unit * 1.3;
     ctx.font = `700 ${size}px ${DISPLAY}`;
@@ -418,7 +444,6 @@ export class GameScreen {
     const tw = ctx.measureText(label).width + unit * 2;
     const th = unit * 1.75;
     const r = th * 0.4;
-    ctx.fillStyle = behind;
     ctx.beginPath();
     // A pixel over the well's edges, so none of its rim shows past the tab.
     ctx.roundRect(x - 1, y - 1, tw + 1, th + 1, [0, 0, r, 0]);
@@ -431,11 +456,55 @@ export class GameScreen {
     }
     // And over the rim of the well's left edge, beside the lower curve.
     ctx.rect(x - 1, y + th - 1, 1.5, r + 1);
-    ctx.fill();
+    if (onPanel) this.paper();
+    else this.groundPath();
     ctx.fillStyle = C.text;
     ctx.textBaseline = "middle";
     ctx.textAlign = "left";
-    ctx.fillText(label, x + unit * 0.9, y + th / 2 + 1);
+    // A little over the middle of the tab, which the curve below it makes look lower than it is.
+    ctx.fillText(label, x + unit * 0.9, y + th * 0.43);
+  }
+
+  /** Fills the current path with the light theme's paper: its colour, the tooth laid in soft-light, a veil of the colour. */
+  paper() {
+    const ctx = this.ctx;
+    ctx.fillStyle = C.panel;
+    ctx.fill();
+    if (!textures.tooth) return;
+    ctx.save();
+    ctx.globalCompositeOperation = "soft-light";
+    ctx.fillStyle = this.texture("tooth");
+    ctx.fill();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "rgba(244, 243, 238, 0.45)";
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** Fills the current path with the ground: the dark theme's black, or the light theme's greyboard. */
+  groundPath() {
+    const ctx = this.ctx;
+    ctx.fillStyle = C.bg;
+    ctx.fill();
+    if (!light || !textures.ground) return;
+    ctx.save();
+    ctx.globalCompositeOperation = "soft-light";
+    ctx.fillStyle = this.texture("ground");
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ground(x, y, w, h) {
+    this.ctx.beginPath();
+    this.ctx.rect(x, y, w, h);
+    this.groundPath();
+  }
+
+  /** A texture as a pattern, tiled from the screen's top left so that every surface of it lines up. */
+  texture(name) {
+    const p = this.ctx.createPattern(textures[name], "repeat");
+    p.setTransform(new DOMMatrix().scaleSelf(TEXTURES[name][1]));
+    return p;
   }
 
   /** How far the light theme's well reaches past field `f` on every side. */
@@ -496,21 +565,23 @@ export class GameScreen {
   box(col, row, w, h, title, side = 0) {
     const rect = this.boxRect(col, row, w, h);
     const [l, r] = this.boxInset(side).map((v) => v * this.L.cw);
-    // In the light theme it reaches a little higher, for its tab to clear the first piece.
-    const up = light ? this.L.ch * 0.25 : 0;
+    const up = light ? this.L.ch * BOX_LIFT : 0;
     this.titled([rect[0] + l, rect[1] - up, rect[2] - l - r, rect[3] + up], title, this.L.cw, !this.L.portrait);
   }
 
-  /** How far, in columns, the light theme draws a box in from its left and right, to keep clear of the board's well. */
+  /**
+   * How far, in columns, the light theme draws a box in from its left and right, so that the panel's edge, the box and
+   * the board's well all stand the same distance apart.
+   */
   boxInset(side) {
-    return !light ? [0, 0] : side < 0 ? [0, 0.4] : side > 0 ? [0.6, 0] : [0, 0];
+    return !light ? [0, 0] : side < 0 ? [0.2, 0.6] : side > 0 ? [0.85, 0.2] : [0, 0];
   }
 
   /** A box for hold or next at `rect`, in pixels, named `title`; `onPanel` when it sits on a player's panel. */
   titled(rect, title, unit, onPanel) {
     if (light) {
-      this.well(...rect, unit * 0.9);
-      this.notch(rect[0], rect[1], title, onPanel ? C.panel : C.bg, unit);
+      this.well(...rect, unit * WELL_R);
+      this.notch(rect[0], rect[1], title, onPanel, unit);
       return;
     }
     this.ctx.fillStyle = C.panel;
@@ -531,8 +602,7 @@ export class GameScreen {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const s = this.stats;
     if (!s.state) {
-      ctx.fillStyle = C.bg;
-      ctx.fillRect(0, 0, L.cssW, L.cssH);
+      this.ground(0, 0, L.cssW, L.cssH);
       return;
     }
     const replay = this.app.feed.inReplay();
@@ -609,8 +679,7 @@ export class GameScreen {
 
   /** Everything that stays put between pieces: frames, hold and next, the stack, charts, labels and unlit keys. */
   back(sides, hud) {
-    this.ctx.fillStyle = C.bg;
-    this.ctx.fillRect(0, 0, this.L.cssW, this.L.cssH);
+    this.ground(0, 0, this.L.cssW, this.L.cssH);
     for (const d of sides) {
       const queue = () => this.nextBox(d.queue[0], 1, d.queue[1], d.next);
       this.shaken(d, () => {
@@ -680,14 +749,17 @@ export class GameScreen {
     return { col, row: this.above, w: this.W * 2 + 2, h, x: ox + (col + 1) * cw, y: oy + this.above * ch, cell: ch };
   }
 
-  stack({ field: f, view, title, color }) {
+  stack(d) {
+    const { field: f, view, title, color } = d;
     const { cw, ch } = this.L;
     const ctx = this.ctx;
     const w = this.W * f.cell;
     const h = f.h * f.cell;
     const pad = this.wellPad(f);
-    // On an upright phone the numbers and the name sit close under the board: there the well stops just short of them.
-    if (light) this.well(f.x - pad, f.y - pad, w + 2 * pad, h + pad + (this.L.phone ? 2 : pad));
+    // On a player's panel the well's top lines up with those of hold and next, and holds the rows a piece enters by. On
+    // an upright phone the numbers and the name sit close under the board: there the well stops just short of them.
+    const top = d.base !== undefined ? this.L.oy + (1.5 - BOX_LIFT) * ch : f.y - pad;
+    if (light) this.well(f.x - pad, top, w + 2 * pad, f.y + h - top + (this.L.phone ? 2 : pad));
     const grid = this.grid.get(this.W, f.h, f.cell, this.dpr, C.field, C.dots, Math.max(1, Math.round(cw * 0.18)));
     ctx.drawImage(grid, f.x, f.y, w, h);
     const sheets = this.sheets(f);
@@ -799,8 +871,7 @@ export class GameScreen {
     const from = (v) => Math.floor(v * this.dpr);
     const size = (v) => Math.ceil(v * this.dpr);
     this.keep(key, from(area[0]), from(area[1]), size(area[2]), size(area[3]), [cw, f.x, f.y, this.dpr, this.app.skin, st.locked, label, dead], () => {
-      this.ctx.fillStyle = C.bg;
-      this.ctx.fillRect(area[0] - 2, area[1] - 2, area[2] + 4, area[3] + 4);
+      this.ground(area[0] - 2, area[1] - 2, area[2] + 4, area[3] + 4);
       const pad = Math.max(2, cw * 0.6);
       if (light) this.well(f.x - pad, f.y - pad, w + 2 * pad, h + 2 * pad, pad * 1.4);
       this.ctx.fillStyle = C.field;
@@ -859,11 +930,12 @@ export class GameScreen {
     const w = (PANEL - 0.2) * cw;
     const h = FRAME_ROWS * ch;
     if (!light) return this.frame(x, y, w, h);
-    // The light theme's bezel: paper, rounded, where the frame would be.
-    this.ctx.fillStyle = C.panel;
+    // The light theme's bezel: paper, rounded, where the frame would be. Its wells for hold and next stand in its top
+    // corners the same distance from its top as from its sides.
+    const top = oy + (1.5 - BOX_LIFT) * ch - BEZEL_PAD * cw;
     this.ctx.beginPath();
-    this.ctx.roundRect(x, y - ch * 0.15, w, h + ch * 0.15, cw * 1.8);
-    this.ctx.fill();
+    this.ctx.roundRect(x, top, w, y + h - top, cw * BEZEL_R);
+    this.paper();
   }
 
   /** The highest row holding a locked block, ignoring the falling piece and its ghost. */
@@ -1004,8 +1076,8 @@ export class GameScreen {
   overlay(col, row, lit) {
     const { cw, ch, ox, oy } = this.L;
     const ctx = this.ctx;
-    // In the light theme the keys are rounded, and narrower, to sit inside the panel and clear the board's well.
-    const [first, step, wide] = light ? [0.5, 2.75, 2.4] : [0, 3, 2.6];
+    // In the light theme the keys are rounded, and as wide all together as the hold box over them.
+    const [first, step, wide] = light ? [BEZEL_PAD + 0.1, 2.6, 2.4] : [0, 3, 2.6];
     OVERLAY.forEach((line, r) => {
       line.forEach(([action, glyph], i) => {
         if (lit && !lit(action)) return;
