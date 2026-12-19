@@ -2297,7 +2297,8 @@ func _draw() -> void:
 	RenderingServer.canvas_item_clear(_over)
 	_shown = _looks()
 	_moved = false
-	_table.visible = not stats.is_empty() and not pages.is_open()
+	# Settings opened from a game show it behind them, as it was when they were opened.
+	_table.visible = not stats.is_empty() and (not pages.is_open() or pages.over_game())
 	if not _table.visible:
 		return
 	var stage := get_viewport_rect().size

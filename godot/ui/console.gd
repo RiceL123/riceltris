@@ -25,6 +25,9 @@ const PILL := Color("1b1e22")
 const EDGE := Color("3a3e45")
 const GRID := Color(0.588, 0.784, 0.941, 0.045)
 const SCAN := Color(1, 1, 1, 0.022)
+## How much of the ground covers a game waiting behind settings opened from it, in each theme.
+const OVER_DARK := 0.62
+const OVER_LIGHT := Color(201 / 255.0, 199 / 255.0, 192 / 255.0, 0.6)
 const STROKE := 1.4
 ## What each tile says, its icon, and the page it opens.
 const TILES := [["Handling", "settings", "handling"], ["Controls", "controls", "controls"], ["Skins", "skins", "skin"],
@@ -417,10 +420,15 @@ func _fill(ci: CanvasItem, pts: PackedVector2Array, col: Color) -> void:
 
 
 func _draw() -> void:
+	# Over a game the ground lets it show through, and in the light theme it is plain.
+	var over: bool = pages.over_game()
 	if Style.light:
-		Light.back(self, size)
+		if over:
+			draw_rect(Rect2(Vector2.ZERO, size), OVER_LIGHT)
+		else:
+			Light.back(self, size)
 		return
-	draw_rect(Rect2(Vector2.ZERO, size), BG)
+	draw_rect(Rect2(Vector2.ZERO, size), Color(BG, OVER_DARK) if over else BG)
 	var y := 0.0
 	while y < size.y:
 		draw_rect(Rect2(0, y, size.x, 1), SCAN)

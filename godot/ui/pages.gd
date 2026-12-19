@@ -25,6 +25,8 @@ var map_draft := ""
 var rules_error := ""
 
 var _root: Control
+## Under the menu while it shows settings opened from a game: the game, blurred a little and dimmed.
+var _veil: ColorRect
 var _console: Console
 var _map_seen := ""
 var _search: SearchBox
@@ -41,6 +43,13 @@ func _ready() -> void:
 	_root.theme = theme
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_root)
+	_veil = ColorRect.new()
+	_veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_veil.material = ShaderMaterial.new()
+	(_veil.material as ShaderMaterial).shader = preload("res://ui/veil.gdshader")
+	_veil.visible = false
+	_root.add_child(_veil)
 	_search = SearchBox.new(app)
 	_search.theme = theme
 	add_child(_search)
@@ -91,6 +100,19 @@ func is_open() -> bool:
 	return _root.visible
 
 
+## Whether the menu shows settings opened from a game, which then waits behind it, still to be seen.
+func over_game() -> bool:
+	return is_open() and settings_from_game
+
+
+## Shows the game behind the menu, or hides it, as `over_game()` now says.
+func _sync_over_game() -> void:
+	_veil.visible = over_game()
+	if _console:
+		_console.queue_redraw()
+	app.queue_redraw()
+
+
 func open(page := "") -> void:
 	if page != "":
 		current = page
@@ -106,6 +128,7 @@ func open(page := "") -> void:
 		wrap.add_child(_console)
 		_root.add_child(wrap)
 	show_page(current)
+	_sync_over_game()
 
 
 func close() -> void:
@@ -115,6 +138,7 @@ func close() -> void:
 	if _console:
 		_console.get_parent().queue_free()
 		_console = null
+	_sync_over_game()
 
 
 func show_page(page: String) -> void:
@@ -122,6 +146,7 @@ func show_page(page: String) -> void:
 	if settings_from_game and page != "settings":
 		settings_from_game = false
 		app.left_settings()
+		_sync_over_game()
 	current = page
 	if _console:
 		_console.turn_to(scene_key())
