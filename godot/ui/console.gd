@@ -624,6 +624,9 @@ func _place_pills() -> void:
 		_place_bag()
 		return
 	_back.size = Vector2(56.0 + Style.text_width("MENU", 18, Style.DISPLAY, 700, 0.1) + Style.text_width("ESC", 11, Style.MONO, 600), 40)
+	if Style.light:
+		# Its arrow is on a round chip, and Esc on a pill.
+		_back.size.x += 22.0
 	_back.position = _pills.position + Vector2(_title_rect().position.x - 14.0 - _back.size.x, 0)
 	_pills.queue_redraw()
 
@@ -843,6 +846,9 @@ func _draw_item(ci: Control, b: Button, i: int) -> void:
 	var h := b.size.y
 	var tall := h >= 90.0
 	var cut := 40.0 if tall else (24.0 if h >= 70.0 else 22.0)
+	if Style.light:
+		_draw_light_item(ci, it, w, h, on, _hot(b))
+		return
 	_draw_face(ci, w, h, cut, on, _hot(b))
 	var ink := Style.INK if on else CARD_INK
 	var faint := Color(Style.INK, 0.75) if on else Color("5f6269")
@@ -879,6 +885,47 @@ func _draw_item(ci: Control, b: Button, i: int) -> void:
 		x += Style.text_width(said, 15, Style.MONO, 700) + 5.0
 		Style.text(ci, Vector2(x, mid + 14.0 + Style.baseline(11, Style.MONO, 500)), s[1], 11, faint, Style.MONO, 500)
 		x += Style.text_width(s[1], 11, Style.MONO, 500) + 13.0
+
+
+## An item in the light theme: what the dark one shows, on paper, its name in Anybody and the rest in Outfit.
+func _draw_light_item(ci: Control, it: Dictionary, w: float, h: float, on: bool, hot: bool) -> void:
+	Light.item_face(ci, w, h, on, hot)
+	var tall := h >= 90.0
+	var ink := Light.INK
+	var faint := Light.INK if on else Light.GRAPH
+	var icon := 34.0 if tall else 26.0
+	var x := 22.0
+	if it.has("icon") or it.has("action") or it.has("color") or (it.has("skin") and it.skin.has("style")):
+		_draw_lead(ci, it, Rect2(x, (h - icon) / 2.0, icon, icon), ink)
+	else:
+		var c := Vector2(x + icon / 2.0, h / 2.0)
+		Light.disc(ci, c, 6, Light.INK if on else Color(0, 0, 0, 0))
+		Light.ring(ci, c, 6, Light.INK if on else Color(0, 0, 0, 0.45), 2.0)
+	x += icon + 14.0
+	var right := w - 22.0
+	var value: String = it.value
+	var stats: Array = it.get("stats", [])
+	var fs := 26 if tall else 20
+	var label := Light.narrow_fit(str(it.label).to_upper(), fs, right - x)
+	var mid := h / 2.0
+	var line := mid
+	if tall and value != "":
+		line -= 10.0
+	elif not stats.is_empty():
+		line -= 13.0
+	Light.narrow_text(ci, Vector2(x, line + fs * 0.36), label, fs, ink)
+	if tall:
+		Style.text(ci, Vector2(x, mid + 18.0 + Style.baseline(14)), Style.fit(value, 14, right - x), 14, faint)
+		return
+	var room := right - x - Light.narrow_width(label, fs) - 12.0
+	if value != "" and room > 24.0:
+		var said := Style.fit(value, 13, room)
+		Style.text(ci, Vector2(right - Style.text_width(said, 13), line + Style.baseline(13)), said, 13, faint)
+	for st: Array in stats:
+		Style.text(ci, Vector2(x, mid + 14.0 + Style.baseline(13, Style.SANS, 700)), st[0], 13, ink, Style.SANS, 700)
+		x += Style.text_width(st[0], 13, Style.SANS, 700) + 4.0
+		Style.text(ci, Vector2(x, mid + 14.0 + Style.baseline(12)), st[1], 12, faint)
+		x += Style.text_width(st[1], 12) + 12.0
 
 
 ## What a card starts with: an icon, the sign of an action, a colour, a few blocks of a skin, or just a dot.
@@ -1205,7 +1252,16 @@ func _draw_page(ci: Control, w: float, h: float) -> void:
 	if _item >= _items.size():
 		return
 	var it: Dictionary = _items[_item]
-	if not _scene.plain:
+	if not _scene.plain and Style.light:
+		var lx := _tab_end + 22.0
+		var room := w - lx - 22.0
+		var label := Style.fit(str(it.label).to_upper(), 24, room, Style.DISPLAY, 700)
+		_ptext(Vector2(lx, 34.0), label, 24, Color.WHITE, Style.DISPLAY, 700)
+		var y := 56.0
+		for line in Style.wrap(it.hint, 13, room).slice(0, 2):
+			_ptext(Vector2(lx, y), line, 13, Light.ASH, Style.SANS, 500)
+			y += 18.0
+	elif not _scene.plain:
 		var fs := 30 if fitted else 22
 		var wide := fitted and _wide_frame()
 		var label := Style.fit(str(it.label).to_upper(), fs, w - 44, Style.DISPLAY, 700, 0.08)

@@ -6,6 +6,7 @@ extends Control
 const ROW_H := 38.0
 const HEAD_H := 62.0
 const PAD := 6.0
+const Light := preload("res://ui/light.gd")
 const PAGE_WORDS := {"play": "home menu main", "lan": "multiplayer friend room online host join", "replays": "watch history",
 	"scoring": "attack table damage", "about": "credits license version"}
 
@@ -231,10 +232,18 @@ func _place() -> void:
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.043, 0.051, 0.62))
+	var ink := Color.BLACK if Style.light else Color.WHITE
+	if _field.get_theme_color("font_color") != ink:
+		_field.add_theme_color_override("font_color", ink)
+		_field.add_theme_color_override("caret_color", Style.INK if Style.light else Style.YELLOW)
+		_field.add_theme_color_override("font_placeholder_color", Light.OFF if Style.light else Color("7e818a"))
 
 
 func _draw_panel() -> void:
 	var r := Rect2(Vector2.ZERO, _panel.size)
+	if Style.light:
+		_draw_light_panel(r)
+		return
 	_panel.draw_rect(r, Style.INK)
 	_panel.draw_rect(Rect2(0.5, 0.5, r.size.x - 1, r.size.y - 1), Style.INK_LINE, false, 1.0)
 	_panel.draw_rect(Rect2(0, 0, r.size.x, 4), Style.YELLOW)
@@ -250,8 +259,40 @@ func _draw_panel() -> void:
 			Style.MUTE_ON_INK, Style.SANS, 500, 0.0, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 36)
 
 
+## The light theme's box: paper, the list on it in black, the one selected on an accent pill.
+func _draw_light_panel(r: Rect2) -> void:
+	Light.paper(_panel, Light.rounded(r, 22))
+	_panel.draw_rect(Rect2(18, HEAD_H, r.size.x - 36, 1), Light.RULE)
+	var mid := HEAD_H / 2.0 + 2.0
+	Light.disc(_panel, Vector2(31, mid), 18, Light.INK)
+	Icons.line(_panel, "search", Rect2(21, mid - 10, 20, 20), Color.WHITE, 2.4)
+	var kw := Light.chip_width("Esc", 11, 9)
+	Light.chip(_panel, Rect2(r.size.x - 18 - kw, mid - 12, kw, 24), "Esc", 11, Light.INK, Color(0, 0, 0, 0), Light.INK)
+	if _hits.is_empty():
+		Style.text(_panel, Vector2(18, HEAD_H + PAD + ROW_H / 2.0 + Style.baseline(14)), "Nothing matches “%s”." % _field.text.strip_edges(), 14,
+			Light.GRAPH, Style.SANS, 500, 0.0, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 36)
+
+
 func _draw_list() -> void:
 	var w := _list.size.x
+	if Style.light:
+		for i in _hits.size():
+			var hit: Dictionary = _hits[i]
+			var y := i * ROW_H
+			if i == _at:
+				Light.fill(_list, Light.pill_shape(Rect2(0, y + 2, w, ROW_H - 4)), Light.ACCENT)
+			var mid := y + ROW_H / 2.0
+			var label: String = str(hit.label).to_upper()
+			Style.text(_list, Vector2(16, mid + Style.baseline(17, Style.DISPLAY, 700)), label, 17, Light.INK, Style.DISPLAY, 700)
+			var small := mid + Style.baseline(12) + 1
+			var x := 28 + Style.text_width(label, 17, Style.DISPLAY, 700)
+			var vw := minf(180.0, Style.text_width(hit.value, 12))
+			if vw > 0:
+				Style.text(_list, Vector2(w - 16 - vw, small), hit.value, 12, Light.INK, Style.SANS, 500, 0.0, HORIZONTAL_ALIGNMENT_LEFT, vw + 1)
+			var room := w - 30 - vw - x
+			if room > 20:
+				Style.text(_list, Vector2(x, small), hit.path, 12, Light.GRAPH, Style.SANS, 500, 0.0, HORIZONTAL_ALIGNMENT_LEFT, room)
+		return
 	for i in _hits.size():
 		var hit: Dictionary = _hits[i]
 		var y := i * ROW_H

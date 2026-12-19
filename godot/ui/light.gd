@@ -298,11 +298,14 @@ static func back_pill(ci: Control, b: Button, hot: bool) -> void:
 	chip(ci, Rect2(r.size.x - 6 - kw, cy - 12, kw, 24), "Esc", 11, Color.WHITE, Color(0, 0, 0, 0), Color(1, 1, 1, 0.5))
 
 
-## The name of the page, beside the button back, on paper.
-static func title(ci: Control, r: Rect2, name: String, count: String) -> void:
+## Beside the button back, on paper: which item of how many is selected, when there are many. The page's name is on
+## the board's tab.
+static func title(ci: Control, r: Rect2, _name: String, count: String) -> void:
+	if count == "":
+		return
 	paper(ci, pill_shape(r))
 	var cy := r.get_center().y
-	text(ci, Vector2(r.position.x + 16, mid(cy, 18, Style.DISPLAY, 700)), name, 18, INK, Style.DISPLAY, 700)
+	text(ci, Vector2(r.position.x + 16, mid(cy, 13)), "Item", 13, GRAPH)
 	if count != "":
 		var cw := width(count, 13, Style.SANS, 600) + 18.0
 		var cr := Rect2(r.end.x - 4 - cw, r.position.y + 4, cw, r.size.y - 8)
@@ -431,7 +434,7 @@ static func go(ci: Control, b: Button, label: String, key: String, icon_name: St
 	Icons.line(ci, icon_name, Rect2(Vector2(x, (h - icon) / 2.0), Vector2(icon, icon)), INK, 2.0)
 	x += icon + (10.0 if compact else 14.0)
 	var kt := sentence(key)
-	var kw := 0.0 if compact else width(kt, 14, Style.SANS, 600) + 20 + 8 + 20
+	var kw := 0.0 if compact else width(kt, 14, Style.SANS, 600) + 66.0
 	var room := r.size.x - x - (kw + 24.0 if kw > 0 else 18.0)
 	while fs > 14 and width(label, fs, Style.DISPLAY, 700) > room:
 		fs -= 1
@@ -442,7 +445,7 @@ static func go(ci: Control, b: Button, label: String, key: String, icon_name: St
 	var kr := Rect2(r.size.x - 12 - kw, 12, kw, kh)
 	fill(ci, pill_shape(kr), INK)
 	text(ci, Vector2(kr.position.x + 20, mid(h / 2.0, 14, Style.SANS, 600)), kt, 14, Color.WHITE, Style.SANS, 600)
-	arrow(ci, Vector2(kr.end.x - 26, h / 2.0), 20, ACCENT)
+	arrow(ci, Vector2(kr.end.x - 24, h / 2.0), 20, ACCENT)
 
 
 ## One of the tiles to the right: paper with a notch at its corner for the arrow, black when its page is open.
@@ -523,3 +526,132 @@ static func selector(ci: Control, r: Rect2) -> void:
 		pts.append_array(arc(centre, rad, a0, a1))
 		pts.append(Vector2(cx + sx * l, cy))
 		ci.draw_polyline(pts, INK, wd, true)
+
+
+# ---------- a page ----------
+
+
+## An item of a page in place of the modes: paper, lit when selected, with a ring before its name that is filled then.
+static func item_face(ci: Control, w: float, h: float, on: bool, hot: bool) -> void:
+	var shape := rounded(Rect2(0, 0, w, h), minf(16.0, h * 0.25))
+	if on:
+		fill(ci, shape, ACCENT)
+	elif hot:
+		fill(ci, shape, Color.WHITE)
+	else:
+		paper(ci, shape)
+
+
+## The face names and numbers of a page's items are set in: Anybody, narrower than the menu's names.
+static func narrow() -> Font:
+	if _narrow == null:
+		_narrow = FontVariation.new()
+		_narrow.base_font = load(Style.LIGHT_DISPLAY)
+		var server := TextServerManager.get_primary_interface()
+		_narrow.variation_opentype = {server.name_to_tag("wght"): 850, server.name_to_tag("wdth"): 80}
+	return _narrow
+
+
+static var _narrow: FontVariation
+
+
+static func narrow_width(s: String, size: int) -> float:
+	return narrow().get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+
+
+static func narrow_fit(s: String, size: int, room: float) -> String:
+	var out := s
+	while out.length() > 1 and narrow_width(out, size) > room:
+		out = out.left(out.length() - 2).strip_edges() + "…"
+	return out
+
+
+static func narrow_text(ci: CanvasItem, pos: Vector2, s: String, size: int, col: Color) -> void:
+	ci.draw_string(narrow(), pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+
+## One of the buttons on the bar under the board: a pill in the accent, on paper when `tone` is "quiet", grey when "off".
+static func bar_button(b: Button, label: String, key: String, icon_name: String, arrow_dir: int, tone: String, hot: bool, fs: int) -> void:
+	var r := Rect2(Vector2.ZERO, b.size)
+	var shape := pill_shape(r) if r.size.x > r.size.y * 1.15 else arc(r.get_center(), minf(r.size.x, r.size.y) / 2.0, 0, TAU)
+	var ink := INK
+	match tone:
+		"quiet":
+			if hot:
+				fill(b, shape, Color.WHITE)
+			else:
+				paper(b, shape)
+		"off":
+			fill(b, shape, MIST)
+			ink = OFF
+		"on":
+			fill(b, shape, INK)
+			ink = Color.WHITE
+		_:
+			fill(b, shape, ACCENT_HI if hot else ACCENT)
+	var c := r.get_center()
+	if arrow_dir != 0:
+		var d := 8.0 * arrow_dir
+		fill(b, PackedVector2Array([Vector2(c.x - d, c.y - 11), Vector2(c.x + d, c.y), Vector2(c.x - d, c.y + 11)]), ink)
+		return
+	var icon := 30.0 if fs >= 22 else 22.0
+	var kt := sentence(key)
+	var kw := chip_width(kt, 13, 14) + 22.0 if key != "" else 0.0
+	var extra := (icon + 12.0 if icon_name != "" else 0.0) + (kw + 12.0 if kw > 0 else 0.0)
+	var t := label.to_upper()
+	while fs > 12 and width(t, fs, Style.DISPLAY, 700) > r.size.x - extra - 28.0:
+		fs -= 1
+	t = Style.fit(t, fs, maxf(10.0, r.size.x - extra - 28.0), Style.DISPLAY, 700)
+	var tw := width(t, fs, Style.DISPLAY, 700)
+	var x := c.x - (tw + extra) / 2.0
+	if icon_name != "":
+		Icons.line(b, icon_name, Rect2(x, c.y - icon / 2.0, icon, icon), ink, 2.0)
+		x += icon + 12.0
+	text(b, Vector2(x, mid(c.y, fs, Style.DISPLAY, 700)), t, fs, ink, Style.DISPLAY, 700)
+	if kw > 0:
+		var kr := Rect2(x + tw + 12.0, c.y - 18.0, kw, 36.0)
+		fill(b, pill_shape(kr), INK)
+		text(b, Vector2(kr.position.x + 14, mid(c.y, 13, Style.SANS, 600)), kt, 13, Color.WHITE, Style.SANS, 600)
+		arrow(b, Vector2(kr.end.x - 18, c.y), 16, ACCENT)
+
+
+## A number on the bar: black round steps either side, a slider and the value on paper pills.
+static func stepper(ci: Control, cell: float, slider: Rect2, field: Rect2, t: float, pad: float, hover: int, lit: bool, typing: bool) -> void:
+	var h := ci.size.y
+	for i in 2:
+		var c := Vector2(cell / 2.0 if i == 0 else ci.size.x - cell / 2.0, h / 2.0)
+		var on := hover == (-1 if i == 0 else 1)
+		disc(ci, c, minf(cell, h) / 2.0, ACCENT if on else INK)
+		var s := minf(cell, h) * 0.16
+		var ink := INK if on else Color.WHITE
+		ci.draw_line(c - Vector2(s, 0), c + Vector2(s, 0), ink, 3.0, true)
+		if i == 1:
+			ci.draw_line(c - Vector2(0, s), c + Vector2(0, s), ink, 3.0, true)
+	if slider.size.x <= 0:
+		return
+	var sr := Rect2(slider.position.x, 0, slider.size.x, h)
+	if lit:
+		fill(ci, pill_shape(sr), Color.WHITE)
+	else:
+		paper(ci, pill_shape(sr))
+	var x0 := sr.position.x + maxf(pad, 28.0)
+	var w := sr.size.x - maxf(pad, 28.0) * 2.0
+	ci.draw_rect(Rect2(x0, h / 2.0 - 2, w, 4), INK)
+	var k := Vector2(x0 + w * t, h / 2.0)
+	disc(ci, k, 16, INK)
+	disc(ci, k, 14, ACCENT)
+	var fr := Rect2(field.position.x, 0, field.size.x, h)
+	if typing:
+		fill(ci, pill_shape(fr), Color.WHITE)
+		outline(ci, pill_shape(fr.grow(-1)), INK, 2.0)
+	else:
+		paper(ci, pill_shape(fr))
+
+
+## A text field on the bar, or what it says when there is nothing to do: a paper pill.
+static func bar_pill(ci: Control, r: Rect2, lit: bool) -> void:
+	if lit:
+		fill(ci, pill_shape(r), Color.WHITE)
+		outline(ci, pill_shape(r.grow(-1)), INK, 2.0)
+	else:
+		paper(ci, pill_shape(r))

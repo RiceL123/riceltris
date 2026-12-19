@@ -253,6 +253,16 @@ func _process(delta: float) -> void:
 
 
 func _draw_big() -> void:
+	if _field:
+		var ink := Color.BLACK if Style.light else Color.WHITE
+		if _field.get_theme_color("font_color") != ink:
+			_field.add_theme_color_override("font_color", ink)
+			_field.add_theme_color_override("caret_color", Style.INK if Style.light else Style.YELLOW)
+	if Style.light:
+		var field := Rect2(_field.position, Vector2(_field_w, size.y)) if _field else Rect2()
+		preload("res://ui/light.gd").stepper(self, _cell, _slider_rect() if _field else Rect2(), field, _slider_t(), _pad,
+			_hover, has_focus() or _hover == 2 or _dragging, is_typing())
+		return
 	var edge := size.y - Style.LIP
 	var mid := edge / 2.0
 	for i in 2:
