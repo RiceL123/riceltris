@@ -15,7 +15,7 @@ import { SessionFeed } from "./feeds.js";
 import { MODES, URL_MODES, TABS } from "./modes.js";
 import { go, current, onPop } from "./router.js";
 import {
-  settings, setSettings, skin, setSkin, setPlaying, overGame, setOverGame, touchOn, setTouchOn,
+  settings, setSettings, skin, setSkin, setPlaying, overGame, setOverGame, setSearchOverGame, touchOn, setTouchOn,
   brush, setBrush, painting, setPainting, touchHint, setTouchHint, capturing, hud, setHud, setResumable, bumpReplays, setHeld,
 } from "./state.js";
 
@@ -372,7 +372,10 @@ export class App {
     const { page, query } = current();
     if (page !== "search") {
       this.searchFrom = { page, query, game: this.playing };
-      if (this.playing) this.toMenu(true);
+      if (this.playing) {
+        setSearchOverGame(true);
+        this.toMenu(true);
+      }
       go("search");
     }
     // At once, in the tap that asked for it: later, a phone would not bring up its keyboard.
@@ -387,10 +390,21 @@ export class App {
       return;
     }
     this.backToGame(this.gameRoute);
+    setSearchOverGame(false);
   }
 
-  /** The search went on to another page. A replay it was opened from is over then, as it is in the menu. */
-  leftSearch() {
+  /**
+   * The search went on to `page`. From a game, the settings keep it waiting behind them, as when opened from it; any
+   * other page leaves it. A replay it was opened from is over then, as it is in the menu.
+   */
+  leftSearch(page) {
+    if (this.searchFrom?.game) {
+      setSearchOverGame(false);
+      if (page === "settings") {
+        this.settingsFromGame = true;
+        return;
+      }
+    }
     if (this.playing || !this.session.in_replay()) return;
     this.session.stop_replay();
     this.syncResume();

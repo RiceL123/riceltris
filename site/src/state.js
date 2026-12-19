@@ -6,6 +6,9 @@ export const [skin, setSkin] = createSignal({ style: "flat", colors: [] });
 export const [playing, setPlaying] = createSignal(false);
 // The settings were opened from a game, which waits behind them, still to be seen.
 export const [overGame, setOverGame] = createSignal(false);
+// The search was opened from a game, which waits behind it in the same way.
+export const [searchOverGame, setSearchOverGame] = createSignal(false);
+export const gameBehind = () => overGame() || searchOverGame();
 export const [touchOn, setTouchOn] = createSignal(matchMedia("(pointer: coarse)").matches);
 export const [brush, setBrush] = createSignal(8);
 // On a touch screen painting has to be turned on, as touching the board plays.

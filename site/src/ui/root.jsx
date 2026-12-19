@@ -1,5 +1,5 @@
 import { createEffect, createMemo, onSettled, Show } from "solid-js";
-import { overGame, playing } from "../state.js";
+import { gameBehind, playing } from "../state.js";
 import { route } from "../router.js";
 import { Home, sceneKey } from "./home.jsx";
 import { Stage } from "./stage.jsx";
@@ -53,7 +53,7 @@ export function Root(props) {
   const app = props.app;
   const page = createMemo(() => (playing() ? null : sceneKey()));
   createEffect(() => playing(), (on) => { document.body.classList.toggle("in-game", on); });
-  createEffect(() => overGame() && !playing(), (on) => { document.body.classList.toggle("over-game", on); });
+  createEffect(() => gameBehind() && !playing(), (on) => { document.body.classList.toggle("over-game", on); });
   // The menu, and the page a game was started from, take the focus back to the control that was used there.
   const spots = {};
   let shown = null;
@@ -64,7 +64,7 @@ export function Root(props) {
       shown = null;
       return;
     }
-    if (shown === "search") app.leftSearch();
+    if (shown === "search") app.leftSearch(route().page);
     // Settings opened from a game go back to it, until another page of the menu is opened.
     if (!["settings", "search"].includes(route().page)) app.leftSettings();
     const back = p === "" || (shown === null && p === launchedFrom);
