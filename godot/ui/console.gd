@@ -2704,7 +2704,7 @@ func _process(dt: float) -> void:
 	else:
 		_run_reel(dt)
 		_write_tally(dt)
-	var want := _aim() if fitted and not app.reduced_motion else Vector2.ZERO
+	var want := _aim() if fitted and not app.reduced_motion and app.cfg.get("parallax", true) else Vector2.ZERO
 	if _par.distance_to(want) > 0.0005:
 		_par = _par.lerp(want, 1.0 - exp(-dt / 0.09))
 		_apply_parallax()

@@ -260,6 +260,8 @@ export function Home(props) {
   };
   // The notice is swapped for another when there is a game to resume, which can take the target with it.
   createEffect(resumable, () => wake());
+  // The parallax switched on or off: the menu is aimed again, turning or settling level.
+  createEffect(() => settings.parallax, () => { motion?.aim(); wake(); });
 
   let shownView;
   createEffect(viewing, (v) => {
@@ -416,7 +418,7 @@ export function Home(props) {
     // A panel in the frame scrolls too, and scroll events don't bubble.
     const slid = () => motion.aim();
     frame.addEventListener("scroll", slid, { capture: true, passive: true });
-    motion = new MenuMotion({ stage, frame, far, captions, fx, ring, still: reduced });
+    motion = new MenuMotion({ stage, frame, far, captions, fx, ring, still: () => reduced() || !settings.parallax });
     motion.layout(fitted(), zoom(), width());
     bring(false);
     bend();

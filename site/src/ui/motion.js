@@ -208,7 +208,14 @@ export class MenuMotion {
       layer, cx: left + layer.offsetWidth / 2, cy: top + layer.offsetHeight / 2,
     };
     this.box = box;
-    if (this.still()) return;
+    // Held still, the menu settles level, from wherever it was turned when the parallax was switched off.
+    if (this.still()) {
+      this.aimAt = [0, 0];
+      this.tilted = [0, 0];
+      this.lean.to = 0;
+      this.retarget();
+      return;
+    }
     this.lean.to = layer.dataset.hug === "right" ? parseFloat(getComputedStyle(this.stage).getPropertyValue("--lean")) || 0 : 0;
     const y = lane === null ? box.y + box.h / 2 : (lane - this.stage.getBoundingClientRect().top) / this.zoom;
     this.aimAt = [(box.x + box.w / 2) / this.stage.offsetWidth - 0.5, y / this.stage.offsetHeight - 0.5];

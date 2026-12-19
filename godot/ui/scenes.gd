@@ -300,6 +300,7 @@ func _skin_items() -> Array:
 			app.pick_theme(app.THEMES[i][0])
 			_changed())))
 	out.append(_item("shake", "Board shake", _on_off("shake"), "On clears, spins and incoming garbage.", _switch("shake")))
+	out.append(_item("parallax", "Menu parallax", _on_off("parallax"), "The menu turns toward what is selected, in depth.", _switch("parallax")))
 	out.append(_item("effects", "Clear effects", _on_off("effects"), "Pixel bursts on clears and spins.", _switch("effects")))
 	out.append(_hud_item())
 	for s: Array in _skins:

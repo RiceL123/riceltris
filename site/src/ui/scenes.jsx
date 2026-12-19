@@ -275,6 +275,7 @@ function skins(app, ui) {
     },
     { id: "scuffed", label: "Scuffed", value: () => (isScuffed() ? "On" : "Off"), hint: "A bad upload: crunchy sound, a blocky picture, explosions and far more shake.", control: onOff(isScuffed, (on) => scuff(app, on)) },
     { id: "shake", label: "Board shake", value: () => (settings.shake ? "On" : "Off"), hint: "On clears, spins and incoming garbage.", control: onOff(() => settings.shake, (on) => app.set("shake", on)) },
+    { id: "parallax", label: "Menu parallax", value: () => (settings.parallax ? "On" : "Off"), hint: "The menu turns toward what is selected, in depth.", control: onOff(() => settings.parallax, (on) => app.set("parallax", on)) },
     { id: "effects", label: "Clear effects", value: () => (settings.effects ? "On" : "Off"), hint: "Pixel bursts on clears and spins.", control: onOff(() => settings.effects, (on) => app.set("effects", on)) },
     hudItem(app),
   ];

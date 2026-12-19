@@ -92,7 +92,7 @@ var game := RiceltrisGame.new()
 var cfg := {
 	"mode": "versus", "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0,
 	"skin": "", "sound_pack": "", "name": "", "passthrough": 0, "host_port": 0, "public_ip": "", "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
-	"input_hud": true, "shake": true, "effects": true, "theme": "system",
+	"input_hud": true, "shake": true, "effects": true, "parallax": true, "theme": "system",
 }
 var bot_params := {}
 ## Shortcut id to its key, or null when it has none.
