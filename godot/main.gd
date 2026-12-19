@@ -47,6 +47,11 @@ const EDGE := 46.0
 const MARGIN := 1.2
 const BRUSHES := [8, 1, 2, 3, 4, 5, 6, 7, 0]
 const BRUSH_CELL := 34.0
+## The themes, in the order of the light/dark/system switch the theme button steps through: the system's choice of
+## light or dark, the light one, the dark one. Each with its name and its icon.
+const THEMES := [["system", "System", "system"], ["light", "Light", "sun"], ["dark", "Dark", "moon"]]
+## How often, in seconds, the system's choice of light or dark is looked at again while the theme follows it.
+const THEME_CHECK := 1.0
 
 const ACTION_IDS := {
 	"move_left": 0, "move_right": 1, "soft_drop": 2, "hard_drop": 3,
@@ -87,7 +92,7 @@ var game := RiceltrisGame.new()
 var cfg := {
 	"mode": "versus", "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0,
 	"skin": "", "sound_pack": "", "name": "", "passthrough": 0, "host_port": 0, "public_ip": "", "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
-	"input_hud": true, "shake": true, "effects": true,
+	"input_hud": true, "shake": true, "effects": true, "theme": "system",
 }
 var bot_params := {}
 ## Shortcut id to its key, or null when it has none.
@@ -95,6 +100,9 @@ var shortcuts := {}
 var pages: Pages
 var played := false
 var reduced_motion := false
+## The theme chosen for this visit from the address (?theme=), shown in place of the setting until one is picked.
+var _visit_theme := ""
+var _theme_checked := 0.0
 
 var board := PackedByteArray()
 var stats := {}
@@ -228,6 +236,8 @@ func _ready() -> void:
 	default_bindings()
 	_controller_ui()
 	_load_settings()
+	_visit_theme = _url_theme()
+	_apply_theme()
 	load_skin()
 	load_sound_pack()
 	_apply_handling()
@@ -426,6 +436,53 @@ func _url_mode() -> int:
 	return mode_keys().find(str(q).to_lower())
 
 
+func _url_theme() -> String:
+	if not OS.has_feature("web"):
+		return ""
+	var q := str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('theme') || ''")).to_lower()
+	return q if theme_index(q) >= 0 else ""
+
+
+func theme_index(id: String) -> int:
+	return THEMES.find_custom(func(t: Array) -> bool: return t[0] == id)
+
+
+## The theme chosen: the visit's, or the one kept in the settings, "system" when that is none of them.
+func theme_choice() -> String:
+	var id := _visit_theme if _visit_theme != "" else str(cfg.theme)
+	return id if theme_index(id) >= 0 else "system"
+
+
+## Picks theme `id` in the settings, which shows it.
+func pick_theme(id: String) -> void:
+	_visit_theme = ""
+	set_setting("theme", id)
+
+
+## The theme after the one chosen, on the button that steps through them.
+func next_theme() -> String:
+	return THEMES[(theme_index(theme_choice()) + 1) % THEMES.size()][0]
+
+
+static func os_dark() -> bool:
+	if DisplayServer.is_dark_mode_supported():
+		return DisplayServer.is_dark_mode()
+	if OS.has_feature("web"):
+		return bool(JavaScriptBridge.eval("matchMedia('(prefers-color-scheme: dark)').matches"))
+	return true
+
+
+## Sets Style.light from the theme chosen, the system's looked up when it is that, and has everything drawn in the
+## theme draw itself again when it changed.
+func _apply_theme() -> void:
+	var choice := theme_choice()
+	var light := choice == "light" or (choice == "system" and not os_dark())
+	if light == Style.light:
+		return
+	Style.set_light(light)
+	theme_changed.emit()
+
+
 func mode_keys() -> Array:
 	return MODES.map(func(m: Dictionary) -> String: return m.key)
 
@@ -552,6 +609,8 @@ func start_mode(i: int) -> void:
 
 func set_setting(key: String, value: Variant) -> void:
 	cfg[key] = value
+	if key == "theme":
+		_apply_theme()
 	_apply_handling()
 	_fx_sync()
 	save_settings()
@@ -1497,6 +1556,11 @@ func _steer_menus() -> void:
 
 func _process(delta: float) -> void:
 	_steer_menus()
+	_theme_checked += delta
+	if _theme_checked >= THEME_CHECK:
+		_theme_checked = 0.0
+		if theme_choice() == "system":
+			_apply_theme()
 	_net_web_receive()
 	if net_role == "host" and RiceltrisGame.net_native() and game.net_poll_host():
 		pages.refresh("lan")

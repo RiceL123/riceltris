@@ -304,6 +304,11 @@ func _skin_items() -> Array:
 				"find": "skin" if used else "", "skin": data, "view": DEMO if broken != "" else {"kind": "demo", "skin": data},
 				"prompt": "" if used or broken != "" else "Click the board to use it",
 			}))
+	var theme: int = app.theme_index(app.theme_choice())
+	out.append(_item("theme", "Theme", str(app.THEMES[theme][1]), "How the menu is drawn: light, dark, or as your system is.",
+		_pick(app.THEMES.map(func(t: Array) -> String: return t[1]), theme, func(i: int) -> void:
+			app.pick_theme(app.THEMES[i][0])
+			_changed())))
 	out.append(_item("shake", "Board shake", _on_off("shake"), "On clears, spins and incoming garbage.", _switch("shake")))
 	out.append(_item("effects", "Clear effects", _on_off("effects"), "Pixel bursts on clears and spins.", _switch("effects")))
 	out.append(_item("import", "Add a skin", "", "An image strip: Jstris (9:1) or TETR.IO legacy (372×30).",

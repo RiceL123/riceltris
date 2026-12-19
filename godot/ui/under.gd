@@ -2,6 +2,7 @@ extends Control
 ## The bar under the menu's frame, which works the selected item. What a control can be is in scenes.gd.
 
 const GAP := 6.0
+const Light := preload("res://ui/light.gd")
 
 var app: Node
 ## In narrow windows everything on the bar is smaller.
@@ -234,6 +235,10 @@ func _place() -> void:
 
 
 func _draw() -> void:
+	if Style.light:
+		_draw_light()
+		return
+	_dress_text(Color.WHITE)
 	if _text:
 		var r := Rect2(_text.position, Vector2(_text.size.x, size.y))
 		var lit := _text.has_focus()
@@ -249,6 +254,28 @@ func _draw() -> void:
 			y += fs + 6.0
 
 
+## The light theme's bar: paper pills, and the text on them black.
+func _draw_light() -> void:
+	_dress_text(Color.BLACK)
+	if _text:
+		Light.bar_pill(self, Rect2(_text.position, Vector2(_text.size.x, size.y)), _text.has_focus())
+	elif _control.get("type", "") == "none":
+		Light.bar_pill(self, Rect2(Vector2.ZERO, size), false)
+		var fs := 13 if small else 15
+		var lines := Style.wrap(str(_control.text), fs, size.x - 96.0, Style.SANS, 500)
+		var y := (size.y - lines.size() * (fs + 6.0)) / 2.0 + fs
+		for line in lines:
+			Style.text(self, Vector2(0, y), line, fs, Light.GRAPH, Style.SANS, 500, 0.0, HORIZONTAL_ALIGNMENT_CENTER, size.x)
+			y += fs + 6.0
+
+
+func _dress_text(ink: Color) -> void:
+	if _text and _text.get_theme_color("font_color") != ink:
+		_text.add_theme_color_override("font_color", ink)
+		_text.add_theme_color_override("caret_color", Style.INK if Style.light else Style.YELLOW)
+		_text.add_theme_color_override("font_placeholder_color", Light.OFF if Style.light else Color("7e818a"))
+
+
 func _draw_button(b: Button, i: int) -> void:
 	if i >= _faces.size():
 		return
@@ -257,6 +284,9 @@ func _draw_button(b: Button, i: int) -> void:
 	var w := b.size.x
 	var hot := b.has_focus() or (b.is_hovered() and pointed)
 	var tone: String = face.tone
+	if Style.light:
+		Light.bar_button(b, str(face.label), "" if small else str(face.key), str(face.icon), int(face.get("arrow", 0)), tone, hot, _font_size(n))
+		return
 	var bg := Style.YELLOW_HI if hot else Style.YELLOW
 	var lip := Style.YELLOW_LIP
 	var ink := Style.INK

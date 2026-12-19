@@ -1,7 +1,8 @@
 class_name Style
 
-## Whether the light theme is drawn, rather than the dark one. main.gd sets it from the "theme" setting ("system", "light"
-## or "dark"; "system" follows the OS) and emits `theme_changed`, after which everything drawn in the theme redraws.
+## Whether the light theme is drawn, rather than the dark one. main.gd sets it (set_light) from the "theme" setting
+## ("system", "light" or "dark"; "system" follows the OS) and emits `theme_changed`, after which everything drawn in the
+## theme redraws.
 static var light := false
 
 const PAPER_3 := Color("f7f6f2")
@@ -37,6 +38,8 @@ const YELLOW_LIP := Color("b89f00")
 const DISPLAY := 0
 const SANS := 1
 const MONO := 2
+const LIGHT_DISPLAY := "res://fonts/Anybody.woff2"
+const LIGHT_SANS := "res://fonts/Outfit.woff2"
 
 const PIECES := [
 	Color(0, 0, 0, 0),
@@ -53,6 +56,7 @@ const _FILES := {
 
 static var _fonts := {}
 static var _mono_file: FontFile
+static var _light_files := {}
 
 
 static func _mono() -> FontFile:
@@ -61,22 +65,56 @@ static func _mono() -> FontFile:
 	return _mono_file
 
 
+## A face of the family, the same object for the same arguments. In the light theme the display face is Anybody,
+## heavy and stretched, and the other two Outfit, set without tracking; set_light() turns the faces already handed
+## out to the theme's, so a Label keeps up without being told.
 static func font(family := SANS, weight := 500, spacing := 0) -> Font:
 	var key := "%d:%d:%d" % [family, weight, spacing]
 	if _fonts.has(key):
 		return _fonts[key]
 	var f := FontVariation.new()
+	_face(f, family, weight, spacing)
+	_fonts[key] = f
+	return f
+
+
+static func _face(f: FontVariation, family: int, weight: int, spacing: int) -> void:
+	var server := TextServerManager.get_primary_interface()
+	if light:
+		f.base_font = _light_font(LIGHT_DISPLAY if family == DISPLAY else LIGHT_SANS)
+		f.fallbacks = [_mono()]
+		if family == DISPLAY:
+			f.variation_opentype = {server.name_to_tag("wght"): 900 if weight >= 700 else 850, server.name_to_tag("wdth"): 125}
+		else:
+			f.variation_opentype = {server.name_to_tag("wght"): weight}
+		f.spacing_glyph = 0
+		return
+	f.variation_opentype = {}
 	if family == MONO:
 		f.base_font = _mono()
-		var wght := TextServerManager.get_primary_interface().name_to_tag("wght")
-		f.variation_opentype = {wght: weight}
+		f.fallbacks = []
+		f.variation_opentype = {server.name_to_tag("wght"): weight}
 	else:
 		var w := 700 if family == DISPLAY and weight >= 700 else (600 if weight >= 600 or family == DISPLAY else 500)
 		f.base_font = load(_FILES["%d:%d" % [family, w]])
 		f.fallbacks = [_mono()]
 	f.spacing_glyph = spacing
-	_fonts[key] = f
-	return f
+
+
+static func _light_font(path: String) -> FontFile:
+	if not _light_files.has(path):
+		_light_files[path] = load(path)
+	return _light_files[path]
+
+
+## Draws the light theme or the dark one from now on. main.gd calls it, and tells everything else to draw again.
+static func set_light(on: bool) -> void:
+	if on == light:
+		return
+	light = on
+	for key: String in _fonts:
+		var parts := key.split(":")
+		_face(_fonts[key], int(parts[0]), int(parts[1]), int(parts[2]))
 
 
 static func em(size: int, amount: float) -> int:
