@@ -239,7 +239,7 @@ func _ready() -> void:
 	_controller_ui()
 	_load_settings()
 	_visit_theme = _url_theme()
-	_apply_theme()
+	_apply_theme(false)
 	load_skin()
 	load_sound_pack()
 	_apply_handling()
@@ -483,11 +483,14 @@ static func os_dark() -> bool:
 
 ## Sets Style.light from the theme chosen, the system's looked up when it is that, and has everything drawn in the
 ## theme draw itself again when it changed.
-func _apply_theme() -> void:
+func _apply_theme(wipe := true) -> void:
 	var choice := theme_choice()
 	var light := choice == "light" or (choice == "system" and not os_dark())
 	if light == Style.light:
 		return
+	# Once the menu is drawn, the new theme wipes in over a picture of the old.
+	if wipe and not reduced_motion:
+		ThemeWipe.over(self)
 	Style.set_light(light)
 	theme_changed.emit()
 
