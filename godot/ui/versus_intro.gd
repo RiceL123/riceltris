@@ -358,13 +358,13 @@ func _stamp(t: float, out: float, u: float, at: Vector2, whole: float, light: bo
 	# The number pops a little each time it changes.
 	var into := _step - fposmod(_left, _step) if fposmod(_left, _step) > 0.0 else 0.0
 	var pop := 1.0 + 0.35 * (1.0 - _clamp01(into / 160.0)) if _motion else 1.0
-	var ds := int(u * 0.12 * pop)
+	var ds := int(u * 0.22 * pop)
 	var digit := str(_digit)
 	var dw := Style.text_width(digit, ds, Style.MONO, 700)
-	var dy := at.y + r * 1.75
+	var dy := at.y + r * 2.1
 	var ink := Color(Style.TEXT, alpha)
 	if light:
-		var ch := u * 0.12 * 1.3
+		var ch := u * 0.22 * 1.25
 		draw_rect(Rect2(at.x - ch * 0.6, dy - ch / 2.0, ch * 1.2, ch), Color(0, 0, 0, alpha))
 		ink = Color(Style.panel(), alpha)
 	else:

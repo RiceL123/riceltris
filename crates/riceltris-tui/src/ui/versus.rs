@@ -174,8 +174,8 @@ enum Fit {
 
 fn fit(area: Rect) -> Option<Fit> {
     match (area.width, area.height) {
-        (w, h) if w >= 64 && h >= 11 => Some(Fit::Full),
-        (w, h) if w >= 44 && h >= 11 => Some(Fit::NoDetails),
+        (w, h) if w >= 64 && h >= 13 => Some(Fit::Full),
+        (w, h) if w >= 44 && h >= 13 => Some(Fit::NoDetails),
         (w, h) if w >= 12 && h >= 3 => Some(Fit::OneLine),
         _ => None,
     }
@@ -189,7 +189,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, m: &Matchup, t: f64, total: f64, digit
     if t < 0.0 || t >= gone {
         return;
     }
-    let h: u16 = if fit == Fit::OneLine { 3 } else { 9 };
+    let h: u16 = if fit == Fit::OneLine { 3 } else { 11 };
     let band = Rect { x: area.x, y: area.y + (area.height - h) / 2, width: area.width, height: h };
     let cx = (band.x + band.width / 2) as i32;
     let mid = (h / 2) as i32;
@@ -297,7 +297,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, m: &Matchup, t: f64, total: f64, digit
             if dy == 0 {
                 for (k, row) in big_digit(digit).iter().enumerate() {
                     for (i, ch) in row.chars().enumerate() {
-                        let (x, y) = (cx - 2 + i as i32, band.y as i32 + 6 + k as i32);
+                        let (x, y) = (cx - 6 + i as i32, band.y as i32 + 6 + k as i32);
                         if x < band.x as i32 || x >= band.right() as i32 {
                             continue;
                         }
@@ -311,7 +311,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, m: &Matchup, t: f64, total: f64, digit
     }
 }
 
-/// The countdown's number in block letters two rows tall, each of its 3×4 dots two columns wide
+/// The countdown's number in block letters four rows tall, each of its 3×4 dots four columns wide
 /// so it reads about square; a number past 9 is written plainly.
 fn big_digit(n: u32) -> Vec<String> {
     const DOTS: [[&str; 4]; 10] = [
@@ -326,23 +326,8 @@ fn big_digit(n: u32) -> Vec<String> {
         ["###", "###", "#.#", "###"],
         ["###", "#.#", "###", "..#"],
     ];
-    let Some(dots) = DOTS.get(n as usize) else { return vec![n.to_string(), String::new()] };
-    let on = |r: usize, c: usize| dots[r].as_bytes()[c] == b'#';
-    (0..2)
-        .map(|k| {
-            (0..3)
-                .flat_map(|c| {
-                    let ch = match (on(2 * k, c), on(2 * k + 1, c)) {
-                        (true, true) => '█',
-                        (true, false) => '▀',
-                        (false, true) => '▄',
-                        (false, false) => ' ',
-                    };
-                    [ch, ch]
-                })
-                .collect()
-        })
-        .collect()
+    let Some(dots) = DOTS.get(n as usize) else { return vec![n.to_string()] };
+    dots.iter().map(|row| row.chars().flat_map(|c| [if c == '#' { '█' } else { ' ' }; 4]).collect()).collect()
 }
 
 /// Lights a cell's background toward white for the flash as the VS lands.
@@ -456,7 +441,7 @@ mod tests {
         assert!(narrow.contains("COLD CLEAR") && !narrow.contains("THINK"));
         let short = render(40, 5, &m, 1000.0);
         assert!(short.contains("YOU") && short.contains("V╱S") && short.contains("COLD CLEAR"), "{short}");
-        for (w, h) in [(0, 0), (1, 1), (5, 2), (12, 3), (13, 4), (44, 11), (64, 11), (200, 3)] {
+        for (w, h) in [(0, 0), (1, 1), (5, 2), (12, 3), (13, 4), (44, 11), (64, 11), (44, 13), (64, 13), (200, 3)] {
             for t in [0.0, 100.0, 200.0, 350.0, 700.0, 1600.0, 2000.0] {
                 render(w, h, &m, t);
             }

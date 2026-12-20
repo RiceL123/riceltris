@@ -22,6 +22,9 @@ const TEXT_MS = 200;
 const STAGGER = 60;
 const OUT_MS = 350;
 const CLEAR_MS = 250;
+// VS sits this far above the band's middle, and the count this far below, in radii of the VS.
+const VS_UP = 0.55;
+const COUNT_DOWN = 1.3;
 
 const clamp = (v) => Math.max(0, Math.min(1, v));
 const easeOut = (p) => 1 - (1 - p) ** 3;
@@ -166,9 +169,15 @@ export function drawVersus(ctx, { w, h, t, total, count, sides, C, light, calm }
     const jolt = !calm && landed > 0 && landed < 160 ? Math.sin(landed / 14) * (1 - landed / 160) * bh * 0.02 : 0;
     ctx.save();
     ctx.globalAlpha *= alpha;
-    ctx.translate(mid + jolt, cy - jolt * 0.5);
+    ctx.translate(mid + VS_UP * vsR * SLANT + jolt, cy - VS_UP * vsR - jolt * 0.5);
     ctx.scale(scale, scale);
-    look.vs(ctx, { r: vsR, count, C, landed: calm ? 1e9 : landed });
+    look.vs(ctx, { r: vsR, C, landed: calm ? 1e9 : landed });
+    ctx.restore();
+    // The count, under it on the seam, big: it does not zoom in as VS does, only fades with it.
+    ctx.save();
+    ctx.globalAlpha *= calm ? 1 : clamp(vp * 3) * (1 - gone);
+    ctx.translate(mid - COUNT_DOWN * vsR * SLANT, cy + COUNT_DOWN * vsR);
+    look.count(ctx, { r: vsR, count, C });
     ctx.restore();
   }
   ctx.restore();
@@ -274,7 +283,7 @@ const DARK_LOOK = {
     }
   },
 
-  vs(ctx, { r, count, C, landed }) {
+  vs(ctx, { r, C, landed }) {
     // A flash as it lands.
     if (landed > 0 && landed < 220) {
       const f = 1 - landed / 220;
@@ -313,27 +322,30 @@ const DARK_LOOK = {
     ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
     ctx.strokeText("VS", 0, -r * 0.08);
     ctx.restore();
-    // The count, under it in a box of its own, slanted and lit as the one under VS is.
-    const by = r * 1.4;
-    const bw = r * 0.9;
-    const bh = r * 0.74;
+  },
+
+  count(ctx, { r, count, C }) {
+    // In a box of its own, slanted and lit as the one under VS is.
+    const bw = r * 1.3;
+    const bh = r * 1.3;
     ctx.save();
-    ctx.translate(0, by);
     ctx.transform(1, 0, -SLANT, 1, 0, 0);
     ctx.fillStyle = "#0b0c0e";
     ctx.shadowColor = C.accent;
-    ctx.shadowBlur = 16;
+    ctx.shadowBlur = 18;
     ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
     ctx.shadowBlur = 0;
     ctx.strokeStyle = C.accent;
     ctx.lineWidth = 2;
     ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
     ctx.restore();
-    ctx.font = `700 ${r * 0.56}px ${MONO}`;
+    ctx.font = `700 ${r * 1.1}px ${MONO}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     ctx.fillStyle = C.text;
     ctx.shadowColor = C.accent;
-    ctx.shadowBlur = r * 0.2;
-    ctx.fillText(String(count), 0, by + r * 0.02);
+    ctx.shadowBlur = r * 0.3;
+    ctx.fillText(String(count), 0, r * 0.04);
   },
 };
 
@@ -430,7 +442,7 @@ const LIGHT_LOOK = {
     }
   },
 
-  vs(ctx, { r, count, C, landed }) {
+  vs(ctx, { r, C, landed }) {
     // Ink thrown out as it lands.
     if (landed > 0 && landed < 260) {
       const f = landed / 260;
@@ -474,17 +486,21 @@ const LIGHT_LOOK = {
     ctx.fillStyle = C.onAccent;
     ctx.fillText("VS", 0, r * 0.04, r * 1.5);
     ctx.fontStretch = "normal";
-    // The count, on a black pill under it.
-    const pw = r * 0.86;
-    const ph = r * 0.7;
-    ctx.rotate((8 * Math.PI) / 180);
+  },
+
+  count(ctx, { r, count }) {
+    // On a black pill.
+    const pw = r * 1.5;
+    const ph = r * 1.3;
     ctx.fillStyle = "#000";
     ctx.beginPath();
-    ctx.roundRect(-pw / 2, r * 1.42 - ph / 2, pw, ph, ph / 2);
+    ctx.roundRect(-pw / 2, -ph / 2, pw, ph, ph / 2);
     ctx.fill();
-    ctx.font = `800 ${ph * 0.72}px ${LIGHT_SANS}`;
+    ctx.font = `800 ${ph * 0.78}px ${LIGHT_SANS}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     ctx.fillStyle = "#f4f3ee";
-    ctx.fillText(String(count), 0, r * 1.42 + ph * 0.04);
+    ctx.fillText(String(count), 0, ph * 0.04);
   },
 };
 
