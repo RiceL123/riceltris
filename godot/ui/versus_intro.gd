@@ -180,7 +180,11 @@ func _draw() -> void:
 		if _motion:
 			_streaks(t, out, top, band, u, vp.x, seam, you_at, them_at)
 	_words(t, u, top, bottom, cy, seam, gap, you_at, them_at, whole, light, vp.x)
-	_stamp(t, out, u, Vector2(cx, cy), whole, light)
+	# VS sits a little up the seam and the count under it further down, each centred on the seam where it crosses.
+	var r := u * 0.15
+	var vs_y := cy - r * 0.5
+	var count_y := cy + r * 1.75
+	_stamp(t, out, u, Vector2(seam.call(vs_y), vs_y), Vector2(seam.call(count_y), count_y), whole, light)
 
 
 func _poly(pts: PackedVector2Array, at: Vector2, color: Color) -> void:
@@ -307,8 +311,8 @@ func _word_color(kind: String, side: int, light: bool) -> Color:
 	return Color(Style.TEXT, 0.7) if kind == "tune" else Style.TEXT
 
 
-## The VS on the seam, landing from large with a shake, and the countdown's number under it.
-func _stamp(t: float, out: float, u: float, at: Vector2, whole: float, light: bool) -> void:
+## The VS at `at` on the seam, landing from large with a shake, and the countdown's number at `count_at` under it.
+func _stamp(t: float, out: float, u: float, at: Vector2, count_at: Vector2, whole: float, light: bool) -> void:
 	var p := _clamp01((t - STAMP_FROM) / (STAMP_TO - STAMP_FROM))
 	if p <= 0.0:
 		return
@@ -361,18 +365,18 @@ func _stamp(t: float, out: float, u: float, at: Vector2, whole: float, light: bo
 	var ds := int(u * 0.22 * pop)
 	var digit := str(_digit)
 	var dw := Style.text_width(digit, ds, Style.MONO, 700)
-	var dy := at.y + r * 2.1
+	var dy := count_at.y
 	var ink := Color(Style.TEXT, alpha)
 	if light:
 		var ch := u * 0.22 * 1.25
-		draw_rect(Rect2(at.x - ch * 0.6, dy - ch / 2.0, ch * 1.2, ch), Color(0, 0, 0, alpha))
+		draw_rect(Rect2(count_at.x - ch * 0.6, dy - ch / 2.0, ch * 1.2, ch), Color(0, 0, 0, alpha))
 		ink = Color(Style.panel(), alpha)
 	else:
 		# A box of its own, dark and edged in the accent as the VS is, with the same faint glow.
 		var bh := ds * 1.35
-		var box := Rect2(at.x - bh * 0.62, dy - bh / 2.0, bh * 1.24, bh)
+		var box := Rect2(count_at.x - bh * 0.62, dy - bh / 2.0, bh * 1.24, bh)
 		for g: Array in [[r * 0.16, 0.08], [r * 0.08, 0.16]]:
 			draw_rect(box.grow(g[0] / 2.0), Color(Style.YELLOW, g[1] * alpha), false, g[0])
 		draw_rect(box, Color(Style.BG, 0.95 * alpha))
 		draw_rect(box, Color(Style.YELLOW, alpha), false, maxf(2.0, u * 0.008))
-	Style.text(self, Vector2(at.x - dw / 2.0, dy + Style.baseline(ds, Style.MONO, 700)), digit, ds, ink, Style.MONO, 700)
+	Style.text(self, Vector2(count_at.x - dw / 2.0, dy + Style.baseline(ds, Style.MONO, 700)), digit, ds, ink, Style.MONO, 700)

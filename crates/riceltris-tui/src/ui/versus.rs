@@ -295,9 +295,13 @@ pub fn draw(buf: &mut Buffer, area: Rect, m: &Matchup, t: f64, total: f64, digit
                 }
             }
             if dy == 0 {
-                for (k, row) in big_digit(digit).iter().enumerate() {
+                // Centred on the seam where it crosses the number's rows, as the VS is above.
+                let rows = big_digit(digit);
+                let across = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0) as i32;
+                let middle = (seam(6) + seam(6 + rows.len() as u16 - 1)) / 2;
+                for (k, row) in rows.iter().enumerate() {
                     for (i, ch) in row.chars().enumerate() {
-                        let (x, y) = (cx - 6 + i as i32, band.y as i32 + 6 + k as i32);
+                        let (x, y) = (middle - across / 2 + 1 + i as i32, band.y as i32 + 6 + k as i32);
                         if x < band.x as i32 || x >= band.right() as i32 {
                             continue;
                         }

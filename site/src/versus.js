@@ -345,7 +345,7 @@ const DARK_LOOK = {
     ctx.fillStyle = C.text;
     ctx.shadowColor = C.accent;
     ctx.shadowBlur = r * 0.3;
-    ctx.fillText(String(count), 0, r * 0.04);
+    inkCentered(ctx, String(count));
   },
 };
 
@@ -500,9 +500,19 @@ const LIGHT_LOOK = {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#f4f3ee";
-    ctx.fillText(String(count), 0, ph * 0.04);
+    inkCentered(ctx, String(count));
   },
 };
+
+/** Sets `text` with the middle of its ink, not of its line, on the origin: a digit's ink sits off its line's middle. */
+function inkCentered(ctx, text) {
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  const m = ctx.measureText(text);
+  const x = (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2;
+  const y = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+  ctx.fillText(text, x, y);
+}
 
 /** `hex` (#rgb or #rrggbb) at opacity `a`. */
 function withAlpha(hex, a) {
