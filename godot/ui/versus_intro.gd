@@ -367,4 +367,12 @@ func _stamp(t: float, out: float, u: float, at: Vector2, whole: float, light: bo
 		var ch := u * 0.12 * 1.3
 		draw_rect(Rect2(at.x - ch * 0.6, dy - ch / 2.0, ch * 1.2, ch), Color(0, 0, 0, alpha))
 		ink = Color(Style.panel(), alpha)
+	else:
+		# A box of its own, dark and edged in the accent as the VS is, with the same faint glow.
+		var bh := ds * 1.35
+		var box := Rect2(at.x - bh * 0.62, dy - bh / 2.0, bh * 1.24, bh)
+		for g: Array in [[r * 0.16, 0.08], [r * 0.08, 0.16]]:
+			draw_rect(box.grow(g[0] / 2.0), Color(Style.YELLOW, g[1] * alpha), false, g[0])
+		draw_rect(box, Color(Style.BG, 0.95 * alpha))
+		draw_rect(box, Color(Style.YELLOW, alpha), false, maxf(2.0, u * 0.008))
 	Style.text(self, Vector2(at.x - dw / 2.0, dy + Style.baseline(ds, Style.MONO, 700)), digit, ds, ink, Style.MONO, 700)

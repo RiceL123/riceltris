@@ -313,12 +313,27 @@ const DARK_LOOK = {
     ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
     ctx.strokeText("VS", 0, -r * 0.08);
     ctx.restore();
-    // The count, under it.
-    ctx.font = `700 ${r * 0.62}px ${MONO}`;
+    // The count, under it in a box of its own, slanted and lit as the one under VS is.
+    const by = r * 1.4;
+    const bw = r * 0.9;
+    const bh = r * 0.74;
+    ctx.save();
+    ctx.translate(0, by);
+    ctx.transform(1, 0, -SLANT, 1, 0, 0);
+    ctx.fillStyle = "#0b0c0e";
+    ctx.shadowColor = C.accent;
+    ctx.shadowBlur = 16;
+    ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = C.accent;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+    ctx.restore();
+    ctx.font = `700 ${r * 0.56}px ${MONO}`;
     ctx.fillStyle = C.text;
     ctx.shadowColor = C.accent;
-    ctx.shadowBlur = r * 0.25;
-    ctx.fillText(String(count), 0, r * 1.38);
+    ctx.shadowBlur = r * 0.2;
+    ctx.fillText(String(count), 0, by + r * 0.02);
   },
 };
 
