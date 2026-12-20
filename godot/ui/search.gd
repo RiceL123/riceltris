@@ -163,6 +163,8 @@ func _all_items() -> Array:
 		_setting("skin", "shake", "Board shake", "screen effects motion", on.call(c.shake)),
 		_setting("skin", "effects", "Clear effects", "particles pixel bursts", on.call(c.effects)),
 		_setting("skin", "parallax", "Menu parallax", "motion tilt 3d depth turn perspective animation", on.call(c.parallax)),
+		_setting("skin", "versus_intro", "Versus intro", "announcement vs versus opponent cold clear bot countdown animation",
+			on.call(c.versus_intro)),
 		_setting("skin", "skin", "Block skin", "theme colors colours import image tetr.io jstris", str(app.skin_data(c.skin).get("name", c.skin))),
 		_item("Player name", "Play", "nickname username", app.player_name(), func() -> void: app.jump("play", "", "name")),
 	])

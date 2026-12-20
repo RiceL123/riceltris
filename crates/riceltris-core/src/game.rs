@@ -560,6 +560,11 @@ impl Game {
         }
     }
 
+    /// How long is left of the countdown, in ms; 0 once it is over.
+    pub fn countdown_ms(&self) -> f64 {
+        if self.state == GameState::Countdown { self.countdown_ms } else { 0.0 }
+    }
+
     pub fn countdown(&self) -> Option<u32> {
         (self.state == GameState::Countdown)
             .then(|| (self.countdown_ms / self.config.countdown_step_ms).ceil().max(1.0) as u32)

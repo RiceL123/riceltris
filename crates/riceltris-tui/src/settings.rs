@@ -56,6 +56,8 @@ pub struct Settings {
     pub keys: BTreeMap<String, Vec<String>>,
     pub gamepad: BTreeMap<String, Vec<String>>,
     pub input_display: bool,
+    /// Whether the countdown of a versus game announces who plays whom.
+    pub versus_intro: bool,
 }
 
 fn table(pairs: &[(GameAction, &[&str])]) -> BTreeMap<String, Vec<String>> {
@@ -113,6 +115,7 @@ impl Default for Settings {
             keys: default_keys(),
             gamepad: default_gamepad(),
             input_display: true,
+            versus_intro: true,
         }
     }
 }

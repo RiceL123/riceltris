@@ -92,7 +92,7 @@ var game := RiceltrisGame.new()
 var cfg := {
 	"mode": "versus", "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0,
 	"skin": "", "sound_pack": "", "name": "", "passthrough": 0, "host_port": 0, "public_ip": "", "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
-	"input_hud": true, "shake": true, "effects": true, "parallax": true, "theme": "system",
+	"input_hud": true, "shake": true, "effects": true, "parallax": true, "versus_intro": true, "theme": "system",
 }
 var bot_params := {}
 ## Shortcut id to its key, or null when it has none.
@@ -185,6 +185,9 @@ var _peaks := [1.1, 11.0]
 var _fx: Array[FxLayer] = []
 var _fx_now := 0.0
 var _over := RID()
+## The announcement of who plays who over a versus game's countdown, and how much of the countdown was left last frame.
+var _intro := VersusIntro.new()
+var _intro_left := -1.0
 ## The game's picture, in the order it is painted: each part is only painted again when it changes.
 var _table := Node2D.new()
 var _brush_layer := DrawLayer.under(_table)
@@ -254,6 +257,7 @@ func _ready() -> void:
 		var layer := FxLayer.new(who, game.fx_capacity())
 		add_child(layer)
 		_fx.append(layer)
+	add_child(_intro)
 	_over = RenderingServer.canvas_item_create()
 	RenderingServer.canvas_item_set_parent(_over, get_canvas_item())
 	RenderingServer.canvas_item_set_draw_index(_over, 1 << 20)
@@ -1632,6 +1636,7 @@ func _process(delta: float) -> void:
 				bot_flashes.append([ev.rows, now])
 	# Behind the menu a game is only followed while it goes on there.
 	if pages.is_open() and not runs_behind():
+		_intro.visible = false
 		return
 	var new_board := game.get_board_bytes()
 	var new_bot := game.get_bot_board_bytes() if stats.get("versus", false) else PackedByteArray()
@@ -1648,6 +1653,7 @@ func _process(delta: float) -> void:
 	stats = game.get_stats()
 	if stats.versus:
 		bot_stats = game.get_bot_stats()
+	_follow_intro()
 	_sync_finish()
 	if stats.danger and not _danger and not game.in_replay():
 		play_cue("danger", 0)
@@ -1671,6 +1677,61 @@ func _process(delta: float) -> void:
 
 
 ## Everything on screen that can change without an event, to tell whether a still game needs drawing again.
+## Starts the versus announcement when a countdown against someone begins (and again when it starts over, on a retry),
+## and keeps it on the countdown's clock; not in a replay or practice, nor behind the menu.
+func _follow_intro() -> void:
+	var counting: bool = stats.state == "countdown" and stats.versus and not game.in_replay() and not game.in_practice()
+	if not counting or not cfg.get("versus_intro", true):
+		_intro_left = -1.0
+		_intro.stop()
+		return
+	var left: float = stats.get("countdown_left_ms", 0.0)
+	var total: float = stats.get("countdown_total_ms", 2100.0)
+	if _intro_left < 0.0 or left > _intro_left + 1.0:
+		var steps := maxi(1, int(stats.countdown))
+		_intro.start(versus_intro_info(), total, total / steps, bool(cfg.effects) and not reduced_motion)
+	_intro_left = left
+	_intro.follow(left, int(stats.countdown))
+	if pages.is_open():
+		_intro.visible = false
+
+
+## What the versus announcement says: your name, who you play, and for the bot how it is tuned.
+func versus_intro_info() -> Dictionary:
+	var info := {"you": str(cfg.name).strip_edges()}
+	if net.get("active", false) or bot_stats.get("online", false):
+		var names: Array = [str(net.get("peer_name", bot_stats.get("name", "")))]
+		names = names.filter(func(n: String) -> bool: return n.strip_edges() != "")
+		if names.size() <= 1:
+			info.label = "OPPONENT"
+			info.name = names[0] if names.size() == 1 else "OPPONENT"
+		else:
+			info.label = "%d PLAYERS" % names.size()
+			var shown := names.slice(0, 4)
+			info.name = " · ".join(shown) + ("  +%d" % (names.size() - 4) if names.size() > 4 else "")
+		return info
+	info.label = "BOT"
+	info.name = "COLD CLEAR"
+	var pace := "TURN-BASED" if cfg.bot_turn_based else "REAL-TIME · %s PPS" % _short_num(float(cfg.bot_pps))
+	var p: Dictionary = game.get_bot_params()
+	var base: Dictionary = RiceltrisGame.default_bot_params()
+	var nodes: float = p.get("node_limit", 0.0)
+	var search := ("1M" if RiceltrisGame.bot_external() else "3M") if nodes <= 0.0 \
+		else ("%sM" % _short_num(nodes / 1e6) if nodes >= 1e6 else ("%dk" % int(nodes / 1000) if nodes >= 1000 else str(int(nodes))))
+	var changed := 0
+	for key in p:
+		if key != "node_limit" and absf(float(p[key]) - float(base.get(key, p[key]))) > 1e-4:
+			changed += 1
+	info.lines = [pace, "THINK %d MS" % int(cfg.bot_think), "SEARCH " + search,
+		"WEIGHTS DEFAULT" if changed == 0 else "WEIGHTS CUSTOM · %d CHANGED" % changed]
+	return info
+
+
+## `v` with one decimal, or none when it is whole: 1.5, 2.
+func _short_num(v: float) -> String:
+	return str(int(v)) if is_equal_approx(v, roundf(v)) else "%.1f" % v
+
+
 func _looks() -> Array:
 	return [stats, bot_stats, net, get_viewport_rect().size, cfg.input_hud, touch_on, game_paused(), can_watch_last(),
 		_lit_keys(null)]

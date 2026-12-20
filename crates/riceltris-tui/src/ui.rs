@@ -13,6 +13,7 @@ use crate::settings::{SDF_INSTANT, key_label};
 use crate::{App, Item, menu_items};
 
 mod room;
+mod versus;
 
 const CALLOUT_TIME: Duration = Duration::from_millis(1600);
 pub const FLASH_TIME: Duration = Duration::from_millis(150);
@@ -166,6 +167,9 @@ pub fn draw(f: &mut Frame, app: &App) {
         main
     };
     draw_boards(f, app, main);
+    if let Some((matchup, t, total, digit)) = versus::current(app) {
+        versus::draw(f.buffer_mut(), full, &matchup, t, total, digit);
+    }
     if let Some(r) = &app.replay {
         draw_replay_bar(f, r, main);
     }
@@ -1075,6 +1079,11 @@ fn draw_menu(f: &mut Frame, app: &App) {
                 "Input display".into(),
                 if st.input_display { "On".into() } else { "Off".into() },
                 "the buttons you press, in solo play and replays  ·  ←→".into(),
+            ),
+            Item::VersusIntro => (
+                "Versus intro".into(),
+                if st.versus_intro { "On".into() } else { "Off".into() },
+                "who you play, announced in the countdown  ·  ←→".into(),
             ),
             Item::Randomizer => (
                 "Randomizer".into(),

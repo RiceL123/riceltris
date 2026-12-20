@@ -41,6 +41,7 @@ pub enum Item {
     SoundPack,
     Skin,
     InputDisplay,
+    VersusIntro,
     BotPps,
     Cc(CcField),
     ResetCc,
@@ -58,7 +59,7 @@ pub fn menu_items() -> Vec<Item> {
     v.extend((0..settings::MODES.len()).map(Item::Mode));
     v.push(Item::Multiplayer);
     v.push(Item::Randomizer);
-    v.extend([Item::Das, Item::Arr, Item::Sdf, Item::Volume, Item::SoundPack, Item::Skin, Item::InputDisplay, Item::BotPps]);
+    v.extend([Item::Das, Item::Arr, Item::Sdf, Item::Volume, Item::SoundPack, Item::Skin, Item::InputDisplay, Item::VersusIntro, Item::BotPps]);
     v.extend(CC_FIELDS.map(Item::Cc));
     v.push(Item::ResetCc);
     v.extend(GameAction::ALL.map(Item::Bind));
@@ -819,6 +820,7 @@ impl App {
             }
             Some(Item::Sdf) => st.sdf = settings::step_sdf(st.sdf, dir),
             Some(Item::InputDisplay) => st.input_display = !st.input_display,
+            Some(Item::VersusIntro) => st.versus_intro = !st.versus_intro,
             Some(Item::Volume) => {
                 st.volume = (st.volume + d * if fine { 1.0 } else { 10.0 }).clamp(0.0, 100.0);
                 self.audio.set_volume(st.volume as f32 / 100.0);
@@ -879,7 +881,7 @@ impl App {
                     self.open_lobby();
                 }
             }
-            Some(Item::Randomizer | Item::InputDisplay) => self.adjust(1, false),
+            Some(Item::Randomizer | Item::InputDisplay | Item::VersusIntro) => self.adjust(1, false),
             Some(Item::Mode(i)) => {
                 self.settings.mode = settings::MODES[i].0.into();
                 self.save();

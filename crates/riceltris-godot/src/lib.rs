@@ -603,6 +603,8 @@ impl RiceltrisGame {
             "paint" => self.replay.is_none() && self.online().is_none() && g.can_paint(),
             "inputs" => &inputs,
             "countdown" => g.countdown().map_or(0, |n| n as i64),
+            "countdown_left_ms" => g.countdown_ms(),
+            "countdown_total_ms" => g.config().countdown_steps as f64 * g.config().countdown_step_ms,
             "mode_name" => g.config().mode.name().as_str(),
             "blitz" => matches!(g.config().mode, GameMode::Blitz { .. }),
             "cheese" => matches!(g.config().mode, GameMode::Cheese { .. }),
@@ -1021,20 +1023,13 @@ impl RiceltrisGame {
 
     #[func]
     fn get_bot_params(&self) -> VarDictionary {
-        let c = &self.bot_config;
-        let w = &c.freestyle_weights;
-        vdict! {
-            "node_limit" => c.node_limit as f64,
-            "exploration" => c.freestyle_exploitation,
-            "holes" => w.holes as f64,
-            "height" => w.height as f64,
-            "well_depth" => w.tetris_well_depth as f64,
-            "quad" => w.normal_clears[4] as f64,
-            "tspin_double" => w.spin_clears[2] as f64,
-            "combo" => w.combo_attack as f64,
-            "back_to_back" => w.back_to_back_clear as f64,
-            "all_clear" => w.perfect_clear as f64,
-        }
+        bot_params_dict(&self.bot_config)
+    }
+
+    /// The bot's params as reset_bot_params leaves them, keyed as get_bot_params.
+    #[func]
+    fn default_bot_params() -> VarDictionary {
+        bot_params_dict(&BotConfig::default())
     }
 
     #[constant]
@@ -1338,5 +1333,22 @@ impl RiceltrisGame {
     fn reset_bot_params(&mut self) {
         self.bot_config = BotConfig::default();
         self.apply_bot_config();
+    }
+}
+
+/// The bot's params in `c`, keyed as set_bot_param takes them.
+fn bot_params_dict(c: &BotConfig) -> VarDictionary {
+    let w = &c.freestyle_weights;
+    vdict! {
+        "node_limit" => c.node_limit as f64,
+        "exploration" => c.freestyle_exploitation,
+        "holes" => w.holes as f64,
+        "height" => w.height as f64,
+        "well_depth" => w.tetris_well_depth as f64,
+        "quad" => w.normal_clears[4] as f64,
+        "tspin_double" => w.spin_clears[2] as f64,
+        "combo" => w.combo_attack as f64,
+        "back_to_back" => w.back_to_back_clear as f64,
+        "all_clear" => w.perfect_clear as f64,
     }
 }

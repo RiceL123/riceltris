@@ -5,6 +5,7 @@ import { FxLayer, fxCapacity, reducedMotion, rgba } from "./fx.js";
 import { BOMB, BlockSprites, GHOST, GridCache, PLAIN, drawBomb, drawPiece } from "./blocks.js";
 import { Layers } from "./layers.js";
 import { beside, buttonBlock, isSmall, upright } from "./phone.js";
+import { drawVersus, loadFaces, sidesFor } from "./versus.js";
 
 // The colours of the game, one set for each theme. `wellText` and `wellDim` are for words on a board, `onText` for
 // words on a tag in the colour of text, `dots` for the grid in a board, `key` for an unlit key of the input display.
@@ -156,6 +157,8 @@ export class GameScreen {
     this.finesseAt = -1e9;
     this.goAt = -1e9;
     this.overAt = -1e9;
+    // The announcement of who plays whom, from the start of a versus count (versus.js).
+    this.vs = null;
     Object.assign(this, noBoard());
     this.stats = {};
     this.history = new Float32Array();
@@ -329,6 +332,7 @@ export class GameScreen {
     this.flashes = this.flashes.filter((f) => now - f[1] < FLASH_MS);
     const due = now - this.drawnAt >= IDLE_REDRAW_MS;
     if (this.dirty || due || this.stats.state === "countdown" || !this.stats.state || feed.inReplay()) this.stats = feed.stats();
+    this.announce(now, opps);
     app.syncFinish();
     app.syncBrush();
     app.syncHold();
@@ -350,6 +354,18 @@ export class GameScreen {
     }
     this.layer.frame(now);
     this.scuff(now);
+  }
+
+  /** Starts the announcement when a count begins against anyone, and ends it when the count does. */
+  announce(now, opps) {
+    const counting = this.stats.state === "countdown";
+    if (counting && !this.wasCounting && opps.length && !this.app.feed.inReplay() && this.app.settings.versus_intro !== false) {
+      loadFaces(light);
+      // The count is 700 ms a step, and this is its first step.
+      this.vs = { at: now, total: Math.max(1, this.stats.countdown || 3) * 700, sides: sidesFor(this.app, opps) };
+    }
+    if (!counting) this.vs = null;
+    this.wasCounting = counting;
   }
 
   // Scuffed mode shows the game through a starved video codec (codec.js), once its canvases hold the frame.
@@ -697,6 +713,11 @@ export class GameScreen {
     else if (this.opps.length >= 2) this.opps.forEach((o, i) => this.miniBoard(PANEL + 2 + Math.floor(i / 2) * 13, (i % 2) * 12 + 0.5, o, now));
     if (replay) (L.phone ? this.phoneReplayBar(this.app.feed.replayInfo()) : this.replayBar(this.app.feed.replayInfo()));
     if (L.buttons) this.app.layoutTouch(L);
+    if (this.vs) {
+      drawVersus(ctx, {
+        w: L.cssW, h: L.cssH, t: now - this.vs.at, total: this.vs.total, count: s.countdown ?? "", sides: this.vs.sides, C, light, calm: reducedMotion(),
+      });
+    }
   }
 
   /** Draws a part of the screen, given in device pixels, through its layer: `paint` runs only when `inputs` change. */

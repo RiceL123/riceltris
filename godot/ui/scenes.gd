@@ -301,6 +301,8 @@ func _skin_items() -> Array:
 			_changed())))
 	out.append(_item("shake", "Board shake", _on_off("shake"), "On clears, spins and incoming garbage.", _switch("shake")))
 	out.append(_item("parallax", "Menu parallax", _on_off("parallax"), "The menu turns toward what is selected, in depth.", _switch("parallax")))
+	out.append(_item("versus_intro", "Versus intro", _on_off("versus_intro"),
+		"Before a versus round, the count shows who plays whom, and how Cold Clear is tuned.", _switch("versus_intro")))
 	out.append(_item("effects", "Clear effects", _on_off("effects"), "Pixel bursts on clears and spins.", _switch("effects")))
 	out.append(_hud_item())
 	for s: Array in _skins:
