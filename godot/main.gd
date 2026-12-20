@@ -1691,6 +1691,11 @@ func _follow_intro() -> void:
 		var steps := maxi(1, int(stats.countdown))
 		_intro.start(versus_intro_info(), total, total / steps, bool(cfg.effects) and not reduced_motion)
 	_intro_left = left
+	# Clear of the touch buttons along the bottom.
+	var below := 0.0
+	for tb: Array in touch_buttons:
+		below = maxf(below, get_viewport_rect().size.y - (tb[1] as Rect2).position.y + 8.0)
+	_intro.clear_below = below
 	_intro.follow(left, int(stats.countdown))
 	if pages.is_open():
 		_intro.visible = false

@@ -716,6 +716,7 @@ export class GameScreen {
     if (this.vs) {
       drawVersus(ctx, {
         w: L.cssW, h: L.cssH, t: now - this.vs.at, total: this.vs.total, count: s.countdown ?? "", sides: this.vs.sides, C, light, calm: reducedMotion(),
+        top: this.insets.top, bottom: L.buttons ? L.buttons.height : this.insets.bottom,
       });
     }
   }

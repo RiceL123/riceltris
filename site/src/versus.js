@@ -72,15 +72,18 @@ export function loadFaces(light) {
 
 /**
  * Draws the announcement on `ctx`, set to CSS pixels, over a screen `w` by `h`, `t` ms into a count of `total` ms.
- * `count` is the number counting down; `C` the game's colours; `light` the theme; `calm` drops the motion for fades.
+ * `count` is the number counting down; `C` the game's colours; `light` the theme; `calm` drops the motion for fades;
+ * `top` and `bottom` how much of the screen's top and bottom to keep the band off, for what lies over the canvas.
  */
-export function drawVersus(ctx, { w, h, t, total, count, sides, C, light, calm }) {
+export function drawVersus(ctx, { w, h, t, total, count, sides, C, light, calm, top: over = 0, bottom: under = 0 }) {
   if (t < 0 || t >= total - CLEAR_MS) return;
   const outAt = total - CLEAR_MS - OUT_MS;
   const gone = easeIn(clamp((t - outAt) / OUT_MS));
   const shown = calm ? Math.min(clamp(t / 200), 1 - gone) : 1 - gone * 0.6;
-  const bh = Math.max(150, Math.min(h * 0.4, 360, w * 0.42));
-  const cy = h / 2;
+  // The band keeps to the room between `over` and `under`, clear of the touch buttons along the bottom.
+  const room = h - over - under;
+  const bh = Math.min(Math.max(150, Math.min(h * 0.4, 360, w * 0.42)), room - 16);
+  const cy = over + room / 2;
   const top = cy - bh / 2;
   const bot = cy + bh / 2;
   const mid = w / 2;

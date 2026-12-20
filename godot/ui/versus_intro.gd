@@ -35,6 +35,8 @@ var _left := 0.0
 var _digit := 0
 var _motion := true
 var _on := false
+## How much of the bottom of the screen to keep the band off: the touch buttons, when they are shown.
+var clear_below := 0.0
 static var _dots: ImageTexture
 static var _scan: ImageTexture
 
@@ -131,8 +133,9 @@ func _draw() -> void:
 	var enter := _out_cubic(_clamp01(t / SLIDE_IN)) if _motion else 1.0
 	var leave := _in_cubic(out) if _motion else 0.0
 	var gone := (1.0 - enter) + leave
-	var cy := vp.y / 2.0
-	var band := vp.y * BAND
+	var room := vp.y - clear_below
+	var cy := room / 2.0
+	var band := minf(vp.y * BAND, room - 16.0)
 	var top := cy - band / 2.0
 	var bottom := cy + band / 2.0
 	# The unit everything inside is sized by: the band's height, unless the window is too narrow for it.
