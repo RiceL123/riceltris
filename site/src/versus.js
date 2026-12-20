@@ -21,7 +21,7 @@ const TEXT_AT = 260;
 const TEXT_MS = 200;
 const STAGGER = 60;
 const OUT_MS = 350;
-const CLEAR_MS = 250;
+export const CLEAR_MS = 250;
 // VS sits this far above the band's middle, and the count this far below, in radii of the VS.
 const VS_UP = 0.55;
 const COUNT_DOWN = 1.3;

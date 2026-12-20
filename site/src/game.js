@@ -5,7 +5,7 @@ import { FxLayer, fxCapacity, reducedMotion, rgba } from "./fx.js";
 import { BOMB, BlockSprites, GHOST, GridCache, PLAIN, drawBomb, drawPiece } from "./blocks.js";
 import { Layers } from "./layers.js";
 import { beside, buttonBlock, isSmall, upright } from "./phone.js";
-import { drawVersus, loadFaces, sidesFor } from "./versus.js";
+import { CLEAR_MS, drawVersus, loadFaces, sidesFor } from "./versus.js";
 
 // The colours of the game, one set for each theme. `wellText` and `wellDim` are for words on a board, `onText` for
 // words on a tag in the colour of text, `dots` for the grid in a board, `key` for an unlit key of the input display.
@@ -366,6 +366,9 @@ export class GameScreen {
     }
     if (!counting) this.vs = null;
     this.wasCounting = counting;
+    // What lies over the canvas, such as the card on how to play by touch, waits until the plates have gone.
+    const on = !!this.vs && now - this.vs.at < this.vs.total - CLEAR_MS;
+    if (on !== this.vsShown) this.canvas.parentElement.classList.toggle("vs-intro", (this.vsShown = on));
   }
 
   // Scuffed mode shows the game through a starved video codec (codec.js), once its canvases hold the frame.
@@ -1345,7 +1348,8 @@ export class GameScreen {
     const mid = Math.floor(f.h / 2);
     const retry = this.app.touchOn ? "tap to retry" : this.app.lastReplay ? "R retry · W watch replay" : "R to retry";
     const net = this.app.net?.room;
-    if (s.state === "countdown") this.center(f, mid - 1, String(s.countdown), C.text, 5);
+    // While the versus intro is up it shows the count itself.
+    if (s.state === "countdown") { if (!this.vsShown) this.center(f, mid - 1, String(s.countdown), C.text, 5); }
     else if (s.state === "playing" && now - this.goAt < 500) this.banner(f, mid, "GO", C.accent, C.ink);
     else if (bot) {
       if (s.state === "top_out") this.banner(f, mid, "K.O.", C.bad, C.ink);

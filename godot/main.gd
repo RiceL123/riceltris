@@ -2302,7 +2302,9 @@ func _overlays(ci: CanvasItem, f: Dictionary, s: Dictionary, now: float, opponen
 	if not opponent and game_paused() and s.state in ["playing", "countdown"]:
 		_banner(ci, f, mid, "PAUSED", Style.YELLOW)
 	elif s.state == "countdown":
-		_center(ci, f, mid - 1, str(s.get("countdown", stats.countdown)), Style.TEXT, 5.0)
+		# While the versus intro is up it shows the count itself.
+		if not (_intro.running() and _intro.visible):
+			_center(ci, f, mid - 1, str(s.get("countdown", stats.countdown)), Style.TEXT, 5.0)
 	elif s.state == "playing" and now - go_at < 0.5:
 		_banner(ci, f, mid, "GO", Style.YELLOW)
 	elif opponent:
