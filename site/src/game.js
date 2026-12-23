@@ -4,6 +4,7 @@ import { KICKS, kick, kicking, scuffed, shake } from "./scuffed.js";
 import { FxLayer, fxCapacity, reducedMotion, rgba } from "./fx.js";
 import { BOMB, BlockSprites, GHOST, GridCache, PLAIN, drawBomb, drawPiece } from "./blocks.js";
 import { Layers } from "./layers.js";
+import { Density } from "./density.js";
 import { beside, buttonBlock, isSmall, upright } from "./phone.js";
 import { CLEAR_MS, drawVersus, loadFaces, sidesFor } from "./versus.js";
 
@@ -147,6 +148,7 @@ export class GameScreen {
     this.sprites = new BlockSprites();
     this.grid = new GridCache();
     this.layers = new Layers();
+    this.density = new Density(matchMedia("(pointer: coarse)").matches);
     this.fx = this.newFx();
     this.layer = new FxLayer(app.memory, canvas);
     this.palette = null;
@@ -216,7 +218,7 @@ export class GameScreen {
   }
 
   fit(r) {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = this.density.limit(window.devicePixelRatio || 1);
     const w = Math.round(r.width * dpr);
     const h = Math.round(r.height * dpr);
     this.dirty = true;
@@ -283,6 +285,7 @@ export class GameScreen {
 
   update(now) {
     const app = this.app;
+    if (this.density.slow(now)) this.resize();
     const feed = app.feed;
     const opps = feed.opponents();
     const heard = new Set();
@@ -778,7 +781,9 @@ export class GameScreen {
 
   /** Everything that stays put between pieces: frames, hold and next, the stack, charts, labels and unlit keys. */
   back(sides, hud) {
-    this.ground(0, 0, this.L.cssW, this.L.cssH);
+    // Kept apart, as this is drawn again for every piece, and for every frame of a shake.
+    const { cssW, cssH } = this.L;
+    this.keep("ground", 0, 0, this.canvas.width, this.canvas.height, [this.dpr], () => this.ground(0, 0, cssW, cssH));
     for (const d of sides) {
       const queue = () => this.nextBox(d.queue[0], 1, d.queue[1], d.next);
       this.shaken(d, () => {

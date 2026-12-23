@@ -134,6 +134,10 @@ struct Engine {
 
 impl Engine {
     fn thread(config: BotConfig) -> Self {
+        // There are no threads in a browser. Saying so here keeps the whole search out of the website's download.
+        if cfg!(target_family = "wasm") {
+            return Self::external(&config);
+        }
         Self { backend: Backend::Thread(ColdClear::spawn(config)), outstanding: 0, discard: 0 }
     }
 

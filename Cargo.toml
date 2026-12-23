@@ -20,11 +20,14 @@ godot = "=0.5.5"
 lto = "thin"
 opt-level = 3
 
-# The website's game module: built for speed. scripts/build-site.sh runs wasm-opt on it after.
+# The website's game module: built for size, as phones on slow networks wait for its download, and running it is well
+# under a hundredth of a frame. Cold Clear's worker, which does work the processor, stays on release. No wasm-opt after
+# this: it makes the gzipped file bigger.
 [profile.web]
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+opt-level = "z"
 
 [patch.crates-io]
 str0m-rust-crypto = { path = "vendor/str0m-rust-crypto" }

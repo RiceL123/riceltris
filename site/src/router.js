@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
+import { PAGES } from "./pages.js";
 
-export const PAGES = ["play", "settings", "replays", "lan", "scoring", "about", "search"];
+export { PAGES };
 export const base = new URL(document.baseURI).pathname;
 
 function clean(query) {
