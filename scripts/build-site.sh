@@ -6,8 +6,10 @@ out=target/site
 node site/scripts/check-themes.mjs
 rm -rf "$out"
 mkdir -p "$out"
-cargo build --release -p riceltris-web --target wasm32-unknown-unknown
-wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out/pkg" target/wasm32-unknown-unknown/release/riceltris_web.wasm
+cargo build --profile web -p riceltris-web --target wasm32-unknown-unknown
+wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out/pkg" target/wasm32-unknown-unknown/web/riceltris_web.wasm
+# rustc leaves a few percent of speed that Binaryen finds. Its wasm-opt comes with emsdk, beside emcc's folder.
+"$(dirname "$(command -v emcc)")/../bin/wasm-opt" -O4 "$out/pkg/riceltris_web_bg.wasm" -o "$out/pkg/riceltris_web_bg.wasm"
 link() { printf -- "-C link-arg=%s " "$@"; }
 RUSTFLAGS="-C panic=abort $(link \
   -sMODULARIZE=1 -sEXPORT_NAME=createColdClear -sENVIRONMENT=worker \
