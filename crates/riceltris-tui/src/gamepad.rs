@@ -17,6 +17,9 @@ impl Gamepads {
         Gamepads
     }
     pub fn poll(&mut self, _out: &mut Vec<PadEvent>) {}
+    pub fn any(&self) -> bool {
+        false
+    }
     pub fn names(&self) -> Vec<String> {
         Vec::new()
     }
@@ -148,6 +151,10 @@ mod linux {
     impl Gamepads {
         pub fn new() -> Self {
             Self { pads: Vec::new(), last_scan: None, next_id: 0 }
+        }
+
+        pub fn any(&self) -> bool {
+            !self.pads.is_empty()
         }
 
         pub fn names(&self) -> Vec<String> {

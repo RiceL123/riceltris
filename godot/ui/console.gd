@@ -1932,10 +1932,12 @@ func _ptext(pos: Vector2, text: String, fs: int, col: Color, family: int, weight
 ## turns with all of it on its plane (_apply_parallax).
 func _place_tilt() -> void:
 	# They show only through the frame's window.
-	_deep_tilt.set_shader_parameter("window", _window(_frame, Rect2(Vector2(2, 2), _frame.size - Vector2(4, 4))))
-	_deep_tilt.set_shader_parameter("far_shift", (FAR_Z - FRAME_Z) * _par * SHIFT)
+	_tell(_deep_tilt, "window", _window(_frame, Rect2(Vector2(2, 2), _frame.size - Vector2(4, 4))))
+	_tell(_deep_tilt, "far_shift", (FAR_Z - FRAME_Z) * _par * SHIFT)
 	for i in _text_at.size():
-		_texts[i].position = _text_at[i]
+		# Placing them where they are already would still have the whole window drawn again.
+		if _texts[i].position != _text_at[i]:
+			_texts[i].position = _text_at[i]
 
 
 ## The names under the boards, as [board, name, whether it is the opponent's].
@@ -2891,13 +2893,19 @@ func _apply_parallax() -> void:
 		if _frame in p.roots:
 			mats.append(_deep_tilt)
 		for mat in mats:
-			mat.set_shader_parameter("hx", k.x)
-			mat.set_shader_parameter("hy", k.y)
-			mat.set_shader_parameter("hw", k.z)
+			_tell(mat, "hx", k.x)
+			_tell(mat, "hy", k.y)
+			_tell(mat, "hw", k.z)
 	# The list is cut where its room ends, on its plane.
 	var list: ShaderMaterial = _plane_of(_reel).mat
-	list.set_shader_parameter("window", _window(_reel, Rect2(Vector2.ZERO, _reel.size)) if _page != "" else NOWHERE)
+	_tell(list, "window", _window(_reel, Rect2(Vector2.ZERO, _reel.size)) if _page != "" else NOWHERE)
 	_place_tilt()
+
+
+## Sets a shader's parameter if it is not already `value`: setting it at all has the whole window drawn again.
+func _tell(mat: ShaderMaterial, param: StringName, value: Variant) -> void:
+	if mat.get_shader_parameter(param) != value:
+		mat.set_shader_parameter(param, value)
 
 
 ## `r`, in `c`, as a box on the canvas for the shader's window.

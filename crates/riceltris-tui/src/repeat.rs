@@ -107,6 +107,11 @@ impl RepeatEmu {
         });
     }
 
+    /// Whether a key is being followed, whose release is told by the time.
+    pub fn busy(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
     pub fn clear(&mut self) {
         self.keys.clear();
     }

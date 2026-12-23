@@ -26,7 +26,17 @@ use gamepad::{Gamepads, PadEvent};
 use repeat::{Out, RepeatEmu};
 use settings::{CC_FIELDS, CcField, ColdClearSettings, Settings};
 
+/// Between pictures while a key is at work.
 const DRAW_EVERY: Duration = Duration::from_micros(8_333);
+/// Between pictures of a game left to itself: its clock and a piece on its way down.
+const DRAW_LIVE: Duration = Duration::from_micros(16_667);
+/// Between pictures when nothing moves by itself, as in the menu: often enough for the news of an update.
+const DRAW_STILL: Duration = Duration::from_millis(100);
+/// How long after a key it is still taken to be at work, held or followed by another.
+const KEYS_FOR: Duration = Duration::from_millis(300);
+const POLL: Duration = Duration::from_millis(1);
+/// Often enough to tell a key let go by its repeats running out, which takes 60 ms at least.
+const POLL_REPEATS: Duration = Duration::from_millis(4);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
@@ -722,6 +732,34 @@ impl App {
         self.bot_callout = None;
     }
 
+    /// Runs what is being played or watched up to now.
+    fn step(&mut self, last: &mut Instant) {
+        let now = Instant::now();
+        let dt = (now - std::mem::replace(last, now)).as_secs_f64();
+        if self.online.is_some() {
+            self.step_online(dt);
+        } else if self.menu.is_none() && self.replay_list.is_none() {
+            if self.replay.is_some() {
+                self.step_replay(dt);
+            } else {
+                self.game.tick(dt);
+                self.step_versus(dt);
+            }
+        }
+    }
+
+    /// Whether nothing on screen moves until something is pressed.
+    fn still(&self) -> bool {
+        if self.online.is_some() {
+            return false;
+        }
+        if self.menu.is_some() || self.replay_list.is_some() || self.lobby.is_some() {
+            return true;
+        }
+        let over = matches!(self.game.state(), GameState::Finished | GameState::TopOut);
+        self.replay.is_none() && over && self.flashes.is_empty() && self.bot_flashes.is_empty()
+    }
+
     fn step_versus(&mut self, dt: f64) {
         let (turn_based, pps) = (self.settings.bot_turn_based, self.settings.bot_pps);
         let Some(bot) = &mut self.bot else { return };
@@ -1207,12 +1245,43 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
+/// How long to wait for a key before the next turn of the loop, with the next picture due after `due`. A key ends the
+/// wait, so this only decides how soon everything else is seen to.
+fn patience(app: &App, acted: bool, due: Duration) -> Duration {
+    // What was just pressed is to show at once, and nothing tells of a pad's button or a room's news but asking.
+    let most = if acted || app.online.is_some() || (app.pads.any() && !app.still()) {
+        POLL
+    } else if app.emu.busy() {
+        POLL_REPEATS
+    } else if app.pads.any() {
+        DRAW_EVERY
+    } else {
+        due
+    };
+    due.clamp(POLL, most.max(POLL))
+}
+
 fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()> {
     let mut last_tick = Instant::now();
     let mut last_draw: Option<Instant> = None;
     let mut pad_events = Vec::new();
+    // Something was pressed since the last picture.
+    let mut acted = false;
+    let mut last_act: Option<Instant> = None;
     while !app.quit {
-        if event::poll(Duration::from_millis(1))? {
+        let every = if acted || (!app.still() && last_act.is_some_and(|t| t.elapsed() < KEYS_FOR)) {
+            DRAW_EVERY
+        } else if app.still() {
+            DRAW_STILL
+        } else {
+            DRAW_LIVE
+        };
+        let due = last_draw.map_or(Duration::ZERO, |t| every.saturating_sub(t.elapsed()));
+        let ready = event::poll(patience(app, acted, due))?;
+        // The game catches up on the wait first, so that a key counts from when it was pressed and not from before it.
+        app.step(&mut last_tick);
+        if ready {
+            acted = true;
             loop {
                 match event::read()? {
                     Event::Key(k) => app.on_key(k),
@@ -1229,27 +1298,20 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()>
         app.updater.poll();
         app.pads.poll(&mut pad_events);
         for ev in pad_events.drain(..) {
+            acted = true;
             app.on_pad(ev);
         }
-        let now = Instant::now();
-        let dt = (now - last_tick).as_secs_f64();
-        if app.online.is_some() {
-            app.step_online(dt);
-        } else if app.replay.is_some() {
-            if app.menu.is_none() && app.replay_list.is_none() {
-                app.step_replay(dt);
-            }
-        } else if app.menu.is_none() && app.replay_list.is_none() {
-            app.game.tick(dt);
-            app.step_versus(dt);
-        }
-        last_tick = now;
         app.drain_events();
         app.warn_danger();
         app.sync_mouse()?;
-        if last_draw.is_none_or(|t| now - t >= DRAW_EVERY) {
+        if acted {
+            last_act = Some(Instant::now());
+        }
+        let every = if acted { DRAW_EVERY } else { every };
+        if last_draw.is_none_or(|t| t.elapsed() >= every) {
             terminal.draw(|f| ui::draw(f, app))?;
-            last_draw = Some(now);
+            last_draw = Some(Instant::now());
+            acted = false;
         }
     }
     Ok(())
