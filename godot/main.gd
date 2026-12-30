@@ -168,8 +168,7 @@ var _hud: CanvasLayer
 var _chips: HBoxContainer
 var _finish: HBoxContainer
 var _vod: HBoxContainer
-var _practice_chip: Button
-var _back_chip: Button
+var _replay_bar: ReplayBar
 var last_replay := ""
 var _danger := false
 var brush := 8
@@ -324,12 +323,13 @@ func _build_hud() -> void:
 	_vod = HBoxContainer.new()
 	_vod.add_theme_constant_override("separation", 8)
 	_vod.visible = false
-	_practice_chip = Pages.chip("Practice from here", "Z", practice, true)
-	_back_chip = Pages.chip("Back to replay", "Esc", back_to_replay, true)
-	for b in [_practice_chip, _back_chip]:
-		b.focus_mode = Control.FOCUS_NONE
-		_vod.add_child(b)
+	var back := Pages.chip("Back to replay", "Esc", back_to_replay, true)
+	back.focus_mode = Control.FOCUS_NONE
+	_vod.add_child(back)
 	_hud.add_child(_vod)
+	_replay_bar = ReplayBar.new(self)
+	_replay_bar.visible = false
+	_hud.add_child(_replay_bar)
 	_refresh_chips()
 
 
@@ -358,6 +358,11 @@ func _place_chips() -> void:
 	var vw := _vod.get_combined_minimum_size()
 	_vod.size = vw
 	_vod.position = Vector2(vp.x - 12 - vw.x, vp.y - 10 - vw.y)
+	# In the middle of the edge under the frames, between the buttons on a touch screen.
+	var play := _touch_layout(vp)
+	_replay_bar.size = _replay_bar.get_combined_minimum_size()
+	_replay_bar.position = Vector2(clampf(play.get_center().x - _replay_bar.size.x / 2.0, 0.0, maxf(0.0, vp.x - _replay_bar.size.x)),
+		play.end.y - 6 - _replay_bar.size.y).floor()
 
 
 ## Draws the game again in the theme now chosen: the kept drawings of the table and the chips over it.
@@ -369,6 +374,7 @@ func _restyle_game() -> void:
 		if n is CanvasItem:
 			(n as CanvasItem).queue_redraw()
 		todo.append_array(n.get_children())
+	_replay_bar.restyle()
 	for row: Control in [_chips, _finish, _vod]:
 		for b in row.get_children():
 			if b.has_meta("fit"):
@@ -400,11 +406,25 @@ func _sync_finish() -> void:
 		_place_chips()
 	var replay: bool = game.in_replay() and not pages.is_open()
 	var drill: bool = game.in_practice() and not pages.is_open()
-	if _vod.visible != (replay or drill) or _practice_chip.visible != replay or _back_chip.visible != drill:
-		_vod.visible = replay or drill
-		_practice_chip.visible = replay
-		_back_chip.visible = drill
+	if _vod.visible != drill or _replay_bar.visible != replay:
+		_vod.visible = drill
+		_replay_bar.visible = replay
 		_place_chips()
+	if replay:
+		_replay_bar.follow(game.replay_info())
+
+
+## What the keys and the buttons of a replay do: "pause", "back", "forward", "slower", "faster" or "restart".
+func replay_control(cmd: String) -> void:
+	game.replay_control(cmd)
+	callout = []
+	flashes = []
+	bot_flashes = []
+
+
+func exit_replay() -> void:
+	game.stop_replay()
+	open_pages("replays")
 
 
 func practice() -> void:
@@ -542,8 +562,7 @@ func open_pages(page := "play") -> void:
 
 func _leave_game() -> void:
 	if game.in_replay():
-		game.stop_replay()
-		open_pages("replays")
+		exit_replay()
 	elif net.get("active", false):
 		open_pages("lan")
 	else:
@@ -1287,8 +1306,7 @@ func delete_replay(file: String) -> void:
 
 func _replay_input(event: InputEvent) -> void:
 	if event.is_action_pressed("menu") or event.is_action_pressed("ui_cancel"):
-		game.stop_replay()
-		open_pages("replays")
+		exit_replay()
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_Z:
@@ -1299,10 +1317,7 @@ func _replay_input(event: InputEvent) -> void:
 			["hard_drop", "pause"], ["ui_accept", "pause"], ["rotate_cw", "faster"], ["ui_up", "faster"],
 			["rotate_ccw", "slower"], ["ui_down", "slower"], ["restart", "restart"]]:
 		if event.is_action_pressed(pair[0]):
-			game.replay_control(pair[1])
-			callout = []
-			flashes = []
-			bot_flashes = []
+			replay_control(pair[1])
 			get_viewport().set_input_as_handled()
 			return
 
@@ -1532,7 +1547,7 @@ func _touch_input(event: InputEvent) -> void:
 	if pages.is_open():
 		return
 	var pos: Vector2 = event.position
-	if Rect2(_chips.position, _chips.size).grow(6).has_point(pos):
+	if Rect2(_chips.position, _chips.size).grow(6).has_point(pos) or (_replay_bar.visible and _replay_bar.get_rect().has_point(pos)):
 		return
 	var idx: int = event.index
 	var action := _touch_button_at(pos)
@@ -2353,25 +2368,14 @@ func _draw_replay_bar(ci: CanvasItem, cols: float) -> void:
 	var size := int(_u / 0.6 * 0.95 * 1.12)
 	var tag_w := Style.tag(ci, _gx(1), _gy(y) + _c / 2.0, state, size, Style.YELLOW, Style.INK, false, Color(0, 0, 0, 0), _c * 0.78)
 	var times := "%s / %s" % [_fmt_time(info.position_ms), _fmt_time(info.duration_ms)]
-	var speed := "%s×" % str(info.speed)
 	var left := 2.0 + tag_w / _u
 	_t(ci, left, y, times, Style.fg())
 	var bar_x := _gx(left + times.length() + 2)
-	var bar_r := _gx(cols - speed.length() - 2)
+	var bar_r := _gx(cols - 1)
 	var bar_y := _gy(y) + _c * 0.4
 	var span := maxf(0.0, bar_r - bar_x)
 	ci.draw_rect(Rect2(bar_x, bar_y, span, _c * 0.2), Style.panel())
 	ci.draw_rect(Rect2(bar_x, bar_y, span * minf(1.0, info.position_ms / maxf(1.0, info.duration_ms)), _c * 0.2), Style.YELLOW)
-	if Style.light:
-		# On paper the accent does not show: the speed is set on a chip of it.
-		var vs := int(_u / 0.6)
-		var sw := Style.text_width(speed, vs, Style.MONO, 700)
-		Style.rounded(ci, Rect2(_gx(cols - 1) - sw - vs, _gy(y) + _c / 2.0 - vs * 0.675, sw + vs, vs * 1.35), Style.YELLOW, vs * 0.675)
-		_t(ci, cols - 1 - vs * 0.5 / _u, y, speed, Style.INK, false, true, 1.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	else:
-		_t(ci, cols - 1, y, speed, Style.YELLOW, false, true, 1.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	var keys := "← → SEEK · DROP PAUSE · CW / CCW SPEED" if touch_on else "SPACE PAUSE · ← → 5 S · ↑ ↓ SPEED · R RESTART · Z PRACTICE · ESC EXIT"
-	_t(ci, cols / 2.0, y + 0.9, keys, Style.dim(), true, false, 0.8, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _exit_tree() -> void:
@@ -2411,6 +2415,9 @@ func _place_table(play: Rect2) -> void:
 	var cols := 40.0 if portrait else (2.0 * PANEL + GAP if versus else float(PANEL))
 	var replay: bool = game.in_replay()
 	var top := float(REPLAY_ROWS) if replay else 0.0
+	if portrait and replay:
+		# Without a frame there is no edge kept for the replay's bar and buttons, so it is left here.
+		play = play.grow_individual(0, -EDGE, 0, -EDGE)
 	# The frames sit in the middle of the height, or under the replay bar.
 	var rows := 27.0 + top
 	var deep := play.size.y / rows

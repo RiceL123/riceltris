@@ -114,6 +114,8 @@ const FRAME_TOP = 1.1;
 const FRAME_ROWS = 22.3;
 // Least room over and under the frames, in pixels, for the buttons along the top and bottom of the screen.
 const EDGE = 46;
+// The room beside the board for a replay's buttons, stacked there on a phone on its side.
+const REPLAY_PAD = 152;
 // A panel that fills the height, for a phone on its side.
 const TIGHT_ROWS = 23.7;
 const PIECE = 0.8;
@@ -434,13 +436,16 @@ export class GameScreen {
     const actions = replay || this.app.session.in_practice();
     if (touch && tall) {
       const L = upright({ w: cssW, h: cssH, dpr, insets, opponents: n, ...field, replay, actions, buttons });
-      return { cssW, cssH, ...L, cols: 22, rows: this.H, portrait: true, phone: true, tight: true, buttons };
+      const controls = [insets.left, cssW - insets.left - insets.right, (buttons?.height ?? insets.bottom) + 3];
+      return { cssW, cssH, ...L, cols: 22, rows: this.H, portrait: true, phone: true, tight: true, buttons, controls };
     }
     const portrait = tall && n === 0;
     const tight = touch && isSmall(cssW, cssH);
     const sideL = touch ? (buttons?.left ?? insets.left) : 0;
     const usableW = cssW - sideL - (touch ? (buttons?.right ?? insets.right) : 0);
-    const usableH = cssH - insets.top - insets.bottom;
+    // An upright window has no frame to keep a replay's bar and buttons off the edges, so they are left here.
+    const edge = portrait && replay ? EDGE : 0;
+    const usableH = cssH - insets.top - insets.bottom - 2 * edge;
     const gridCols = n >= 2 ? Math.ceil(n / 2) : 0;
     let cols = n === 1 ? 2 * PANEL + GAP : n >= 2 ? PANEL + 2 + gridCols * 13 : portrait ? 40 : PANEL;
     const top = replay ? REPLAY_ROWS : 0;
@@ -450,7 +455,9 @@ export class GameScreen {
     const deep = framed ? Math.min((usableH - 2 * EDGE) / rows, usableH / (FRAME_ROWS + 2 * FRAME_TOP)) : usableH / rows;
     // Everything stands on whole device pixels: off them, a rounding error can put two neighbouring cells a pixel apart.
     const whole = (v) => Math.floor(v * dpr) / dpr;
-    const unit = (across) => whole(Math.max(3, Math.min(usableW / across, deep / 2)));
+    const stacked = tight && replay;
+    const beyond = stacked ? 2 * Math.max(0, REPLAY_PAD - sideL + insets.left) : 0;
+    const unit = (across) => whole(Math.max(3, Math.min((usableW - beyond) / across, deep / 2)));
     // On a touch screen your board is never smaller for having opponents: they move out beside it instead. On a phone
     // they always do, so your board stays in the middle.
     const inset = touch && n > 0 && (tight || unit(PANEL) > unit(cols));
@@ -458,10 +465,11 @@ export class GameScreen {
     const cw = unit(cols);
     const ch = cw * 2;
     const ox = whole(sideL + (usableW - cols * cw) / 2);
-    const oy = whole(insets.top + (usableH - rows * ch) / 2 + (framed && !replay ? -FRAME_TOP : top) * ch);
+    const oy = whole(insets.top + edge + (usableH - rows * ch) / 2 + (framed && !replay ? -FRAME_TOP : top) * ch);
     const k = Math.max(1, Math.min(1.6, Math.min(cssW, cssH) / 390));
     const boards = inset ? beside({ w: cssW, h: cssH, dpr, insets, opponents: n, ...field, cell: ch, panelRight: ox + cols * cw, actions, buttons, k }) : null;
-    return { cssW, cssH, cw, ch, ox, oy, cols, rows, portrait, tight, boards, buttons, k };
+    const controls = stacked ? [insets.left, REPLAY_PAD, (buttons?.height ?? insets.bottom) + 6] : [sideL, usableW, insets.bottom + 5];
+    return { cssW, cssH, cw, ch, ox, oy, cols, rows, portrait, tight, boards, buttons, k, controls, stacked };
   }
 
   /** Writes `s` at a column and row. Given `opts.chip`, it is set on a pill of that colour, in the ink that suits it. */
@@ -704,6 +712,7 @@ export class GameScreen {
       return;
     }
     const replay = this.app.feed.inReplay();
+    if (replay) this.placeControls(L);
     const sides = this.sides(s);
     const hud = !L.portrait && (replay || !this.opps.length) && this.app.settings.input_hud;
     for (const d of sides) d.shift = shake(d.fx, now).map((v) => Math.round(v * L.ch * this.dpr) / this.dpr);
@@ -1391,6 +1400,19 @@ export class GameScreen {
     else this.center(f, row, text, C.dim);
   }
 
+  /** Puts a replay's buttons (ui/stage.jsx) in the room the layout left them, off the boards. */
+  placeControls({ controls, stacked }) {
+    const key = `${controls}/${stacked}`;
+    if (this.controlsLaid === key) return;
+    this.controlsLaid = key;
+    const [left, width, bottom] = controls;
+    const stage = this.canvas.parentElement;
+    stage.style.setProperty("--replay-left", `${left}px`);
+    stage.style.setProperty("--replay-width", `${width}px`);
+    stage.style.setProperty("--replay-bottom", `${bottom}px`);
+    stage.classList.toggle("replay-stacked", !!stacked);
+  }
+
   replayBar(info) {
     const { cols, cw, ch, ox, oy } = this.L;
     const ctx = this.ctx;
@@ -1398,21 +1420,15 @@ export class GameScreen {
     const y = -REPLAY_ROWS + 0.4;
     const tagW = this.tag(ox + cw, oy + y * ch + ch / 2, state, C.accent, C.ink);
     const times = `${fmtTime(info.position_ms)} / ${fmtTime(info.duration_ms)}`;
-    const speed = `${info.speed}×`;
     const left = ox + cw * 2 + tagW;
     this.text((left - ox) / cw, y, times, C.text, { bold: true });
     const barX = left + (times.length + 2) * cw;
-    const barR = ox + (cols - speed.length - 2) * cw;
+    const barR = ox + (cols - 1) * cw;
     const barY = oy + y * ch + ch * 0.4;
     ctx.fillStyle = C.panel;
     ctx.fillRect(barX, barY, Math.max(0, barR - barX), ch * 0.2);
     ctx.fillStyle = C.accent;
     ctx.fillRect(barX, barY, Math.max(0, barR - barX) * Math.min(1, info.position_ms / Math.max(1, info.duration_ms)), ch * 0.2);
-    this.accentText(cols - 1, y, speed, C.accent, { bold: true, align: "right" });
-    // With gestures they are told beside the practice button.
-    if (this.app.gestures.on) return;
-    const keys = this.app.touchOn ? "← → seek · ↓ pause · ↻ ↺ speed" : "Space pause · ← → 5 s · ↑ ↓ speed · R restart · Z practice · Esc exit";
-    this.text(cols / 2, y + 0.9, keys, C.dim, { align: "center", scale: 0.8 });
   }
 
   phoneReplayBar(info) {
@@ -1422,7 +1438,7 @@ export class GameScreen {
     const state = info.paused ? "PAUSED" : info.finished ? "END" : "REPLAY";
     const tagW = this.tag(x, y + 8 * k, state, C.accent, C.ink, "left", 6.4 * k);
     const [tc, tr, scale] = line(x + tagW + 8 * k, y + 8 * k, 10.5 * k);
-    this.text(tc, tr, `${fmtTime(info.position_ms)} / ${fmtTime(info.duration_ms)}  ${info.speed}×`, C.text, { bold: true, scale });
+    this.text(tc, tr, `${fmtTime(info.position_ms)} / ${fmtTime(info.duration_ms)}`, C.text, { bold: true, scale });
     ctx.fillStyle = C.panel;
     ctx.fillRect(x, y + 18 * k, w, 4 * k);
     ctx.fillStyle = C.accent;

@@ -16,7 +16,7 @@ import { MODES, URL_MODES, TABS } from "./modes.js";
 import { go, current, onPop } from "./router.js";
 import {
   settings, setSettings, skin, setSkin, setPlaying, overGame, setOverGame, setSearchOverGame, touchOn, setTouchOn,
-  brush, setBrush, painting, setPainting, touchHint, setTouchHint, capturing, hud, setHud, setResumable, bumpReplays, setHeld,
+  brush, setBrush, painting, setPainting, touchHint, setTouchHint, capturing, hud, setHud, vod, setVod, setResumable, bumpReplays, setHeld,
 } from "./state.js";
 
 export const TOUCH_LAYOUT = [
@@ -510,6 +510,19 @@ export class App {
     const replay = this.playing && this.session.in_replay();
     const practice = this.playing && this.session.in_practice();
     if (hud.replay !== replay || hud.practice !== practice) setHud((h) => { h.replay = replay; h.practice = practice; });
+    if (!replay) return;
+    const { paused, finished, speed } = JSON.parse(this.session.replay_info());
+    if (vod.paused !== paused || vod.finished !== finished || vod.speed !== speed) setVod((v) => { Object.assign(v, { paused, finished, speed }); });
+  }
+
+  /** What the keys and the buttons of a replay do: "pause", "back", "forward", "slower", "faster" or "restart". */
+  replayControl(cmd) {
+    this.session.replay_control(cmd);
+    this.screen.dirty = true;
+  }
+
+  exitReplay() {
+    this.openMenu("replays");
   }
 
   practice() {
@@ -645,14 +658,15 @@ export class App {
       if (digit && !this.input.bound(e.code) && this.canPaint()) { setBrush(Number(digit[1])); e.preventDefault(); return; }
       if (e.code === "Escape" && this.session.in_practice()) { this.backToReplay(); e.preventDefault(); return; }
       if (e.code === "Escape") {
-        this.openMenu(this.session.in_replay() ? "replays" : this.net.room ? "lan" : undefined);
+        if (this.session.in_replay()) this.exitReplay();
+        else this.openMenu(this.net.room ? "lan" : undefined);
         e.preventDefault();
         return;
       }
       if (this.session.in_replay()) {
         if (e.code === "KeyZ") { this.practice(); e.preventDefault(); return; }
         const cmd = { Space: "pause", ArrowLeft: "back", ArrowRight: "forward", ArrowUp: "faster", ArrowDown: "slower", KeyR: "restart" }[e.code];
-        if (cmd) { this.session.replay_control(cmd); this.screen.dirty = true; e.preventDefault(); }
+        if (cmd) { this.replayControl(cmd); e.preventDefault(); }
         return;
       }
       if (this.net.room && this.net.chatKey(e)) return;
@@ -694,7 +708,7 @@ export class App {
       setTouchOn(true);
       this.audio.unlock();
       for (const t of e.changedTouches) {
-        if (t.target.closest?.("#stage-bar, #finish, #brush, #vod")) return;
+        if (t.target.closest?.("#stage-bar, #finish, #brush, #vod, #replay-bar")) return;
         if (this.gestures.on) {
           if (!painting()) this.gestures.start(t, e.timeStamp);
           continue;

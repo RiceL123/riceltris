@@ -17,6 +17,8 @@ export const [painting, setPainting] = createSignal(false);
 export const [touchHint, setTouchHint] = createSignal(false);
 export const [capturing, setCapturing] = createSignal(null);
 export const [hud, setHud] = createStore({ finish: false, replay: false, practice: false, paint: false, hold: true });
+// The replay on screen, for its buttons.
+export const [vod, setVod] = createStore({ paused: false, finished: false, speed: 1 });
 export const [resumable, setResumable] = createSignal(null);
 export const [replaysChanged, setReplaysChanged] = createSignal(0);
 export const [held, setHeld] = createStore({});

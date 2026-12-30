@@ -271,7 +271,18 @@ body.over-game .console { z-index: 1; background-color: rgba(16, 18, 20, 0.62); 
 #finish { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 1; }
 #vod { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 8px; z-index: 1; }
 #vod .chip-btn { font-size: 14px; padding: 8px 14px; background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-#vod .chip-btn[hidden] { display: none; }
+/* A replay's buttons, in the room the board leaves them (game.js, layout): along the bottom, or stacked beside it. */
+#replay-bar { position: absolute; left: var(--replay-left, 0); width: var(--replay-width, 100%); bottom: var(--replay-bottom, 5px); display: flex; justify-content: center; gap: 8px; padding: 0 8px; pointer-events: none; z-index: 1; }
+#replay-bar > span { display: flex; min-width: 0; background: #17181b; border: 1px solid #2c2f35; pointer-events: auto; }
+#replay-bar button { width: 38px; min-width: 0; height: 34px; padding: 0; display: grid; place-items: center; border: 0; background: none; color: #a5a7ae; cursor: pointer; }
+#replay-bar .ico { width: 22px; height: 22px; stroke-width: 2.2; }
+#replay-bar output { width: 48px; min-width: 0; align-self: center; color: var(--accent); font: 700 14px/1 var(--mono); text-align: center; }
+#replay-bar button.pause { background: var(--accent); color: var(--on-accent); }
+/* Not by touch, where the last button tapped would stay lit. */
+#stage:not(.touch) #replay-bar button:hover:not(:active) { background: var(--accent); color: var(--on-accent); }
+#stage:not(.touch) #replay-bar button.pause:hover:not(:active) { background: var(--accent-deep); }
+#stage #replay-bar button:active { background: #ecebe6; color: var(--ink); }
+#replay-bar button:focus-visible { z-index: 1; }
 #finish .chip-btn { white-space: nowrap; font-size: 14px; padding: 8px 14px; }
 #finish #watch-button { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .chip-btn {
@@ -288,7 +299,7 @@ body.over-game .console { z-index: 1; background-color: rgba(16, 18, 20, 0.62); 
 }
 .chip-btn kbd { padding: 1px 4px; background: #24262b; color: #d9d8d2; font-size: 10px; }
 .chip-btn:hover { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
-:is(#stage-bar, #finish, #vod, .brushes) :focus-visible { outline-color: var(--accent); }
+:is(#stage-bar, #finish, #vod, #replay-bar, .brushes) :focus-visible { outline-color: var(--accent); }
 .chip-btn:hover kbd { background: var(--ink); color: var(--accent); }
 
 
@@ -314,8 +325,12 @@ body.over-game .console { z-index: 1; background-color: rgba(16, 18, 20, 0.62); 
 #stage.touch #vod, #stage.touch #finish { bottom: calc(var(--inset-bottom) + var(--touch-h, 0px) + 6px); }
 #stage.touch #vod { left: calc(var(--inset-left) + 8px); right: calc(var(--inset-right) + 8px); }
 #stage.touch #vod { justify-content: flex-end; align-items: center; }
-#vod .how { margin-right: auto; color: #a5a7ae; font: 500 12px/1.35 var(--sans); }
-#vod .how[hidden] { display: none; }
+#stage.touch #replay-bar { gap: 5px; }
+#stage.touch #replay-bar button { width: 46px; height: 42px; }
+#stage.touch #replay-bar output { width: 40px; font-size: 13px; }
+#stage.touch.replay-stacked #replay-bar { flex-direction: column; gap: 4px; padding: 0 6px 0 8px; }
+#stage.touch.replay-stacked #replay-bar button { flex: 1; width: 0; height: 40px; }
+#stage.touch.replay-stacked #replay-bar output { flex: 1; width: 0; }
 #stage-bar .chip-btn[hidden] { display: none; }
 #stage-bar .chip-btn.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 /* Over the board, never on it: the bottom row has to be in reach. */

@@ -1,10 +1,10 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
 import { ACTION_COLORS } from "../game.js";
 import { TOUCH_LAYOUT } from "../app.js";
-import { gameBehind, playing, resumable, touchOn, touchHint, painting, setPainting, hud, held, settings, pads } from "../state.js";
+import { gameBehind, playing, resumable, touchOn, touchHint, painting, setPainting, hud, vod, held, settings, pads } from "../state.js";
 import { GESTURES } from "../gestures.js";
 import { Brushes } from "./painter.jsx";
-import { Chord } from "./widgets.jsx";
+import { Chord, Icon } from "./widgets.jsx";
 
 function Chat(props) {
   const net = props.app.net;
@@ -22,6 +22,52 @@ function Chat(props) {
           if (e.key === "Enter") net.closeChat(true);
           else if (e.key === "Escape") net.closeChat(false);
         }} />
+    </div>
+  );
+}
+
+// The groups of buttons under a replay: an icon, what it does, its key as shown and as aria-keyshortcuts has it, and what
+// it runs. The speed goes between the two that change it.
+const REPLAY_BUTTONS = [
+  [
+    ["restart", "Restart", "R", "R", (app) => app.replayControl("restart")],
+    ["back5", "Back 5 s", "←", "ArrowLeft", (app) => app.replayControl("back")],
+    ["pause", "Pause", "Space", "Space", (app) => app.replayControl("pause")],
+    ["forward5", "Forward 5 s", "→", "ArrowRight", (app) => app.replayControl("forward")],
+  ],
+  [
+    ["slower", "Slower", "↓", "ArrowDown", (app) => app.replayControl("slower")],
+    ["faster", "Faster", "↑", "ArrowUp", (app) => app.replayControl("faster")],
+  ],
+  [
+    ["controls", "Practice from here", "Z", "Z", (app) => app.practice()],
+    ["exit", "Exit", "Esc", "Escape", (app) => app.exitReplay()],
+  ],
+];
+
+/**
+ * The buttons of a replay. The keys go on working whatever was clicked: a click leaves the focus where it was, and on a
+ * button the focus was moved to, Space still pauses and Enter presses it.
+ */
+function ReplayBar(props) {
+  const still = () => vod.paused || vod.finished;
+  const button = ([id, name, key, keys, run]) => {
+    const label = () => `${id !== "pause" || !still() ? name : vod.finished ? "Watch again" : "Play"} (${key})`;
+    return (
+      <button class={id} title={label()} aria-label={label()} aria-keyshortcuts={keys} onClick={() => run(props.app)}>
+        <Icon name={id === "pause" && still() ? "play" : id} />
+      </button>
+    );
+  };
+  return (
+    <div id="replay-bar" role="toolbar" aria-label="Replay" hidden={!hud.replay} onMouseDown={(e) => e.preventDefault()} onKeyUp={(e) => e.code === "Space" && e.preventDefault()}>
+      <span>{REPLAY_BUTTONS[0].map(button)}</span>
+      <span>
+        {button(REPLAY_BUTTONS[1][0])}
+        <output aria-label="Speed">{`${vod.speed}×`}</output>
+        {button(REPLAY_BUTTONS[1][1])}
+      </span>
+      <span>{REPLAY_BUTTONS[2].map(button)}</span>
     </div>
   );
 }
@@ -55,10 +101,9 @@ export function Stage(props) {
         <button id="watch-button" class="chip-btn" onClick={() => app.watchLast()}><span>Watch replay</span><kbd>W</kbd></button>
         <button id="retry-button" class="chip-btn" onClick={() => app.retry()}><span>Retry</span><kbd>R</kbd></button>
       </div>
-      <div id="vod" hidden={!(hud.replay || hud.practice)}>
-        <span class="how" hidden={!hud.replay || !touchOn() || settings.touch === "buttons"}>Tap to pause · swipe ← → 5 s<br />swipe ↑ ↓ for speed</span>
-        <button id="practice-button" class="chip-btn" hidden={!hud.replay} onClick={() => app.practice()}><span>Practice from here</span><kbd>Z</kbd></button>
-        <button id="back-button" class="chip-btn" hidden={!hud.practice} onClick={() => app.backToReplay()}><span>Back to replay</span><kbd>Esc</kbd></button>
+      <ReplayBar app={app} />
+      <div id="vod" hidden={!hud.practice}>
+        <button id="back-button" class="chip-btn" onClick={() => app.backToReplay()}><span>Back to replay</span><kbd>Esc</kbd></button>
       </div>
       <Show when={app.net.ui.overlay}>
         <Chat app={app} />

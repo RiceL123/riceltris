@@ -91,7 +91,8 @@ export function upright({ w, h, dpr, insets, opponents, above, rows, replay, act
     out.piece = Math.min((holdW - 10 * k) / 4, ((right - nextX) / out.count - 6 * k) / 4, (boxH - 18 * k) / 2);
   } else {
     const side = x - left - 0.5 * cell;
-    out.piece = (side - 8 * k) / 4;
+    // As wide as the side has room for, but the five pieces end with the board.
+    out.piece = Math.min((side - 8 * k) / 4, ((all * cell - 18 * k) / 5 - 9 * k) / 2);
     const boxY = y - above * cell + 6 * k;
     out.hold = [left, boxY, side, out.piece * 2 + 22 * k];
     out.count = 5;
