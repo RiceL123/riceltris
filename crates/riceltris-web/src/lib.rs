@@ -644,6 +644,18 @@ pub fn about_info() -> String {
     .to_string()
 }
 
+/// The code to share the settings with, from them as JSON.
+#[wasm_bindgen]
+pub fn settings_code(settings: &str) -> String {
+    riceltris_net::settings_code::code_of(settings)
+}
+
+/// What a settings code holds, as JSON: {settings, skipped, about} or {error}.
+#[wasm_bindgen]
+pub fn read_settings_code(text: &str) -> String {
+    riceltris_net::settings_code::read_code(text)
+}
+
 #[wasm_bindgen]
 pub fn board_width() -> u32 {
     riceltris_core::WIDTH as u32

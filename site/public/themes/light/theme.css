@@ -603,6 +603,7 @@ html[data-theme=light] .console .nothing { font: 400 16px/1.5 var(--sans); color
 html[data-theme=light] .console .credit small { display: inline-block; padding: 5px 11px; border-radius: 99px; background: var(--lt-accent); color: var(--lt-on); font: 600 12px/1 var(--sans); letter-spacing: 0; text-transform: none; }
 html[data-theme=light] .console .credit > b { margin: 14px 0 14px; font: 900 46px/0.95 var(--lt-disp); font-stretch: 125%; letter-spacing: -0.01em; text-shadow: var(--lt-split); }
 html[data-theme=light] .console .credit p { font: 400 15px/1.6 var(--sans); color: #e4e3dd; }
+html[data-theme=light] .console .credit .code { border: 1.5px solid #4a4944; border-radius: 12px; background: #111; color: var(--lt-accent); font-family: var(--sans); }
 html[data-theme=light] .console .credit dl { border-color: rgba(255, 255, 255, 0.18); }
 html[data-theme=light] .console .credit dt { font: 500 13px/1.5 var(--sans); letter-spacing: 0; text-transform: none; color: var(--lt-ash); }
 html[data-theme=light] .console .credit dd { font: 600 13px/1.5 var(--sans); }

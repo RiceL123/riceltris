@@ -31,7 +31,7 @@ export const DEFAULT_PAD = {
 };
 
 const DEFAULTS = {
-  mode: 4, randomizer: 0, das: 100, arr: 0, sdf: SDF_INSTANT, volume: 60, voice: "Classic", pack: "",
+  mode: 4, randomizer: 0, das: 120, arr: 5, sdf: 300, volume: 40, voice: "Classic", pack: "",
   skin: "Classic", name: "", passthrough: 0, address: "", bot_turn_based: true, bot_pps: 1.5, bot_think: 0,
   bot_params: {}, keys: DEFAULT_KEYS, pad: DEFAULT_PAD, shortcuts: DEFAULT_SHORTCUTS, input_hud: true, shake: true, effects: true, parallax: true, versus_intro: true,
   touch: "gestures", touch_learnt: false, accent: ACCENT, theme: "system", scuffed: false,
@@ -40,23 +40,49 @@ const DEFAULTS = {
 };
 export const DEFAULT_VOLUME = DEFAULTS.volume;
 
+// What a save that lacks one of these means by it: the defaults from before they were made easier for new players, so
+// that nobody's handling or volume changes under them.
+const BEFORE = { das: 100, arr: 0, sdf: SDF_INSTANT, volume: 60 };
+const RANGES = { das: [0, 5000], arr: [0, 5000], sdf: [1, SDF_INSTANT], volume: [0, 100], randomizer: [0, 2], passthrough: [0, 1], bot_pps: [0.2, 100], bot_think: [0, 60000] };
+
+const isMap = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The entries of `saved` that `good` takes, over those of `defaults`. */
+const over = (defaults, saved, good) => ({ ...structuredClone(defaults), ...Object.fromEntries(Object.entries(isMap(saved) ? saved : {}).filter(([, v]) => good(v))) });
+
+/** The settings in a save, whatever version it is from. A value that can't be used gets its default, and the rest are kept. */
+function readSave(saved) {
+  const s = { ...structuredClone(DEFAULTS), ...BEFORE, ...saved };
+  for (const [key, usual] of Object.entries({ ...DEFAULTS, ...BEFORE })) {
+    if (usual === null) continue;
+    if (typeof s[key] !== typeof usual || isMap(s[key]) !== isMap(usual)) s[key] = structuredClone(usual);
+    const range = RANGES[key];
+    if (range) s[key] = Number.isFinite(s[key]) ? Math.min(range[1], Math.max(range[0], s[key])) : usual;
+  }
+  s.randomizer = Math.round(s.randomizer);
+  const names = (v) => Array.isArray(v) && v.every((k) => typeof k === "string");
+  s.keys = over(DEFAULT_KEYS, saved.keys, names);
+  s.pad = over(DEFAULT_PAD, saved.pad, names);
+  s.shortcuts = over(DEFAULT_SHORTCUTS, saved.shortcuts, (v) => typeof v === "string");
+  s.bot_params = over({}, saved.bot_params, Number.isFinite);
+  return s;
+}
+
 export function loadSettings() {
-  let saved = {};
+  let saved = null;
   try {
-    saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
   } catch (e) {
     console.warn("settings unreadable, using defaults", e);
   }
-  const s = { ...structuredClone(DEFAULTS), ...saved };
+  if (!isMap(saved)) saved = null;
+  const s = saved ? readSave(saved) : structuredClone(DEFAULTS);
   if (!s.name) {
     s.name = `player${Math.floor(100 + Math.random() * 900)}`;
     saveSettings(s);
   }
-  if (!(s.mode >= 0 && s.mode <= 4) || saved.version !== SETTINGS_VERSION) s.mode = DEFAULTS.mode;
+  if (!(Number.isInteger(s.mode) && s.mode >= 0 && s.mode <= 4) || saved?.version !== SETTINGS_VERSION) s.mode = DEFAULTS.mode;
   s.version = SETTINGS_VERSION;
-  s.keys = { ...structuredClone(DEFAULT_KEYS), ...(saved.keys || {}) };
-  s.pad = { ...structuredClone(DEFAULT_PAD), ...(saved.pad || {}) };
-  s.shortcuts = { ...DEFAULT_SHORTCUTS, ...(saved.shortcuts || {}) };
   return s;
 }
 

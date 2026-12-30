@@ -90,12 +90,17 @@ const BOT_PARAMS := [
 
 var game := RiceltrisGame.new()
 var cfg := {
-	"mode": "versus", "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0,
+	"mode": "versus", "randomizer": 0, "das": 120.0, "arr": 5.0, "sdf": 300.0, "volume": 40.0,
 	"skin": "", "sound_pack": "", "name": "", "passthrough": 0, "host_port": 0, "public_ip": "", "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
 	"input_hud": true, "shake": true, "effects": true, "parallax": true, "versus_intro": true, "theme": "system",
 	# What the volume goes back to from mute; 0 while that isn't known.
 	"volume_unmuted": 0.0,
 }
+## What a settings file that lacks one of these means by it: the defaults from before they were made easier for new
+## players, so that nobody's handling or volume changes under them.
+const BEFORE := {"das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0}
+## The least and most of the numbers in a settings file.
+const RANGES := {"das": [0.0, 5000.0], "arr": [0.0, 5000.0], "sdf": [1.0, float(SDF_INSTANT)], "volume": [0.0, 100.0], "randomizer": [0, 2]}
 var bot_params := {}
 ## Shortcut id to its key, or null when it has none.
 var shortcuts := {}
@@ -823,7 +828,7 @@ func _release_key(e: InputEvent) -> void:
 		return
 	for a in ACTION_ORDER:
 		for existing in InputMap.action_get_events(a):
-			if event_label(existing) == event_label(e):
+			if event_label(existing) == event_label(e) or (existing is InputEventKey and e is InputEventKey and existing.physical_keycode == e.physical_keycode):
 				InputMap.action_erase_event(a, existing)
 
 
@@ -847,17 +852,27 @@ func default_bindings() -> void:
 
 func _load_settings() -> void:
 	var f := ConfigFile.new()
-	if f.load(SETTINGS_PATH) != OK:
+	# A file that breaks off part of the way still has what came before.
+	if f.load(SETTINGS_PATH) != OK and f.get_sections().is_empty():
 		return
+	cfg.merge(BEFORE, true)
 	for k in cfg:
-		cfg[k] = f.get_value("handling", k, cfg[k])
+		var v: Variant = f.get_value("handling", k, cfg[k])
+		if _is_like(v, cfg[k]) or (k == "mode" and v is int):
+			cfg[k] = v if v is int and k == "mode" else type_convert(v, typeof(cfg[k]))
+		else:
+			push_warning("settings: %s can't be %s, using its default" % [k, v])
 	if cfg.mode is int:
 		cfg.mode = LEGACY_MODES[clampi(cfg.mode, 0, LEGACY_MODES.size() - 1)]
 	if cfg.sdf == LEGACY_SDF_INSTANT:
 		cfg.sdf = float(SDF_INSTANT)
-	bot_params = f.get_value("cold_clear", "params", {})
-	for key in bot_params:
-		game.set_bot_param(key, bot_params[key])
+	for k in RANGES:
+		cfg[k] = clamp(cfg[k], RANGES[k][0], RANGES[k][1])
+	var params: Variant = f.get_value("cold_clear", "params", {})
+	for key in params if params is Dictionary else {}:
+		if _is_like(params[key], 0.0):
+			bot_params[key] = params[key]
+			game.set_bot_param(key, params[key])
 	for action in ACTION_ORDER:
 		var events = f.get_value("bindings", action, null)
 		if events is Array:
@@ -869,6 +884,13 @@ func _load_settings() -> void:
 		if f.has_section_key("shortcuts", id):
 			var e = f.get_value("shortcuts", id)
 			shortcuts[id] = e if e is InputEventKey else null
+
+
+## Whether `v` is the kind of value `usual` is.
+func _is_like(v: Variant, usual: Variant) -> bool:
+	if usual is int or usual is float:
+		return (v is int or v is float) and is_finite(v)
+	return typeof(v) == typeof(usual)
 
 
 func save_settings() -> void:
@@ -904,7 +926,9 @@ func _new_game() -> void:
 func event_label(e: InputEvent) -> String:
 	if e is InputEventKey:
 		var code: Key = e.physical_keycode if e.physical_keycode != KEY_NONE else e.keycode
-		return {KEY_LEFT: "←", KEY_RIGHT: "→", KEY_UP: "↑", KEY_DOWN: "↓"}.get(code, OS.get_keycode_string(code))
+		# One of two alike, as a settings code can ask for: LShift, or Shift for both.
+		var side: String = {KEY_LOCATION_LEFT: "L", KEY_LOCATION_RIGHT: "R"}.get(e.location, "") if code in MODIFIER_KEYS else ""
+		return side + {KEY_LEFT: "←", KEY_RIGHT: "→", KEY_UP: "↑", KEY_DOWN: "↓"}.get(code, OS.get_keycode_string(code))
 	if e is InputEventJoypadButton:
 		return {
 			JOY_BUTTON_A: "A", JOY_BUTTON_B: "B", JOY_BUTTON_X: "X", JOY_BUTTON_Y: "Y",

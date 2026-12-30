@@ -36,7 +36,7 @@ pub const MODES: &[(&str, GameMode)] = &[
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default = "Settings::before")]
 pub struct Settings {
     pub name: String,
     pub passthrough: riceltris_net::protocol::Passthrough,
@@ -103,10 +103,10 @@ impl Default for Settings {
             public_ip: String::new(),
             mode: "versus".into(),
             randomizer: Randomizer::SevenBag.id().into(),
-            das_ms: 100.0,
-            arr_ms: 0.0,
-            sdf: SDF_INSTANT,
-            volume: 60.0,
+            das_ms: 120.0,
+            arr_ms: 5.0,
+            sdf: 300.0,
+            volume: 40.0,
             sound_pack: String::new(),
             skin: String::new(),
             bot_turn_based: true,
@@ -253,14 +253,37 @@ pub fn path() -> Option<PathBuf> {
     Some(base.join("riceltris").join("settings.toml"))
 }
 
+/// Settings from the text of their file. A value that can't be used gets its default, and the rest are kept.
+fn parse(text: &str) -> Result<(Settings, Vec<String>), toml::de::Error> {
+    if let Ok(s) = toml::from_str(text) {
+        return Ok((s, Vec::new()));
+    }
+    let mut table: toml::Table = toml::from_str(text)?;
+    let mut bad = Vec::new();
+    table.retain(|k, v| {
+        let good = toml::Table::from_iter([(k.to_string(), v.clone())]).try_into::<Settings>().is_ok();
+        if !good {
+            bad.push(k.to_string());
+        }
+        good
+    });
+    Ok((table.try_into()?, bad))
+}
+
 impl Settings {
+    /// What a file that leaves something out means by it: the defaults from before they were made easier for new
+    /// players, so that nobody's handling or volume changes under them.
+    fn before() -> Self {
+        Self { das_ms: 100.0, arr_ms: 0.0, sdf: SDF_INSTANT, volume: 60.0, ..Self::default() }
+    }
+
     pub fn load() -> (Self, Option<String>) {
         let Some(p) = path() else { return (Self::default(), None) };
         match std::fs::read_to_string(&p) {
-            Ok(text) => match toml::from_str::<Settings>(&text) {
-                Ok(mut s) => {
+            Ok(text) => match parse(&text) {
+                Ok((mut s, bad)) => {
                     s.sanitize();
-                    (s, None)
+                    (s, (!bad.is_empty()).then(|| format!("{} has values that can't be used, using defaults for: {}", p.display(), bad.join(", "))))
                 }
                 Err(e) => (Self::default(), Some(format!("{} is invalid, using defaults: {e}", p.display()))),
             },
@@ -408,6 +431,24 @@ mod tests {
     }
 
     #[test]
+    fn new_defaults_are_for_new_players_only() {
+        let of = |s: &Settings| (s.das_ms, s.arr_ms, s.sdf, s.volume);
+        assert_eq!(of(&Settings::default()), (120.0, 5.0, 300.0, 40.0));
+        assert_eq!(of(&parse("name = \"ann\"\n").unwrap().0), (100.0, 0.0, SDF_INSTANT, 60.0));
+        assert_eq!(of(&parse("das_ms = 87.0\nvolume = 15.0\n").unwrap().0), (87.0, 0.0, SDF_INSTANT, 15.0));
+        let new = toml::to_string_pretty(&Settings::default()).unwrap();
+        assert_eq!(of(&parse(&new).unwrap().0), (120.0, 5.0, 300.0, 40.0));
+    }
+
+    #[test]
+    fn a_bad_value_leaves_the_rest() {
+        let (s, bad) = parse("das_ms = \"fast\"\narr_ms = 2.0\nskin = \"Neon\"\n[keys]\nhold = [\"q\"]\n").unwrap();
+        assert_eq!((s.das_ms, s.arr_ms, s.skin.as_str(), s.keys_for(GameAction::Hold)), (100.0, 2.0, "Neon", &["q".to_string()][..]));
+        assert_eq!(bad, ["das_ms"]);
+        assert!(parse("das_ms = = 3").is_err());
+    }
+
+    #[test]
     fn legacy_instant_sdf_still_means_instant() {
         let mut s: Settings = toml::from_str("sdf = 41.0\n").unwrap();
         s.sanitize();
@@ -447,7 +488,7 @@ mod tests {
         let s = Settings { sdf: 20.0, arr_ms: 5.0, ..Settings::default() };
         let back: Settings = toml::from_str(&toml::to_string_pretty(&s).unwrap()).unwrap();
         assert_eq!(back.sdf_value(), 20.0);
-        assert!(Settings::default().sdf_value().is_infinite());
+        assert_eq!(Settings::default().sdf_value(), 300.0);
         assert_eq!(back.keys, s.keys);
         assert_eq!(back.cold_clear.config.freestyle_weights.holes, BotConfig::default().freestyle_weights.holes);
     }

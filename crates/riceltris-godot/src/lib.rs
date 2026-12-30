@@ -657,6 +657,18 @@ impl RiceltrisGame {
         PackedByteArray::from(to_s16le(&samples, 1.0).as_slice())
     }
 
+    /// The code to share the settings with, from them as JSON (see riceltris_net::settings_code).
+    #[func]
+    fn settings_code(settings: GString) -> GString {
+        GString::from(&riceltris_net::settings_code::code_of(&settings.to_string()))
+    }
+
+    /// What a settings code holds, as JSON: {settings, skipped, about} or {error}.
+    #[func]
+    fn read_settings_code(text: GString) -> GString {
+        GString::from(&riceltris_net::settings_code::read_code(&text.to_string()))
+    }
+
     #[func]
     fn sound_voices() -> PackedStringArray {
         riceltris_core::sfx::Voice::ALL.iter().map(|v| GString::from(v.name())).collect()

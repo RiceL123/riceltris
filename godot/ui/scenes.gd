@@ -15,6 +15,7 @@ extends Node
 ## and a view is {kind, ...}: see console.gd for what each kind shows, and panel.gd for the one that is read and used.
 
 const Painter := preload("res://ui/painter.gd")
+const Share := preload("res://ui/share.gd")
 const BOARD := 520.0
 const WIDE := 740.0
 const NODE_LADDER := [0, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 300000, 500000, 1000000]
@@ -38,6 +39,10 @@ var _counter: RiceltrisGame
 var _skips := -1
 var _join_code := ""
 var _copied := false
+## The settings code that was copied, the one being typed, and once that is in use, what could not be had from it.
+var _shared := ""
+var _code := ""
+var _used: Variant = null
 
 
 func _init(owner_app: Node, owner_pages: Node, owner_console: Control) -> void:
@@ -135,7 +140,59 @@ func _handling() -> Array:
 				{"cap": float(app.SDF_INSTANT), "ladder": app.SDF_STEPS, "parse": Stepper.word_or_number(["instant", "inf", "∞"], app.SDF_INSTANT)}), try_it),
 		_item("order", "Piece order", pages.RANDOMIZERS[order], "How pieces are dealt, from the next game.",
 			_pick(pages.RANDOMIZERS, order, _set_to("randomizer")), try_it),
+	] + _sharing()
+
+
+## The settings as a code to copy, a code to paste, and once one is in use, the way back.
+func _sharing() -> Array:
+	var own := Share.own_code(app)
+	var out: Array = [
+		_item("share", "Share a code", "", "Everything you have set, in one short code.", _acts([
+			_act("Copied" if _shared == own else "Copy code", func() -> void:
+				DisplayServer.clipboard_set(own)
+				_shared = own
+				_changed()),
+		]), {"view": _told("Your settings", "In one code", "Your name and addresses are not in it. A skin or sound pack of your own goes by its name.", {"code": own})}),
+		_item("use-code", "Use a code", "", "Paste a code to see what is in it, then use it.", _text(_code, "RTS1-…", func(t: String) -> void:
+			_code = t
+			_used = null
+			_changed(), {"act": {"label": "Use it", "run": func(_t: String) -> void: _use_code()}}), {"view": _incoming()}),
 	]
+	if not Share.replaced.is_empty():
+		out.append(_item("undo-code", "Undo the code", "", "Puts your settings back as they were before it.", _acts([
+			_act("Undo the code", func() -> void:
+				Share.undo(app)
+				_code = ""
+				_used = null
+				_changed()),
+		]), {"view": _told("In use", "Settings from a code", "Undo puts yours back, until the app is closed.")}))
+	return out
+
+
+func _told(kicker: String, title: String, text: String, more := {}) -> Dictionary:
+	var v := {"kind": "info", "kicker": kicker, "title": title, "text": text, "code": "", "facts": []}
+	v.merge(more, true)
+	return v
+
+
+func _incoming() -> Dictionary:
+	if _code.strip_edges() == "":
+		return _told("A code", "Someone's settings", "Paste the code in the field below. It takes the place of your settings, and can be undone.")
+	var read := Share.read_code(_code)
+	if read.has("error"):
+		return _told("A code", "Can't be used", read.error)
+	if _used != null:
+		return _told("A code", "In use", " ".join(["The code took the place of your settings. “Undo the code” puts them back, until the app is closed."] + _used))
+	return _told("A code", "What is in it", "It takes the place of your settings, and can be undone.", {"facts": read.about})
+
+
+func _use_code() -> void:
+	var read := Share.read_code(_code)
+	# Once only, so that a second Enter doesn't make it the settings to go back to.
+	if read.has("error") or _used != null:
+		return
+	_used = Share.use(app, read)
+	_changed()
 
 
 func _labels(action: String, pad: bool) -> Array[String]:

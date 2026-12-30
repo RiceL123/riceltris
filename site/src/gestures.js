@@ -22,6 +22,9 @@ const SAMPLE_MS = 35;
 const RETRY_WAIT_MS = 500;
 const SEEK_PX = 44;
 const ACTIVE_CELL = 0x80;
+const GHOST_CELL = 0x40;
+// From this soft drop on, a piece falls a row or more in a frame.
+const FAST_SDF = 60;
 
 export const GESTURES = [
   ["↔", "Drag sideways", "move"],
@@ -135,9 +138,12 @@ export class Gestures {
     f.holding = true;
   }
 
-  /** The game has moved on a frame. An instant soft drop is done by then, and held any longer it would drop the next piece too. */
+  /** The game has moved on a frame. An instant soft drop is done by then, and a fast one once the piece is down: held any longer it would drop the next piece too. */
   ticked() {
-    if (this.app.settings.sdf < SDF_INSTANT) return;
+    const { sdf } = this.app.settings;
+    if (sdf < FAST_SDF || ![...this.fingers.values()].some((f) => f.holding)) return;
+    // A piece that is down covers its ghost.
+    if (sdf < SDF_INSTANT && this.app.feed.board().some((c) => c & GHOST_CELL)) return;
     for (const f of this.fingers.values()) {
       if (!f.holding) continue;
       this.app.input.touch("soft_drop", false, f.id);

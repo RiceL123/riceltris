@@ -126,6 +126,8 @@ func _all_items() -> Array:
 		_setting("handling", "arr", "ARR", "auto repeat rate speed", "%d ms" % int(c.arr) if c.arr > 0 else "instant"),
 		_setting("handling", "sdf", "SDF", "soft drop factor speed", "instant" if c.sdf >= app.SDF_INSTANT else "%d×" % int(c.sdf)),
 		_setting("handling", "order", "Piece order", "7-bag 14-bag random randomizer", Pages.RANDOMIZERS[int(c.randomizer)]),
+		_setting("handling", "share", "Share a code", "export copy settings code backup config transfer send friend"),
+		_setting("handling", "use-code", "Use a code", "import paste load settings config restore"),
 		_setting("controls", "hud", "Input display", "show pressed keys buttons overlay hud", on.call(c.input_hud)),
 	])
 	for id in app.SHORTCUTS:

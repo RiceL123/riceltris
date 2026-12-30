@@ -68,6 +68,13 @@ TETR.IO PLUS file names (`harddrop.ogg`, `clearquad.wav`,
 `combo_5.mp3`). Skins are Jstris (9:1) or legacy TETR.IO (372x30) strips. The
 terminal uses each tile's average color.
 
+On the web and desktop, Settings → Handling → Share a code gives all of it as one
+short line starting with `RTS1-`: handling, keys, controller, theme, accent, skin,
+sound and the rest, without your name or addresses. Use a code, under it, shows
+what is in one and plays with it, and can be undone. Codes work both ways between
+the two; a skin or sound pack of your own goes by name and has to be added there
+too. The format is described in `crates/riceltris-net/src/settings_code.rs`.
+
 ## Building
 
 ```sh

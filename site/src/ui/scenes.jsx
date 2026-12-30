@@ -5,6 +5,7 @@ import { ACTION_GLYPHS } from "../devices.js";
 import { ACTION_COLORS } from "../game.js";
 import { GESTURES } from "../gestures.js";
 import { BOT_PARAMS, MODES, NODE_LADDER, RANDOMIZERS } from "../modes.js";
+import { copyText, ownCode, readCode, replaced, undoCode, useCode } from "../share.js";
 import { chordParts } from "../shortcuts.js";
 import { bumpReplays, capturing, replaysChanged, settings, skin, touchOn } from "../state.js";
 import { ACTION_LABELS, ACTION_ORDER, SDF_INSTANT, SDF_STEPS, SHORTCUT_LABELS, SHORTCUT_ORDER, files, resetKeys } from "../store.js";
@@ -77,7 +78,74 @@ function handling(app, ui) {
     step("sdf", "SDF", "How fast soft drop falls.", (v) => (v >= SDF_INSTANT ? "instant" : `${v}×`), { ladder: SDF_STEPS, min: 1, max: SDF_INSTANT, words: { instant: SDF_INSTANT, inf: SDF_INSTANT, "∞": SDF_INSTANT } }),
     orderItem(app),
   ];
-  return { width: BOARD, items: () => items, View: tryView(app, ui) };
+  const share = sharing(app);
+  const Board = tryView(app, ui);
+  return {
+    width: BOARD, items: () => [...items, ...share.items()],
+    View: (props) => <Show when={share.items().includes(props.item)} fallback={<Board />}><share.View item={props.item} /></Show>,
+  };
+}
+
+// The settings as a code to copy, a code to paste, and once one is in use, the way back.
+function sharing(app) {
+  const [copied, setCopied] = createSignal(null);
+  const [draft, setDraft] = createSignal("");
+  const [used, setUsed] = createSignal(null);
+  const code = createMemo(() => ownCode(app));
+  const read = createMemo(() => (draft().trim() ? readCode(app, draft()) : null));
+  const own = {
+    id: "share", label: "Share a code", hint: "Everything you have set, in one short code.", prompt: () => "Click to copy it",
+    control: { type: "acts", acts: () => [{ label: copied() === code() ? "Copied" : "Copy code", run: async () => { const text = code(); if (await copyText(text)) setCopied(text); } }] },
+  };
+  const other = {
+    id: "use-code", label: "Use a code", hint: "Paste a code to see what is in it, then use it.",
+    control: {
+      type: "text", placeholder: "RTS1-…", value: draft, set: (v) => { setDraft(v); setUsed(null); },
+      act: { label: "Use it", run: () => use() },
+    },
+  };
+  const undo = {
+    id: "undo-code", label: "Undo the code", hint: "Puts your settings back as they were before it.",
+    control: { type: "acts", acts: () => [{ label: "Undo the code", run: async () => { await undoCode(app); setDraft(""); setUsed(null); } }] },
+  };
+  // Marked as used before it is, so that a second Enter doesn't make it the settings to go back to.
+  const use = async () => {
+    if (!read()?.settings || used()) return;
+    const taking = read();
+    setUsed({ kept: [] });
+    const kept = await useCode(app, taking);
+    if (used()) setUsed({ kept });
+  };
+  const items = createMemo(() => (replaced() ? [own, other, undo] : [own, other]));
+  const View = (props) => (
+    <div class="credit coded">
+      <Switch>
+        <Match when={props.item === own}>
+          <small>Your settings</small>
+          <code class="code">{code()}</code>
+          <p>Your name and address are not in it. A skin or sound pack of your own goes by its name.</p>
+        </Match>
+        <Match when={props.item === undo}>
+          <small>In use</small>
+          <p>You play with the settings from a code. Undo puts yours back, until the page is closed.</p>
+        </Match>
+        <Match when={!read()}>
+          <small>A code</small>
+          <p>Paste it in the field below. It takes the place of your settings, and can be undone.</p>
+        </Match>
+        <Match when={read().error}>
+          <small>Can't be used</small>
+          <p role="alert">{read().error}</p>
+        </Match>
+        <Match when={true}>
+          <small role="status">{used() ? "In use" : "In this code"}</small>
+          <p>{used() ? ["The code took the place of your settings. “Undo the code” puts them back, until the page is closed.", ...used().kept.map((k) => `Kept your ${k}.`)].join(" ") : "It takes the place of your settings, and can be undone."}</p>
+          <Show when={!used()}><dl><For each={read().about}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For></dl></Show>
+        </Match>
+      </Switch>
+    </div>
+  );
+  return { items, View };
 }
 
 function controls(app, ui) {
