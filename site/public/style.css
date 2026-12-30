@@ -437,6 +437,30 @@ body.over-game .console { z-index: 1; background-color: rgba(16, 18, 20, 0.62); 
 .console .quick button:is(.on, :hover, :focus-visible) { color: var(--accent); border-color: var(--accent); outline: none; }
 .console .quick .ico { width: 34px; height: 34px; }
 
+/* The volume, under its button in the row of icons: a slider over the menu, open while either is in use. */
+.console .vol { position: relative; }
+/* The button's room to be pressed in below itself goes over the slider's edge. */
+.console .vol button { z-index: 1; }
+.console .vol-slide { position: absolute; left: 50%; top: 100%; width: 52px; margin-left: -26px; padding-top: 10px; }
+.console .vol-slide > span { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px 0 10px; background: #16191c; border: 1px solid #56595f; animation: fade-in 0.12s; }
+.console .vol-slide:has(:focus-visible) > span { border-color: var(--accent); }
+.console .vol-slide b { font: 600 13px/1 var(--mono); color: #fff; }
+.console .grip { width: 44px; padding: 6px 0; cursor: pointer; outline: none; touch-action: none; }
+.console .grip i { position: relative; display: block; width: 6px; height: 120px; margin: 0 auto; background: linear-gradient(to top, var(--accent) var(--v), #4a4e56 var(--v)); }
+.console .grip i::after { content: ""; position: absolute; left: 50%; bottom: var(--v); width: 26px; height: 12px; margin: 0 0 -6px -13px; background: var(--accent); }
+/* Over the cards and the board while it is open, which come after it. */
+.console .topl:has(.vol-slide:not([hidden])) { z-index: 3; }
+.console:not(.fitted) .topl:has(.vol-slide:not([hidden])) { position: relative; }
+
+/* The volume where the slider isn't, for a moment as it is changed: over anything, at the side of the window. */
+#volume-note {
+  position: fixed; right: 20px; top: 50%; translate: 0 -50%; z-index: 50; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 10px; width: 56px; padding: 12px 0;
+  background: #16191c; border: 1px solid #56595f; color: #fff; font: 600 13px/1 var(--mono);
+}
+#volume-note .ico { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: square; }
+#volume-note i { width: 6px; height: 120px; background: linear-gradient(to top, var(--accent) var(--v), #4a4e56 var(--v)); }
+
 /* pills */
 .console .pills { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
 /* Around the middle of the frame, and no wider than the room between the icons and the notice allows there. */
@@ -876,14 +900,13 @@ body.over-game .console { z-index: 1; background-color: rgba(16, 18, 20, 0.62); 
 .console.fitted[data-intro]:not(.scene) {
   & .quick button { --at: 0.26s; }
   & .quick button:nth-child(2) { --at: 0.31s; }
-  & .quick button:nth-child(3) { --at: 0.36s; }
+  & .quick .vol button { --at: 0.36s; }
   & .quick button:nth-child(4) { --at: 0.41s; }
   & .card { --at: calc(0.3s + var(--i) * 0.07s); }
   & .tile { --at: calc(0.36s + var(--r) * 0.07s + var(--c) * 0.035s); }
   & .notice { --at: 0.42s; }
   & .pill { --at: 0.48s; }
   & .pill:nth-child(2) { --at: 0.54s; }
-  & .pill:nth-child(3) { --at: 0.6s; }
   & .under .go { --at: 0.62s; }
   & .under .go + .go { --at: 0.69s; }
   & .badge { --at: 0.74s; }

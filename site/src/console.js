@@ -13,6 +13,9 @@ export const ICONS = {
   controls: "M10 9h12a6 6 0 0 1 5.8 4.4l2 8.2a3 3 0 0 1-5.2 2.8L21 21H11l-3.6 3.4a3 3 0 0 1-5.2-2.8l2-8.2A6 6 0 0 1 10 9zM10 13.5v5M7.5 16h5M20.8 15a1.2 1.2 0 0 0 2.4 0a1.2 1.2 0 0 0-2.4 0M23.8 18a1.2 1.2 0 0 0 2.4 0a1.2 1.2 0 0 0-2.4 0",
   skins: "M4 4h10v10H4zM18 4h10v10H18zM4 18h10v10H4zM18 18h10v10H18z",
   sound: "M4 12h6l8-7v22l-8-7H4zM22 11l3 5-3 5M26 7l4 9-4 9",
+  // The volume button's: muted, quiet, and `sound` for loud.
+  muted: "M4 12h6l8-7v22l-8-7H4zM22 12l8 8M30 12l-8 8",
+  quiet: "M4 12h6l8-7v22l-8-7H4zM22 11l3 5-3 5",
   replays: "M6 16a10 10 0 1 0 3-7M5 4v6h6M16 10v7l5 3",
   // The buttons under a replay.
   play: "M9 5l17 11L9 27z",
@@ -34,8 +37,9 @@ export const ICONS = {
   system: "M4 6h24v16H4zM10 27h12M16 22v5",
 };
 
+/** The last result of each mode, "" where there is none. */
 export async function modeRecords() {
-  const out = Object.fromEntries(KEYS.map((k) => [k, { runs: 0, last: "" }]));
+  const out = Object.fromEntries(KEYS.map((k) => [k, ""]));
   let keys = [];
   try {
     keys = (await files.keys("replays")).sort();
@@ -45,13 +49,11 @@ export async function modeRecords() {
   const latest = {};
   for (const key of keys) {
     const mode = key.slice(key.indexOf("-") + 1);
-    if (!out[mode]) continue;
-    out[mode].runs += 1;
-    latest[mode] = key;
+    if (mode in out) latest[mode] = key;
   }
   for (const [mode, key] of Object.entries(latest)) {
     const text = await files.get("replays", key);
-    out[mode].last = text?.match(/^meta result (.*)$/m)?.[1]?.split(" · ")[0] ?? "";
+    out[mode] = text?.match(/^meta result (.*)$/m)?.[1]?.split(" · ")[0] ?? "";
   }
   return out;
 }

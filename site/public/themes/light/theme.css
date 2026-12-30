@@ -133,6 +133,15 @@ html[data-theme=light] .console .quick .ico { width: 22px; height: 22px; }
 html[data-theme=light] .console .quick button:is(:hover, :focus-visible) { color: #000; background: #fff; outline: none; }
 html[data-theme=light] .console .quick button.on { background: var(--lt-accent); color: var(--lt-on); }
 
+/* the volume: a paper capsule under its button, a round knob in it as on the other sliders */
+html[data-theme=light] .console .vol-slide > span { border: 0; border-radius: 26px; background: var(--lt-paper); box-shadow: 0 0 0 2px #000; }
+html[data-theme=light] .console .vol-slide:has(:focus-visible) > span { background: #fff; box-shadow: 0 0 0 3px #000; }
+html[data-theme=light] .console .vol-slide b { font: 800 14px/1 var(--lt-disp); color: #000; }
+html[data-theme=light] .console .grip i { border-radius: 3px; background: linear-gradient(to top, #000 var(--v), var(--lt-ash) var(--v)); }
+html[data-theme=light] .console .grip i::after { width: 24px; height: 24px; margin: 0 0 -12px -12px; border-radius: 50%; background: var(--lt-accent); box-shadow: 0 0 0 2px #000; }
+html[data-theme=light] #volume-note { border: 0; border-radius: 28px; background: #f4f3ee; color: #000; box-shadow: 0 0 0 2px #000; font: 700 14px/1 "Outfit", system-ui, sans-serif; }
+html[data-theme=light] #volume-note i { border-radius: 3px; background: linear-gradient(to top, #000 var(--v), #a3a19a var(--v)); }
+
 /* ---------- pills at the top ---------- */
 
 html[data-theme=light] .console .pills { gap: 8px; }

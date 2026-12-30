@@ -210,10 +210,10 @@ function sound(app, ui) {
   });
   const items = [
     {
-      id: "volume", label: "Volume", value: () => (settings.volume ? `${settings.volume}%` : "muted"), hint: "How loud every sound is.",
+      id: "volume", label: "Volume", value: () => (settings.volume ? `${settings.volume}%` : "muted"), hint: "How loud every sound is. Alt+scroll changes it from anywhere.",
       control: {
         type: "step", label: "Volume", value: () => settings.volume, lo: 0, hi: 100, max: 100, step: 5, words: { muted: 0, mute: 0 }, fmt: (v) => (v ? `${v}%` : "muted"),
-        onChange: (v) => { app.set("volume", v); app.audio.unlock(); app.audio.setVolume(v); app.audio.play("rotate"); },
+        onChange: (v) => app.volume.set(v),
       },
     },
     {

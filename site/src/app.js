@@ -6,6 +6,7 @@ import { saveSettings, files, REPLAY_KEEP, SDF_INSTANT, SHORTCUT_ORDER } from ".
 import { chordOf, chordParts } from "./shortcuts.js";
 import { keyLabel } from "./ui/widgets.jsx";
 import { Audio } from "./audio.js";
+import { Volume } from "./volume.js";
 import { Input } from "./input.js";
 import { Gestures } from "./gestures.js";
 import { GameScreen } from "./game.js";
@@ -42,6 +43,7 @@ export class App {
     this.playing = false;
     this.played = false;
     this.audio = new Audio(wasm, settings);
+    this.volume = new Volume(this);
     this.input = new Input(this);
     this.gestures = new Gestures(this);
     this.net = new Net(this);

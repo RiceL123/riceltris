@@ -3,6 +3,7 @@ import { gameBehind, playing } from "../state.js";
 import { route } from "../router.js";
 import { Home, sceneKey } from "./home.jsx";
 import { Stage } from "./stage.jsx";
+import { VolumeNote } from "./volume.jsx";
 
 const STOPS = "button, [tabindex='0'], a[href], input, textarea";
 const LIST_WAIT_MS = 1000;
@@ -91,6 +92,7 @@ export function Root(props) {
         <Show when={page() !== null}><Home app={app} /></Show>
       </main>
       <Stage app={app} />
+      <VolumeNote />
     </>
   );
 }

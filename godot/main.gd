@@ -93,6 +93,8 @@ var cfg := {
 	"mode": "versus", "randomizer": 0, "das": 100.0, "arr": 0.0, "sdf": float(SDF_INSTANT), "volume": 60.0,
 	"skin": "", "sound_pack": "", "name": "", "passthrough": 0, "host_port": 0, "public_ip": "", "bot_turn_based": true, "bot_pps": 1.5, "bot_think": 0.0,
 	"input_hud": true, "shake": true, "effects": true, "parallax": true, "versus_intro": true, "theme": "system",
+	# What the volume goes back to from mute; 0 while that isn't known.
+	"volume_unmuted": 0.0,
 }
 var bot_params := {}
 ## Shortcut id to its key, or null when it has none.
@@ -100,6 +102,7 @@ var shortcuts := {}
 var pages: Pages
 ## Updates the desktop app from the project's releases (ui/updater.gd).
 var updater := Updater.new()
+var volume := preload("res://ui/volume.gd").new(self)
 var played := false
 var reduced_motion := false
 ## The theme chosen for this visit from the address (?theme=), shown in place of the setting until one is picked.
@@ -264,6 +267,7 @@ func _ready() -> void:
 	add_child(updater)
 	pages = Pages.new(self)
 	add_child(pages)
+	add_child(volume)
 	_build_hud()
 	get_viewport().size_changed.connect(_place_chips)
 	theme_changed.connect(_restyle_game)
@@ -950,17 +954,16 @@ func draw_block(ci: CanvasItem, r: Rect2, k: int, alpha := 1.0) -> void:
 	Blocks.draw(ci, r, k, skin_style, skin_colors, false, false, skin_tex, skin_src, alpha)
 
 
+## The last result of each mode, "" where there is none.
 func mode_records() -> Dictionary:
 	var out := {}
 	for m in MODES:
-		out[m.key] = {"runs": 0, "last": ""}
+		out[m.key] = ""
 	var latest := {}
 	for f in _replay_files():
 		var slug := f.get_basename().get_slice("-", 1)
-		if out.has(slug):
-			out[slug].runs += 1
-			if not latest.has(slug):
-				latest[slug] = f
+		if out.has(slug) and not latest.has(slug):
+			latest[slug] = f
 	for slug in latest:
 		var fa := FileAccess.open(REPLAY_DIR + "/" + latest[slug], FileAccess.READ)
 		if fa == null:
@@ -968,7 +971,7 @@ func mode_records() -> Dictionary:
 		while not fa.eof_reached():
 			var line := fa.get_line()
 			if line.begins_with("meta result "):
-				out[slug].last = line.trim_prefix("meta result ").get_slice(" · ", 0)
+				out[slug] = line.trim_prefix("meta result ").get_slice(" · ", 0)
 				break
 	return out
 

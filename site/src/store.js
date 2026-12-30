@@ -35,7 +35,10 @@ const DEFAULTS = {
   skin: "Classic", name: "", passthrough: 0, address: "", bot_turn_based: true, bot_pps: 1.5, bot_think: 0,
   bot_params: {}, keys: DEFAULT_KEYS, pad: DEFAULT_PAD, shortcuts: DEFAULT_SHORTCUTS, input_hud: true, shake: true, effects: true, parallax: true, versus_intro: true,
   touch: "gestures", touch_learnt: false, accent: ACCENT, theme: "system", scuffed: false,
+  // What the volume goes back to from mute; 0 while that isn't known.
+  volume_unmuted: 0,
 };
+export const DEFAULT_VOLUME = DEFAULTS.volume;
 
 export function loadSettings() {
   let saved = {};

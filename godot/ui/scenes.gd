@@ -270,11 +270,8 @@ func _sound() -> Array:
 	var pack: String = app.cfg.sound_pack
 	var built_in := pack == "" or pack.begins_with("voice:")
 	var out: Array = [
-		_item("volume", "Volume", volume.call(app.cfg.volume), "How loud every sound is.",
-			_step(0, 100, 5, app.cfg.volume, volume, func(v: float) -> void:
-				app.set_setting("volume", v)
-				app.play_cue("rotate", 0)
-				_changed(), {"cap": 100.0, "parse": Stepper.word_or_number(["muted", "mute", "off"], 0.0)})),
+		_item("volume", "Volume", volume.call(app.cfg.volume), "How loud every sound is. Alt+scroll changes it from anywhere.",
+			_step(0, 100, 5, app.cfg.volume, volume, app.volume.change, {"cap": 100.0, "parse": Stepper.word_or_number(["muted", "mute", "off"], 0.0)})),
 		_item("voice", "Voice", app.voice if built_in else "", "The built-in sounds, made as they play.",
 			_pick(voices, voices.find(app.voice) if built_in else -1, func(i: int) -> void:
 				_use_sounds("" if voices[i] == "Classic" else "voice:" + str(voices[i])))),

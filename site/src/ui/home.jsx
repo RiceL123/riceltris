@@ -13,6 +13,7 @@ import { MenuFocus } from "./focus.js";
 import { flipTheme, pickTheme, themeDrawn, themeIcon, themeName } from "../themes.js";
 import { buildScene } from "./scenes.jsx";
 import { Control } from "./under.jsx";
+import { VolumeButton } from "./volume.jsx";
 import { Icon, Seg, ago, keyLabel } from "./widgets.jsx";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -350,8 +351,6 @@ export function Home(props) {
       demo.paused = true;
     };
   });
-  const record = () => records()[mode().key] ?? { runs: 0, last: "" };
-  const runs = () => String(Object.values(records()).reduce((n, x) => n + x.runs, 0));
   const activate = () => {
     if (!scene()) return viewing() === null ? app.start(selected()) : tiles[viewing()].click();
     if (scene().panel?.()) return;
@@ -510,15 +509,14 @@ export function Home(props) {
           <nav class="quick">
             <button title="Settings" onClick={() => open("handling")}><Icon name="settings" /></button>
             <button title={`Switch to ${themeName(flipTheme())}`} onClick={() => pickTheme(app, flipTheme())}><Icon name={themeIcon(themeDrawn())} /></button>
-            <button title="About" onClick={() => open("about")}><Icon name="about" /></button>
+            <VolumeButton app={app} />
             <button title="Search" class={{ on: scene()?.key === "search" }} onClick={() => app.openSearch()}><Icon name="search" /></button>
           </nav>
         </header>
         <div class="pills" data-zone="top" data-z="0.6">
           <Show when={scene()} fallback={
             <>
-              <span class="pill"><small>Last</small><b>{record().last || "—"}</b></span>
-              <span class="pill"><small>Runs</small><b>{runs()}</b></span>
+              <span class="pill"><small>Last</small><b>{records()[mode().key] || "—"}</b></span>
               <span class="pill bag"><small>Bag</small><Seg labels={["7", "14", "Rnd"]} current={settings.randomizer} onPick={(i) => app.set("randomizer", i)} /></span>
             </>
           }>

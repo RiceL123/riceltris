@@ -10,6 +10,7 @@ const Notes := preload("res://ui/panel.gd")
 const Painter := preload("res://ui/painter.gd")
 const Lesson := preload("res://ui/lesson.gd")
 const Light := preload("res://ui/light.gd")
+const Volume := preload("res://ui/volume.gd")
 
 const STAGE := Vector2(1600, 900)
 const FRAME := Rect2(430, 108, 740, 600)
@@ -61,6 +62,14 @@ var fitted := true
 var _stage: Control
 var _brand: Button
 var _quick: Array[Button] = []
+## The volume's button, one of `_quick`, and the slider under it, open while the mouse or the keys are on either. A
+## finger has no hover: its first tap opens the slider, and the next one mutes; a tap anywhere else closes it.
+var _loud: Button
+var _slider: Volume.Fader
+var _tapped := false
+## Whether the press under way is a finger's while the slider is closed.
+var _opens := false
+var _linger := 0.0
 var _pills: Control
 var _bag: Control
 var _back: Button
@@ -199,6 +208,7 @@ func _ready() -> void:
 		Style.text(_foot, Vector2(x, 13), "RUST CORE · GODOT", 11, DIM, Style.MONO, 500, 0.12))
 	_build_layers()
 	app.theme_changed.connect(_on_theme)
+	app.volume.changed.connect(_on_volume)
 	resized.connect(_layout)
 	(get_parent() as Control).resized.connect(_layout)
 	_layout()
@@ -210,7 +220,13 @@ func _ready() -> void:
 		focus_spot.call_deferred()
 
 
+func _exit_tree() -> void:
+	app.volume.sliding = false
+
+
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_MOUSE_EXIT:
+		_raw_mouse = Vector2.INF
 	# Files may have been put in the game's folders meanwhile.
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN and _page in ["skin", "sound", "replays"]:
 		reload(true)
@@ -550,10 +566,10 @@ func _build_brand() -> void:
 	_brand.tooltip_text = "Menu"
 	_stage.add_child(_brand)
 	# The theme's button steps through the themes like a light/dark/system switch, its icon the one chosen.
-	for q in [["settings", "handling", "Settings"], ["theme", "", "Theme"], ["about", "about", "About"],
+	for q in [["settings", "handling", "Settings"], ["theme", "", "Theme"], ["volume", "", ""],
 			["search", "", "Search"]]:
 		var b := _button(func(ci: Control, btn: Button) -> void:
-			var icon: String = _theme_icon() if q[0] == "theme" else q[0]
+			var icon: String = _theme_icon() if q[0] == "theme" else (app.volume.icon() if q[0] == "volume" else q[0])
 			if Style.light:
 				Light.quick(ci, btn, icon, _hot(btn))
 				return
@@ -566,10 +582,17 @@ func _build_brand() -> void:
 					app.open_search()
 				elif q[0] == "theme":
 					app.pick_theme(app.flip_theme())
+				elif q[0] == "volume":
+					if not _opens:
+						app.volume.toggle()
+					_opens = false
 				else:
 					pages.open_scene(q[1]))
 		b.tooltip_text = q[2]
 		_quick.append(b)
+	_loud = _quick[2]
+	_slider = Volume.Fader.new(app.volume)
+	_loud.add_child(_slider)
 	_name_theme()
 
 
@@ -579,6 +602,31 @@ func _theme_icon() -> String:
 
 func _name_theme() -> void:
 	_quick[1].tooltip_text = "Switch to " + str(app.THEMES[app.theme_index(app.flip_theme())][1])
+
+
+func _on_volume() -> void:
+	_repaint(_loud)
+	if _page == "sound":
+		reload()
+	elif _viewing == 3:
+		_view = _view_data(3)
+		_face.queue_redraw()
+
+
+## Whether `at`, on the menu laid out flat, is on the volume's button or its open slider.
+func _over_volume(at: Vector2) -> bool:
+	return at.is_finite() and (_has(_loud, at) or (_slider.visible and _has(_slider, at)))
+
+
+## Opens the slider while it is in use, and closes it a moment after, so it can be crossed to by a corner.
+func _run_slider(dt: float) -> void:
+	_slider.position = Vector2((_loud.size.x - _slider.size.x) / 2.0, _loud.size.y)
+	var keyed := _rest != Vector2.INF and get_viewport().gui_get_focus_owner() in [_loud, _slider]
+	var pointed := _rest == Vector2.INF and _raw_mouse.is_finite() and _over_volume(_unturn(_raw_mouse))
+	_linger = 0.25 if keyed or pointed or _tapped or _slider.dragging else _linger - dt
+	if _slider.visible != (_linger > 0.0):
+		_slider.visible = _linger > 0.0
+		app.volume.sliding = _slider.visible
 
 
 ## The theme changed: everything on the menu draws itself again, in its colours.
@@ -695,14 +743,12 @@ func _place_pills() -> void:
 
 
 func _pill_values() -> Array:
-	var r: Dictionary = records.get(app.MODES[selected].key, {"runs": 0, "last": ""})
-	var total := 0
-	for k in records:
-		total += int(records[k].runs)
-	var last: String = r.last if r.last != "" else "—"
+	var last: String = records.get(app.MODES[selected].key, "")
+	if last == "":
+		last = "—"
 	if Style.text_width(last, 20, Style.MONO, 600) > 220:
 		last = last.left(14) + "…"
-	return [["LAST", last], ["RUNS", str(total)], ["BAG", ""]]
+	return [["LAST", last], ["BAG", ""]]
 
 
 func _pill_rects() -> Array:
@@ -2257,8 +2303,13 @@ func _input(e: InputEvent) -> void:
 	if e is InputEventMouse:
 		taken = _mouse_input(e as InputEventMouse)
 	elif e is InputEventPanGesture:
-		taken = _over_reel(_unturn((e as InputEventPanGesture).position))
-		if taken:
+		var at := _unturn((e as InputEventPanGesture).position)
+		taken = true
+		if _over_volume(at):
+			app.volume.turn(e)
+		elif not _over_reel(at):
+			taken = false
+		else:
 			_scroll_by((e as InputEventPanGesture).delta.y * 14.0)
 	elif _trying:
 		taken = _try_input(e)
@@ -2293,6 +2344,9 @@ func _mouse_input(e: InputEventMouse) -> bool:
 	var b := e as InputEventMouseButton
 	if b == null:
 		return false
+	if Volume.is_scroll(b) and _over_volume(b.position):
+		app.volume.turn(b)
+		return true
 	if b.pressed and b.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and _over_reel(b.position):
 		_scroll_by((_row.y + _row_gap) * (-1.0 if b.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0))
 		return true
@@ -2300,9 +2354,12 @@ func _mouse_input(e: InputEventMouse) -> bool:
 		return false
 	_drag_y = INF
 	if b.pressed:
+		var finger := b.device == InputEvent.DEVICE_ID_EMULATION
+		_opens = finger and not _slider.visible
+		_tapped = finger and _over_volume(b.position)
 		_before = _item
 		_dragged = false
-		if _over_reel(b.position):
+		if _over_reel(b.position) and not _over_volume(b.position):
 			_drag_y = b.position.y
 			_drag_scroll = _scroll
 		if _trying and not _has(_frame, b.position):
@@ -2330,6 +2387,8 @@ func _point_at(e: InputEventMouseMotion) -> void:
 
 
 func _hover_at(at: Vector2) -> Control:
+	if _over_volume(at):
+		return _loud
 	for b in _cards if _page == "" else _reel_cards:
 		if b.is_visible_in_tree() and b.mouse_filter == Control.MOUSE_FILTER_STOP and _has(b, at):
 			return b
@@ -2433,7 +2492,7 @@ func _gap(lo: float, hi: float, v: float) -> float:
 ## What there is to focus, zone by zone, in the order of Tab. The list is one stop, the selected card; the frame is one
 ## where a click on it does something, unless it has controls of its own in it.
 func _zones() -> Dictionary:
-	var top: Array = [_brand] + _quick + [_back] + _bag.get_child(0).get_children() + [_notice]
+	var top: Array = [_brand] + _quick.slice(0, 3) + [_slider] + _quick.slice(3) + [_back] + _bag.get_child(0).get_children() + [_notice]
 	var bar: Array = _under.stops if _page != "" else [_start, _lan]
 	var out := {"top": top, "list": [_card()], "centre": _centre_stops(), "bar": bar, "tiles": _tile_nodes, "badge": [_name]}
 	for z: String in out:
@@ -2575,6 +2634,11 @@ func _move(dir: Vector2, echo := false) -> void:
 		if not echo:
 			_under.hold(int(dir.x), cur)
 		return
+	elif cur == _slider:
+		if dir.y != 0:
+			app.volume.step(-int(dir.y))
+			return
+		cur = _loud
 	var from := _stage_rect(cur)
 	if cur == _frame and dir.x != 0 and _frame_ref != INF:
 		from = Rect2(from.position.x, _frame_ref, from.size.x, 0)
@@ -2751,6 +2815,7 @@ func _process(dt: float) -> void:
 	if app.updater.state == Updater.State.DOWNLOADING:
 		_repaint(_notice)
 	_keep_focus()
+	_run_slider(dt)
 	if _page == "":
 		_preview(dt)
 	else:
@@ -2952,12 +3017,14 @@ func _unturn(at: Vector2) -> Vector2:
 		return at
 	var xf := _stage.get_global_transform_with_canvas()
 	var s := xf.affine_inverse() * at
+	if _slider.dragging:
+		return xf * _map(_plane_of(_loud).inv, s)
 	for p in _planes:
 		if p.z == FAR_Z:
 			continue
 		var q := _map(p.inv, s)
 		for r: Control in p.roots:
-			if r.is_visible_in_tree() and _stage_rect(r).has_point(q):
+			if r.is_visible_in_tree() and (_stage_rect(r).has_point(q) or (r == _loud and _slider.visible and _stage_rect(_slider).has_point(q))):
 				return xf * q
 	return at
 
@@ -2965,6 +3032,9 @@ func _unturn(at: Vector2) -> Vector2:
 ## What the selector goes around: what is current, or the frame for what is in it and can't be taken by itself.
 func _ring_target() -> Control:
 	var f := _current()
+	# The slider is one with its button: turned to, it would move from under the mouse.
+	if f == _slider:
+		return _loud
 	if _trying or f == null or not _stage.is_ancestor_of(f) or not f.is_visible_in_tree() or f is Painter or f is Notes:
 		return _frame
 	if _is_item(f) and not _in_view(f as Button):
