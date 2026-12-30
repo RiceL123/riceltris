@@ -1,3 +1,5 @@
+import { scuffed } from "./scuffed.js";
+
 // How finely the game is drawn. Painting a phone's screen at its full three pixels to a point is most of the work of a
 // frame, and a third pixel can hardly be seen at arm's length: two is enough there. A device that still can't keep up
 // is taken down further, once at a time and for the rest of the visit.
@@ -18,7 +20,8 @@ export class Density {
   }
 
   limit(dpr) {
-    this.shown = Math.min(dpr, this.max);
+    // Scuffed, a game is shown at a few hundred lines (codec.js), so more than one pixel to a point is never seen.
+    this.shown = Math.min(dpr, this.max, scuffed.on ? 1 : Infinity);
     return this.shown;
   }
 

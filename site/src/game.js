@@ -215,6 +215,7 @@ export class GameScreen {
       this.paintQueued = false;
       if (this.app.playing || !this.stats.state || !this.canvas.getClientRects().length) return;
       this.render(now);
+      this.scuff(now, true, false);
       this.dirty = false;
     });
   }
@@ -349,7 +350,9 @@ export class GameScreen {
       || this.stats.state === "countdown" || feed.inReplay() || app.touchHeld() || this.stats.danger
       || this.fx.shaking(now) || kicking(this.fx, now) || opps.some((o) => this.opp[o.id].fx.shaking(now) || this.opp[o.id].danger)
       || now < this.meterHold.until + LAND_MS || opps.some((o) => now < this.opp[o.id].meterHold.until + LAND_MS);
-    if (this.dirty || animating || due) {
+    const stirred = this.dirty || animating;
+    const drew = stirred || due;
+    if (drew) {
       this.history = feed.history();
       this.oppHistory = opps.length === 1 && !this.L?.boards ? opps[0].history() : new Float32Array();
       this.peaks = this.sharedPeaks([this.history, this.oppHistory]);
@@ -357,8 +360,10 @@ export class GameScreen {
       this.dirty = false;
       this.drawnAt = now;
     }
+    const sparks = this.layer.drawn;
     this.layer.frame(now);
-    this.scuff(now);
+    const flying = sparks || this.layer.drawn;
+    this.scuff(now, drew || flying, stirred || flying);
   }
 
   /** Starts the announcement when a count begins against anyone, and ends it when the count does. */
@@ -377,10 +382,10 @@ export class GameScreen {
   }
 
   // Scuffed mode shows the game through a starved video codec (codec.js), once its canvases hold the frame.
-  scuff(now) {
-    if (scuffed.on) this.codec ??= new Codec([this.canvas, this.layer.canvas]);
+  scuff(now, drew, stirred) {
+    if (scuffed.on) this.codec ??= new Codec(this.canvas, this.layer.canvas);
     this.codec?.show(scuffed.on);
-    this.codec?.tick(now);
+    this.codec?.tick(now, drew, stirred, this.layer.drawn && this.layer.canvas);
   }
 
   /** Frees what is kept for opponents who are not among the ids to `keep`. */

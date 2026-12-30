@@ -19,22 +19,19 @@ export function scuff(app, on) {
 }
 
 // The menu's picture. The page is not a canvas a codec can take (a game's is: codec.js), so a filter fakes one: one
-// sample from every 8×8 block held across it, laid over what is left of the detail; the colour smeared four times
-// wider than the brightness; then oversaturated, and cut to a few shades a channel.
+// pixel of every 8×8 block spread over it and laid over what is left of the detail, then oversaturated, and cut to a few
+// shades a channel. It is run again over the whole page whenever anything on it moves, so it only has steps that read a
+// pixel or two for each they write: no blurs. BLOCK is how far each pixel of a block is from the one that fills it, as
+// red (across) and green (down); that one is a little off the middle, so no pixel is torn between two.
 const SHADES = "0 0.12 0.3 0.5 0.7 0.88 1";
+const ramp = (id, down, color) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${down ? 0 : 0.25}" y1="${down ? 0.25 : 0}" x2="${down ? 0 : 8.25}" y2="${down ? 8.25 : 0}"><stop stop-color="${color}"/><stop offset="1"/></linearGradient>`;
+const BLOCK = `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">${ramp("x", false, "#f00")}${ramp("y", true, "#0f0")}<path d="M0 0h8v8H0z" fill="url(#x)"/><path d="M0 0h8v8H0z" fill="url(#y)" style="mix-blend-mode:screen"/></svg>`;
 const FILTER = `<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
 <filter id="scuffed" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
-  <feFlood x="3" y="3" width="2" height="2" flood-color="#fff"/>
-  <feComposite width="8" height="8"/>
+  <feImage href="data:image/svg+xml,${encodeURIComponent(BLOCK)}" x="0" y="0" width="8" height="8"/>
   <feTile result="grid"/>
-  <feComposite in="SourceGraphic" in2="grid" operator="in"/>
-  <feMorphology operator="dilate" radius="3" result="blocks"/>
-  <feGaussianBlur in="SourceGraphic" stdDeviation="1.1" result="soft"/>
-  <feComposite in="blocks" in2="soft" operator="arithmetic" k2="0.45" k3="0.55" result="coded"/>
-  <feGaussianBlur in="coded" stdDeviation="3.5" result="wide"/>
-  <feColorMatrix in="wide" type="matrix" result="chroma" values="0.701 -0.587 -0.114 0 0.5  -0.299 0.413 -0.114 0 0.5  -0.299 -0.587 0.886 0 0.5  0 0 0 1 0"/>
-  <feColorMatrix in="coded" type="matrix" result="luma" values="0.299 0.587 0.114 0 0  0.299 0.587 0.114 0 0  0.299 0.587 0.114 0 0  0 0 0 1 0"/>
-  <feComposite in="chroma" in2="luma" operator="arithmetic" k2="1" k3="1" k4="-0.5"/>
+  <feDisplacementMap in="SourceGraphic" in2="grid" scale="8" xChannelSelector="R" yChannelSelector="G"/>
+  <feComposite in2="SourceGraphic" operator="arithmetic" k2="0.6" k3="0.4"/>
   <feColorMatrix type="saturate" values="1.9"/>
   <feComponentTransfer>
     <feFuncR type="discrete" tableValues="${SHADES}"/><feFuncG type="discrete" tableValues="${SHADES}"/><feFuncB type="discrete" tableValues="${SHADES}"/>
@@ -51,6 +48,7 @@ export function setScuffed(on) {
 // of its own: a jolt that rattles and dies away. In cells, like the core's.
 const SHAKE = 3;
 const KICK_MS = 90;
+const KICKED_MS = KICK_MS * 4; // by then it is well under a pixel, and the game need not be drawn for it
 const kicks = new WeakMap();
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -61,7 +59,7 @@ export function kick(fx, now, power) {
   kicks.set(fx, { at: now, power: Math.max(power, left), phase: Math.random() * 6.28 });
 }
 
-export const kicking = (fx, now) => scuffed.on && now - (kicks.get(fx)?.at ?? -Infinity) < KICK_MS * 6;
+export const kicking = (fx, now) => scuffed.on && now - (kicks.get(fx)?.at ?? -Infinity) < KICKED_MS;
 
 export function shake(fx, now) {
   const x = fx.shake_x(now);
@@ -69,7 +67,7 @@ export function shake(fx, now) {
   if (!scuffed.on) return [x, y];
   const k = kicks.get(fx);
   const t = k ? now - k.at : Infinity;
-  if (t > KICK_MS * 6) {
+  if (t > KICKED_MS) {
     if (k) kicks.delete(fx);
     return [x * SHAKE, y * SHAKE];
   }
