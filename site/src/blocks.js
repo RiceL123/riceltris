@@ -193,6 +193,8 @@ export class GridCache {
 
 export function drawPiece(ctx, cells, kind, x, y, size, skin, dim = false, sheet = null) {
   if (sheet) size = sheet.size;
+  // The blocks of a sheet start on a whole device pixel, so that they all round the same way.
+  const snap = (v) => (sheet ? Math.round(v * sheet.scale) / sheet.scale : v);
   let w = 0;
   let top = Infinity;
   let bottom = 0;
@@ -201,8 +203,8 @@ export function drawPiece(ctx, cells, kind, x, y, size, skin, dim = false, sheet
     top = Math.min(top, cells[i + 1]);
     bottom = Math.max(bottom, cells[i + 1] + 1);
   }
-  const ox = x + ((4 - w) * size) / 2;
-  const oy = y + ((2 - (bottom - top)) * size) / 2 - top * size;
+  const ox = snap(x + ((4 - w) * size) / 2);
+  const oy = snap(y + ((2 - (bottom - top)) * size) / 2 - top * size);
   for (let i = 0; i < cells.length; i += 2) {
     if (sheet) sheet.draw(ctx, ox + cells[i] * size, oy + cells[i + 1] * size, kind, dim ? DIM : PLAIN);
     else drawBlock(ctx, ox + cells[i] * size, oy + cells[i + 1] * size, size, size, kind, skin, false, dim);

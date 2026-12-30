@@ -365,21 +365,28 @@ func _stamp(t: float, out: float, u: float, at: Vector2, count_at: Vector2, whol
 	# The number pops a little each time it changes.
 	var into := _step - fposmod(_left, _step) if fposmod(_left, _step) > 0.0 else 0.0
 	var pop := 1.0 + 0.35 * (1.0 - _clamp01(into / 160.0)) if _motion else 1.0
-	var ds := int(u * 0.22 * pop)
-	var digit := str(_digit)
-	var dw := Style.text_width(digit, ds, Style.MONO, 700)
-	var dy := count_at.y
-	var ink := Color(Style.TEXT, alpha)
-	if light:
-		var ch := u * 0.22 * 1.25
-		draw_rect(Rect2(count_at.x - ch * 0.6, dy - ch / 2.0, ch * 1.2, ch), Color(0, 0, 0, alpha))
-		ink = Color(Style.panel(), alpha)
-	else:
-		# A box of its own, dark and edged in the accent as the VS is, with the same faint glow.
-		var bh := ds * 1.35
-		var box := Rect2(count_at.x - bh * 0.62, dy - bh / 2.0, bh * 1.24, bh)
-		for g: Array in [[r * 0.16, 0.08], [r * 0.08, 0.16]]:
-			draw_rect(box.grow(g[0] / 2.0), Color(Style.YELLOW, g[1] * alpha), false, g[0])
-		draw_rect(box, Color(Style.BG, 0.95 * alpha))
-		draw_rect(box, Color(Style.YELLOW, alpha), false, maxf(2.0, u * 0.008))
-	Style.text(self, Vector2(count_at.x - dw / 2.0, dy + Style.baseline(ds, Style.MONO, 700)), digit, ds, ink, Style.MONO, 700)
+	count(self, count_at, u * 0.3 * pop, str(_digit), alpha)
+
+
+## Draws the number counting down, its ink in the middle of `at`: in the dark theme in a slanted box `h` tall, dark and
+## edged in the accent with the VS's faint glow; in the light one on a stamp as the VS is, smaller and set straight.
+## main.gd draws the same in the middle of a board.
+static func count(ci: CanvasItem, at: Vector2, h: float, digit: String, alpha := 1.0) -> void:
+	if Style.light:
+		var r := h * 0.54
+		ci.draw_circle(at, r + 2.0, Color(0, 0, 0, alpha), true, -1.0, true)
+		ci.draw_circle(at, r - 2.0, Color(Style.YELLOW, alpha), true, -1.0, true)
+		ci.draw_arc(at, r * 0.84, 0.0, TAU, 64, Color(0, 0, 0, alpha), 1.5, true)
+		Style.text_inked(ci, at, digit, int(h * 0.69), Color(0, 0, 0, alpha), Style.DISPLAY, 700)
+		return
+	var lean := Vector2(tan(deg_to_rad(SEAM_LEAN)) * h / 2.0, 0)
+	var half := Vector2(h, h) / 2.0
+	var box := PackedVector2Array([at - half + lean, at + Vector2(half.x, -half.y) + lean, at + half - lean,
+		at + Vector2(-half.x, half.y) - lean])
+	ci.draw_colored_polygon(box, Color(Style.BG, 0.95 * alpha))
+	# Closed past its first corner, so that corner is as sharp as the others.
+	box.append_array([box[0], box[1]])
+	for g: Array in [[h * 0.16, 0.08], [h * 0.08, 0.16]]:
+		ci.draw_polyline(box, Color(Style.YELLOW, g[1] * alpha), g[0], true)
+	ci.draw_polyline(box, Color(Style.YELLOW, alpha), 2.0, true)
+	Style.text_inked(ci, at, digit, int(h), Color(Style.TEXT, alpha), Style.DISPLAY, 700)

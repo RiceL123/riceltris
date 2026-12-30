@@ -2274,7 +2274,7 @@ func _banner(ci: CanvasItem, f: Dictionary, row: float, label: String, bg: Color
 	while x < f.x + w:
 		ci.draw_rect(Rect2(x, y + _c * 0.9 - 3, minf(_u * 0.6, f.x + w - x), 3), Color(Style.INK, 0.25))
 		x += _u * 1.2
-	_t(ci, f.col + f.w / 2.0, f.row + row - 0.5, label, Style.INK, true, true, 1.9, HORIZONTAL_ALIGNMENT_CENTER)
+	Style.text_inked(ci, Vector2(f.x + w / 2.0, y), label, int(_u / 0.6 * 1.9 * 1.12), Style.INK, Style.DISPLAY, 700, 0.08)
 
 
 ## Writes `s` across the middle of board `f`, where text is in the board's own colours.
@@ -2304,7 +2304,8 @@ func _overlays(ci: CanvasItem, f: Dictionary, s: Dictionary, now: float, opponen
 	elif s.state == "countdown":
 		# While the versus intro is up it shows the count itself.
 		if not (_intro.running() and _intro.visible):
-			_center(ci, f, mid - 1, str(s.get("countdown", stats.countdown)), Style.TEXT, 5.0)
+			VersusIntro.count(ci, Vector2(f.x + f.cell * RiceltrisGame.BOARD_WIDTH / 2.0, f.y + f.cell * f.h / 2.0), f.cell * 3.8,
+				str(int(s.get("countdown", stats.countdown))))
 	elif s.state == "playing" and now - go_at < 0.5:
 		_banner(ci, f, mid, "GO", Style.YELLOW)
 	elif opponent:

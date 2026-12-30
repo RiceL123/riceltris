@@ -186,6 +186,14 @@ export function drawVersus(ctx, { w, h, t, total, count, sides, C, light, calm, 
   ctx.restore();
 }
 
+/** Draws the number counting down in the middle of a board, at (x, y), as the announcement has it under a VS of radius `r`. */
+export function drawCount(ctx, { x, y, r, count, C, light }) {
+  ctx.save();
+  ctx.translate(x, y);
+  (light ? LIGHT_LOOK : DARK_LOOK).count(ctx, { r, count, C });
+  ctx.restore();
+}
+
 /** Sets `text` at (x, y), across at most `room`, aligned away from the seam. */
 function fill(ctx, text, x, y, room, side) {
   ctx.textAlign = side < 0 ? "right" : "left";
@@ -342,9 +350,8 @@ const DARK_LOOK = {
     ctx.lineWidth = 2;
     ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
     ctx.restore();
-    ctx.font = `700 ${r * 1.1}px ${MONO}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
+    ctx.font = `700 ${r * 1.3}px ${DARK_FACE}`;
+    ctx.letterSpacing = "0px";
     ctx.fillStyle = C.text;
     ctx.shadowColor = C.accent;
     ctx.shadowBlur = r * 0.3;
@@ -491,30 +498,37 @@ const LIGHT_LOOK = {
     ctx.fontStretch = "normal";
   },
 
-  count(ctx, { r, count }) {
-    // On a black pill.
-    const pw = r * 1.5;
-    const ph = r * 1.3;
-    ctx.fillStyle = "#000";
+  count(ctx, { r, count, C }) {
+    // A smaller stamp, set straight.
+    const rad = r * 0.7;
+    ctx.fillStyle = C.accent;
     ctx.beginPath();
-    ctx.roundRect(-pw / 2, -ph / 2, pw, ph, ph / 2);
+    ctx.arc(0, 0, rad, 0, Math.PI * 2);
     ctx.fill();
-    ctx.font = `800 ${ph * 0.78}px ${LIGHT_SANS}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "#f4f3ee";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#000";
+    ctx.stroke();
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, rad * 0.84, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.font = `900 ${r * 0.9}px ${LIGHT_FACE}`;
+    ctx.fontStretch = "expanded";
+    ctx.letterSpacing = "0px";
+    ctx.fillStyle = C.onAccent;
     inkCentered(ctx, String(count));
+    ctx.fontStretch = "normal";
   },
 };
 
-/** Sets `text` with the middle of its ink, not of its line, on the origin: a digit's ink sits off its line's middle. */
-function inkCentered(ctx, text) {
+/** Sets `text` with the middle of its ink, not of its line, at (x, y): a digit's ink sits off its line's middle. */
+export function inkCentered(ctx, text, x = 0, y = 0) {
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   const m = ctx.measureText(text);
-  const x = (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2;
-  const y = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
-  ctx.fillText(text, x, y);
+  const dx = (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2;
+  const dy = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+  ctx.fillText(text, x + dx, y + dy);
 }
 
 /** `hex` (#rgb or #rrggbb) at opacity `a`. */

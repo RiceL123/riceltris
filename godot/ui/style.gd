@@ -256,6 +256,23 @@ static func baseline(size: int, family := SANS, weight := 500) -> float:
 	return (f.get_ascent(size) - f.get_descent(size)) / 2.0
 
 
+## Draws `s` with the middle of its ink, not of its line, at `at`: a digit's ink sits off its line's middle.
+static func text_inked(ci: CanvasItem, at: Vector2, s: String, size: int, color: Color, family := SANS, weight := 500,
+		tracking := 0.0) -> void:
+	var line := TextLine.new()
+	line.add_string(s, font(family, weight, em(size, tracking)), size)
+	var server := TextServerManager.get_primary_interface()
+	var ink := Rect2()
+	var x := 0.0
+	for g: Dictionary in server.shaped_text_get_glyphs(line.get_rid()):
+		var px := Vector2i(g.font_size, 0)
+		var r := Rect2(Vector2(x, 0) + g.offset + server.font_get_glyph_offset(g.font_rid, px, g.index),
+			server.font_get_glyph_size(g.font_rid, px, g.index))
+		ink = ink.merge(r) if ink.has_area() else r
+		x += g.advance
+	text(ci, at - ink.get_center(), s, size, color, family, weight, tracking)
+
+
 static func tag(ci: CanvasItem, x: float, cy: float, s: String, size: int, bg: Color, fg: Color, center := false,
 		square := Color(0, 0, 0, 0), height := 0.0) -> float:
 	var h := roundf(height if height > 0 else size * 1.8)

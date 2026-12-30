@@ -6,7 +6,7 @@ import { BOMB, BlockSprites, GHOST, GridCache, PLAIN, drawBomb, drawPiece } from
 import { Layers } from "./layers.js";
 import { Density } from "./density.js";
 import { beside, buttonBlock, isSmall, upright } from "./phone.js";
-import { CLEAR_MS, drawVersus, loadFaces, sidesFor } from "./versus.js";
+import { CLEAR_MS, drawCount, drawVersus, inkCentered, loadFaces, sidesFor } from "./versus.js";
 
 // The colours of the game, one set for each theme. `wellText` and `wellDim` are for words on a board, `onText` for
 // words on a tag in the colour of text, `dots` for the grid in a board, `key` for an unlit key of the input display.
@@ -362,8 +362,8 @@ export class GameScreen {
   /** Starts the announcement when a count begins against anyone, and ends it when the count does. */
   announce(now, opps) {
     const counting = this.stats.state === "countdown";
+    if (counting && !this.wasCounting) loadFaces(light);
     if (counting && !this.wasCounting && opps.length && !this.app.feed.inReplay() && this.app.settings.versus_intro !== false) {
-      loadFaces(light);
       // The count is 700 ms a step, and this is its first step.
       this.vs = { at: now, total: Math.max(1, this.stats.countdown || 3) * 700, sides: sidesFor(this.app, opps) };
     }
@@ -448,15 +448,17 @@ export class GameScreen {
     // The frames sit in the middle of the height, or under the replay bar.
     const rows = framed ? FRAME_ROWS + (replay ? top + FRAME_TOP : 0) : (tight ? TIGHT_ROWS : 27) + top;
     const deep = framed ? Math.min((usableH - 2 * EDGE) / rows, usableH / (FRAME_ROWS + 2 * FRAME_TOP)) : usableH / rows;
-    const unit = (across) => Math.max(3, Math.floor(Math.min(usableW / across, deep / 2) * dpr) / dpr);
+    // Everything stands on whole device pixels: off them, a rounding error can put two neighbouring cells a pixel apart.
+    const whole = (v) => Math.floor(v * dpr) / dpr;
+    const unit = (across) => whole(Math.max(3, Math.min(usableW / across, deep / 2)));
     // On a touch screen your board is never smaller for having opponents: they move out beside it instead. On a phone
     // they always do, so your board stays in the middle.
     const inset = touch && n > 0 && (tight || unit(PANEL) > unit(cols));
     if (inset) cols = PANEL;
     const cw = unit(cols);
     const ch = cw * 2;
-    const ox = sideL + Math.floor((usableW - cols * cw) / 2);
-    const oy = insets.top + Math.floor((usableH - rows * ch) / 2 + (framed && !replay ? -FRAME_TOP : top) * ch);
+    const ox = whole(sideL + (usableW - cols * cw) / 2);
+    const oy = whole(insets.top + (usableH - rows * ch) / 2 + (framed && !replay ? -FRAME_TOP : top) * ch);
     const k = Math.max(1, Math.min(1.6, Math.min(cssW, cssH) / 390));
     const boards = inset ? beside({ w: cssW, h: cssH, dpr, insets, opponents: n, ...field, cell: ch, panelRight: ox + cols * cw, actions, buttons, k }) : null;
     return { cssW, cssH, cw, ch, ox, oy, cols, rows, portrait, tight, boards, buttons, k };
@@ -704,7 +706,7 @@ export class GameScreen {
     const replay = this.app.feed.inReplay();
     const sides = this.sides(s);
     const hud = !L.portrait && (replay || !this.opps.length) && this.app.settings.input_hud;
-    for (const d of sides) d.shift = shake(d.fx, now).map((v) => Math.round(v * L.ch));
+    for (const d of sides) d.shift = shake(d.fx, now).map((v) => Math.round(v * L.ch * this.dpr) / this.dpr);
     const back = () => this.back(sides, hud);
     if (sides.some((d) => d.shift[0] || d.shift[1])) back();
     else this.keep("back", 0, 0, this.canvas.width, this.canvas.height, [L.cw, L.ox, L.oy, L.portrait, L.phone, L.count, this.dpr, hud, this.app.skin, ...sides.flatMap((d) => d.inputs)], back);
@@ -850,7 +852,9 @@ export class GameScreen {
   fieldAt(col) {
     const { cw, ch, ox, oy } = this.L;
     const h = this.H - this.above;
-    return { col, row: this.above, w: this.W * 2 + 2, h, x: ox + (col + 1) * cw, y: oy + this.above * ch, cell: ch };
+    // The opponent's column is not a whole one, so its board is set on a device pixel here.
+    const x = Math.round((ox + (col + 1) * cw) * this.dpr) / this.dpr;
+    return { col, row: this.above, w: this.W * 2 + 2, h, x, y: oy + this.above * ch, cell: ch };
   }
 
   stack(d) {
@@ -1337,7 +1341,7 @@ export class GameScreen {
 
   banner(f, row, label, bg, fg) {
     if (bg === C.accent) fg = C.onAccent;
-    const { cw, ch, ox, oy } = this.L;
+    const { cw, ch, oy } = this.L;
     const ctx = this.ctx;
     const y = oy + (f.row + row) * ch;
     ctx.fillStyle = bg;
@@ -1346,7 +1350,11 @@ export class GameScreen {
     ctx.globalAlpha = 0.25;
     for (let x = f.x; x < f.x + f.cell * this.W; x += cw * 1.2) ctx.fillRect(x, y + ch * 0.9 - 3, cw * 0.6, 3);
     ctx.globalAlpha = 1;
-    this.text(f.col + f.w / 2, f.row + row - 0.5, label, fg, { align: "center", bold: true, display: true, scale: 1.9 });
+    const size = (cw / 0.6) * 1.9 * 1.12;
+    ctx.font = `700 ${size}px ${DISPLAY}`;
+    ctx.letterSpacing = `${Math.round(size * 0.07)}px`;
+    ctx.fillStyle = fg;
+    inkCentered(ctx, label, f.x + (f.cell * this.W) / 2, y);
   }
 
   overlays(f, s, now, bot) {
@@ -1354,8 +1362,9 @@ export class GameScreen {
     const retry = this.app.touchOn ? "tap to retry" : this.app.lastReplay ? "R retry · W watch replay" : "R to retry";
     const net = this.app.net?.room;
     // While the versus intro is up it shows the count itself.
-    if (s.state === "countdown") { if (!this.vsShown) this.center(f, mid - 1, String(s.countdown), C.text, 5); }
-    else if (s.state === "playing" && now - this.goAt < 500) this.banner(f, mid, "GO", C.accent, C.ink);
+    if (s.state === "countdown") {
+      if (!this.vsShown) drawCount(this.ctx, { x: f.x + (f.cell * this.W) / 2, y: f.y + (f.cell * f.h) / 2, r: f.cell * 2.9, count: s.countdown, C, light });
+    } else if (s.state === "playing" && now - this.goAt < 500) this.banner(f, mid, "GO", C.accent, C.ink);
     else if (bot) {
       if (s.state === "top_out") this.banner(f, mid, "K.O.", C.bad, C.ink);
     } else if (s.state === "finished") {
