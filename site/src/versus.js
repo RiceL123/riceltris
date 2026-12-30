@@ -1,525 +1,142 @@
-// The announcement before a versus game: through the countdown a band crosses the middle of the screen, cut in two
-// along a slanted seam, the player's name on the left plate and the other side's on the right, with "VS" stamped on
-// the seam. Against Cold Clear the right plate sums up how it is tuned; in a room it names the others. The plates are
-// gone again before the last of the count, so GO lands on a clear board.
-// Each theme has a look of its own over the same motion: the dark one a screen, near-black plates lined like a
-// monitor, edges and seam that glow; the light one print, paper plates in halftone with a heavy ink outline and a hard
-// shadow, the other side's inverted in black, and VS a rubber stamp.
+// The announcement before a versus game: through the countdown a bar across the middle of the screen says who plays whom,
+// you on the left and the other side on the right, with the count on a tile of the accent between them. It is cut as the
+// menu's cards are, in their colours: slanted slabs in the dark theme, one white and one dark; in the light one rounded,
+// one of paper and one black. The bar is gone again before the count is, so GO lands on a clear board.
 
-const DARK_FACE = '"Barlow Condensed", "Arial Narrow", sans-serif';
-const LIGHT_FACE = '"Anybody", "Arial Black", sans-serif';
-const LIGHT_SANS = '"Outfit", system-ui, sans-serif';
-const MONO = '"JetBrains Mono", monospace';
-// The seam leans this far off upright.
-const SLANT = Math.tan((12 * Math.PI) / 180);
-// When things happen, in ms from the start of the count: the plates arrive, VS lands, the lines come in one after the
-// other, and the plates leave, ending this long before the count does.
+const DISPLAY = '"Barlow Condensed", "Arial Narrow", sans-serif';
+// The sides slide out from behind the tile at the start of the count, and back this long before it ends.
 const IN_MS = 260;
-const VS_AT = 180;
-const VS_MS = 240;
-const TEXT_AT = 260;
-const TEXT_MS = 200;
-const STAGGER = 60;
-const OUT_MS = 350;
-export const CLEAR_MS = 250;
-// VS sits this far above the band's middle, and the count this far below, in radii of the VS.
-const VS_UP = 0.55;
-const COUNT_DOWN = 1.3;
+const OUT_MS = 200;
+export const CLEAR_MS = 120;
+// Each number comes in a little large.
+const POP_MS = 160;
+const STEP_MS = 700;
+// The bar's length, and the tile's width and height, in heights of the bar; and how far the dark theme's ends lean.
+const LONG = 7.6;
+const TILE = [1.12, 1.36];
+const LEAN = 0.3;
 
 const clamp = (v) => Math.max(0, Math.min(1, v));
 const easeOut = (p) => 1 - (1 - p) ** 3;
-const easeIn = (p) => p ** 3;
-const easeBack = (p) => 1 + 2.4 * (p - 1) ** 3 + 1.4 * (p - 1) ** 2;
 
-/** How Cold Clear is set up, as lines of [what, how]. */
-export function botLines(settings, params) {
-  const nodes = params.node_limit ?? 0;
-  const changed = Object.keys(settings.bot_params || {}).filter((k) => k !== "node_limit").length;
-  return [
-    ["PACE", settings.bot_turn_based ? "TURN-BASED" : `REAL-TIME · ${settings.bot_pps.toFixed(1)} PPS`],
-    ["THINK", `${settings.bot_think} MS`],
-    ["SEARCH", nodes <= 0 || nodes >= 1e6 ? "1M" : `${+(nodes / 1000).toFixed(1)}k`],
-    ["WEIGHTS", changed ? `CUSTOM · ${changed} CHANGED` : "DEFAULT"],
-  ];
+/** What there is to say of how Cold Clear is set up: its pace, and what is not as it comes. */
+function tuning(settings) {
+  const out = ["BOT", settings.bot_turn_based ? "TURN-BASED" : `${settings.bot_pps.toFixed(1)} PPS`];
+  if (settings.bot_think > 0) out.push(`THINKS ${settings.bot_think} MS`);
+  if (Object.keys(settings.bot_params || {}).length) out.push("TUNED");
+  return out.join(" · ");
 }
 
-/**
- * Who is on each side, for `opps` the game's opponents: { me: [label, name, lines], them: [label, name, lines] }, lines
- * being [what, how] pairs (how may be empty).
- */
+/** Who is on each side, for `opps` the game's opponents: { me: [name, what under it], them: [name, what under it] }. */
 export function sidesFor(app, opps) {
-  const me = ["PLAYER", (app.settings.name || "").trim().toUpperCase() || "YOU", []];
-  if (opps.length === 1 && opps[0].bot) {
-    let params = {};
-    try { params = JSON.parse(app.session.bot_params()); } catch { /* the engine's own defaults */ }
-    return { me, them: ["BOT · COLD CLEAR 2", "COLD CLEAR", botLines(app.settings, params)] };
-  }
+  const me = [(app.settings.name || "").trim().toUpperCase() || "YOU", "PLAYER"];
+  if (opps.length === 1 && opps[0].bot) return { me, them: ["COLD CLEAR", tuning(app.settings)] };
   const info = app.net?.info;
   const teams = info?.mode?.kind === "teams";
   const named = (o) => `${teams && o.team !== undefined ? `T${o.team + 1} ` : ""}${o.name}`.toUpperCase();
-  if (opps.length === 1) return { me, them: ["OPPONENT", named(opps[0]), []] };
-  const list = opps.slice(0, 4).map((o) => [named(o), ""]);
-  if (opps.length > 4) list.push([`+${opps.length - 4} MORE`, ""]);
-  return { me, them: [(info?.mode_name || "FREE FOR ALL").toUpperCase(), `${opps.length} PLAYERS`, list] };
-}
-
-/** Starts the fonts the light theme's plates are set in loading, so they are there by the time the names come in. */
-export function loadFaces(light) {
-  if (!document.fonts?.load) return;
-  const faces = light ? [`900 40px ${LIGHT_FACE}`, `700 20px ${LIGHT_SANS}`] : [`700 40px ${DARK_FACE}`];
-  for (const f of faces) document.fonts.load(f).catch(() => {});
+  if (opps.length === 1) return { me, them: [named(opps[0]), "OPPONENT"] };
+  const more = opps.length > 3 ? ` +${opps.length - 3}` : "";
+  return { me, them: [`${opps.length} PLAYERS`, opps.slice(0, 3).map(named).join(" · ") + more] };
 }
 
 /**
- * Draws the announcement on `ctx`, set to CSS pixels, over a screen `w` by `h`, `t` ms into a count of `total` ms.
- * `count` is the number counting down; `C` the game's colours; `light` the theme; `calm` drops the motion for fades;
- * `top` and `bottom` how much of the screen's top and bottom to keep the band off, for what lies over the canvas.
+ * Draws the announcement with `game`, the game's screen, over a screen `w` by `h` CSS pixels, `t` ms into a count of
+ * `total` ms. `count` is the number counting down; `C` the game's colours; `light` the theme; `calm` drops the motion for
+ * fades; `top` and `bottom` how much of the screen's top and bottom to keep the bar off, for what lies over the canvas.
  */
-export function drawVersus(ctx, { w, h, t, total, count, sides, C, light, calm, top: over = 0, bottom: under = 0 }) {
+export function drawVersus(game, { w, h, t, total, count, sides, C, light, calm, top: over = 0, bottom: under = 0 }) {
   if (t < 0 || t >= total - CLEAR_MS) return;
-  const outAt = total - CLEAR_MS - OUT_MS;
-  const gone = easeIn(clamp((t - outAt) / OUT_MS));
-  const shown = calm ? Math.min(clamp(t / 200), 1 - gone) : 1 - gone * 0.6;
-  // The band keeps to the room between `over` and `under`, clear of the touch buttons along the bottom.
+  const { ctx } = game;
+  const shut = clamp((t - (total - CLEAR_MS - OUT_MS)) / OUT_MS);
+  const open = easeOut(clamp(t / IN_MS)) * (1 - shut ** 3);
   const room = h - over - under;
-  const bh = Math.min(Math.max(150, Math.min(h * 0.4, 360, w * 0.42)), room - 16);
+  const bar = Math.round(Math.max(64, Math.min(150, room * 0.2, (w - 24) / 6.2)));
+  const cx = w / 2;
   const cy = over + room / 2;
-  const top = cy - bh / 2;
-  const bot = cy + bh / 2;
-  const mid = w / 2;
-  const lean = (bh * SLANT) / 2;
-  const gap = light ? 5 : 3;
-  // How far each plate is from home: in from the side, then back out at the end.
-  const away = calm ? 0 : (1 - easeBack(clamp(t / IN_MS))) + gone;
-  const reach = mid + lean * 2 + 20;
-  const L = -away * reach;
-  const R = away * reach;
-  // The seam's x at height y.
-  const seam = (y) => mid + ((cy - y) / bh) * lean * 2;
+  const [tw, th] = TILE.map((v) => v * bar);
+  const lean = light ? 0 : LEAN * bar;
+  const long = Math.min(w - 16 - lean, bar * LONG);
 
   ctx.save();
-  ctx.globalAlpha = shown;
-  // The game behind, dimmed.
-  const dim = calm ? 1 : clamp(t / 200) * (1 - gone);
-  ctx.fillStyle = light ? `rgba(201, 199, 192, ${0.72 * dim})` : `rgba(4, 5, 7, ${0.62 * dim})`;
+  ctx.globalAlpha = calm ? open : clamp(open * 2);
+  // The game behind, dimmed to its ground.
+  ctx.fillStyle = light ? "rgba(201, 199, 192, 0.72)" : "rgba(13, 14, 16, 0.72)";
   ctx.fillRect(0, 0, w, h);
-
-  const left = new Path2D();
-  left.moveTo(-40 + L, top);
-  left.lineTo(seam(top) - gap + L, top);
-  left.lineTo(seam(bot) - gap + L, bot);
-  left.lineTo(-40 + L, bot);
-  left.closePath();
-  const right = new Path2D();
-  right.moveTo(seam(top) + gap + R, top);
-  right.lineTo(w + 40 + R, top);
-  right.lineTo(w + 40 + R, bot);
-  right.lineTo(seam(bot) + gap + R, bot);
-  right.closePath();
-
-  const look = light ? LIGHT_LOOK : DARK_LOOK;
-  look.plate(ctx, left, { x0: L, side: -1, top, bot, w, mid, color: C.accent, C, t });
-  look.plate(ctx, right, { x0: R, side: 1, top, bot, w, mid, color: C.bad, C, t });
-  if (!calm) look.streaks?.(ctx, { left, right, top, bh, w, t, C });
-
-  // The words, toward the seam on each side: right-aligned on the left plate, left-aligned on the right.
-  const vsR = bh * 0.25;
-  const margin = vsR + bh * 0.12;
-  const edge = Math.max(16, w * 0.04);
-  const words = (side, [label, name, lines], x0) => {
-    const rows = [];
-    const nameSize = bh * (lines.length ? 0.22 : 0.3);
-    const small = bh * 0.072;
-    rows.push({ kind: "label", text: label, size: small * 1.05, h: small * 2 });
-    rows.push({ kind: "name", text: name, size: nameSize, h: nameSize * 1.08 });
-    if (lines.length) rows.push({ kind: "gap", h: bh * 0.04 });
-    const lineSize = Math.min(small, (bh * 0.42) / Math.max(4, lines.length) / 1.45);
-    for (const [k, v] of lines) rows.push({ kind: "line", key: k, text: v, size: lineSize, h: lineSize * 1.5 });
-    const height = rows.reduce((a, r) => a + r.h, 0);
-    let y = cy - height / 2;
-    rows.forEach((r, i) => {
-      const yMid = y + r.h / 2;
-      y += r.h;
-      if (r.kind === "gap") return;
-      const p = calm ? 1 : easeOut(clamp((t - TEXT_AT - i * STAGGER) / TEXT_MS));
-      if (p <= 0) return;
-      const x = side < 0 ? seam(yMid) - margin + x0 : seam(yMid) + margin + x0;
-      const room = side < 0 ? x - edge - x0 : w - edge - x + x0;
-      ctx.save();
-      ctx.globalAlpha *= p;
-      ctx.translate((1 - p) * 28 * side, 0);
-      look.row(ctx, r, { x, y: yMid, room, side, C, color: side < 0 ? C.accent : C.bad });
-      ctx.restore();
-    });
-  };
-  ctx.save();
-  ctx.clip(left);
-  words(-1, sides.me, L);
-  ctx.restore();
-  ctx.save();
-  ctx.clip(right);
-  words(1, sides.them, R);
-  ctx.restore();
-
-  // VS, stamped on the seam.
-  const vp = clamp((t - VS_AT) / VS_MS);
-  if (vp > 0) {
-    let scale = calm ? 1 : 2.2 - 1.2 * easeBack(vp);
-    let alpha = calm ? 1 : clamp(vp * 3);
-    scale += gone * 0.8;
-    alpha *= 1 - gone;
-    const landed = t - VS_AT - VS_MS;
-    const jolt = !calm && landed > 0 && landed < 160 ? Math.sin(landed / 14) * (1 - landed / 160) * bh * 0.02 : 0;
+  for (const [side, [name, what]] of [[-1, sides.me], [1, sides.them]]) {
+    const mine = side < 0;
+    const reach = (long / 2) * (calm ? 1 : open);
+    const [x0, x1] = mine ? [cx - reach, cx] : [cx, cx + reach];
     ctx.save();
-    ctx.globalAlpha *= alpha;
-    ctx.translate(mid + VS_UP * vsR * SLANT + jolt, cy - VS_UP * vsR - jolt * 0.5);
-    ctx.scale(scale, scale);
-    look.vs(ctx, { r: vsR, C, landed: calm ? 1e9 : landed });
-    ctx.restore();
-    // The count, under it on the seam, big: it does not zoom in as VS does, only fades with it.
-    ctx.save();
-    ctx.globalAlpha *= calm ? 1 : clamp(vp * 3) * (1 - gone);
-    ctx.translate(mid - COUNT_DOWN * vsR * SLANT, cy + COUNT_DOWN * vsR);
-    look.count(ctx, { r: vsR, count, C });
+    slab(ctx, x0, cy - bar / 2, x1 - x0, bar, lean, light && bar * 0.22);
+    if (light && mine) game.paper();
+    else {
+      ctx.fillStyle = mine ? DARK_CARD : light ? "#000" : C.panel;
+      ctx.fill();
+    }
+    if (!light && !mine) {
+      ctx.strokeStyle = C.line;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    ctx.clip();
+    // Toward the tile, moving with the side's outer end.
+    const inner = tw / 2 + bar * 0.24;
+    const wide = long / 2 - inner - bar * (light ? 0.24 : 0.36);
+    const off = (long / 2 - reach) * -side;
+    const x = cx + side * inner + off;
+    ctx.textAlign = mine ? "right" : "left";
+    ctx.textBaseline = "alphabetic";
+    fit(ctx, name, x, cy + bar * 0.13, wide, bar * 0.52, 700, 0.01, mine ? C.ink : LIGHT_WORD);
+    fit(ctx, what, x, cy + bar * 0.35, wide, Math.max(11, bar * 0.15), 600, 0.1, mine ? "rgba(18, 19, 22, 0.66)" : "#a3a19a");
     ctx.restore();
   }
+  const pop = calm ? 0 : 1 - clamp((t % STEP_MS) / POP_MS);
+  drawCount(ctx, { x: cx, y: cy, h: th * (1 + 0.08 * pop), count, C, light });
   ctx.restore();
 }
 
-/** Draws the number counting down in the middle of a board, at (x, y), as the announcement has it under a VS of radius `r`. */
-export function drawCount(ctx, { x, y, r, count, C, light }) {
-  ctx.save();
-  ctx.translate(x, y);
-  (light ? LIGHT_LOOK : DARK_LOOK).count(ctx, { r, count, C });
-  ctx.restore();
+// The menu's cards, and words on black.
+const DARK_CARD = "#e3e2dc";
+const LIGHT_WORD = "#f4f3ee";
+
+/** The path of a slab: leaning by `lean` from its foot to its head, or its corners rounded by `r`. */
+function slab(ctx, x, y, w, h, lean, r) {
+  ctx.beginPath();
+  if (r) {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  ctx.moveTo(x + lean / 2, y);
+  ctx.lineTo(x + w + lean / 2, y);
+  ctx.lineTo(x + w - lean / 2, y + h);
+  ctx.lineTo(x - lean / 2, y + h);
+  ctx.closePath();
 }
 
-/** Sets `text` at (x, y), across at most `room`, aligned away from the seam. */
-function fill(ctx, text, x, y, room, side) {
-  ctx.textAlign = side < 0 ? "right" : "left";
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, x, y, Math.max(10, room));
+/** Sets `text` at (x, y) in `size`, or smaller to be no wider than `room`. */
+function fit(ctx, text, x, y, room, size, weight, tracking, color) {
+  const set = (px) => {
+    ctx.font = `${weight} ${px}px ${DISPLAY}`;
+    ctx.letterSpacing = `${(px * tracking).toFixed(1)}px`;
+  };
+  set(size);
+  const wide = ctx.measureText(text).width;
+  if (wide > room) set((size * room) / wide);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y, room);
 }
 
-const DARK_LOOK = {
-  plate(ctx, path, { x0, side, top, bot, w, mid, color, t }) {
-    ctx.save();
-    ctx.fillStyle = "rgba(11, 12, 14, 0.97)";
-    ctx.fill(path);
-    ctx.clip(path);
-    // Lit from the seam in the side's colour.
-    const g = ctx.createLinearGradient(mid + x0, 0, side < 0 ? x0 : w + x0, 0);
-    g.addColorStop(0, withAlpha(color, 0.28));
-    g.addColorStop(0.55, withAlpha(color, 0.06));
-    g.addColorStop(1, withAlpha(color, 0));
-    ctx.fillStyle = g;
-    ctx.fillRect(-60, top, w + 120, bot - top);
-    // A monitor's lines, drifting.
-    ctx.fillStyle = "rgba(255, 255, 255, 0.035)";
-    const drift = (t / 40) % 3;
-    for (let y = top + drift; y < bot; y += 3) ctx.fillRect(-60, Math.round(y), w + 120, 1);
-    // Edges top and bottom, glowing.
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 14;
-    ctx.fillStyle = color;
-    ctx.fillRect(-60, top, w + 120, 2);
-    ctx.fillRect(-60, bot - 2, w + 120, 2);
-    ctx.restore();
-    // The seam's edge of the plate, in a hotter line.
-    ctx.save();
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 18;
-    ctx.strokeStyle = withAlpha(color, 0.9);
-    ctx.lineWidth = 2;
-    ctx.stroke(path);
-    ctx.restore();
-  },
-
-  streaks(ctx, { left, right, top, bh, w, t }) {
-    const fade = 1 - clamp((t - 120) / 520);
-    if (fade <= 0) return;
-    for (const [path, side] of [[left, -1], [right, 1]]) {
-      ctx.save();
-      ctx.clip(path);
-      for (let i = 0; i < 9; i++) {
-        const y = top + bh * ((i * 0.618 + 0.13 * side + 1) % 1);
-        const len = w * (0.12 + ((i * 37) % 11) / 40);
-        const speed = 2.4 + ((i * 13) % 7) / 3;
-        // Moving toward the seam from the plate's outer edge.
-        const run = ((t * speed + i * 211) % (w + len)) - len;
-        const x = side < 0 ? run : w - run - len;
-        ctx.fillStyle = `rgba(255, 255, 255, ${0.16 * fade})`;
-        ctx.fillRect(x, y, len, i % 3 ? 1 : 2);
-      }
-      ctx.restore();
-    }
-  },
-
-  row(ctx, r, { x, y, room, side, C, color }) {
-    if (r.kind === "label") {
-      ctx.font = `700 ${r.size}px ${DARK_FACE}`;
-      ctx.letterSpacing = `${Math.round(r.size * 0.35)}px`;
-      ctx.fillStyle = color;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 10;
-      fill(ctx, r.text, x, y, room, side);
-    } else if (r.kind === "name") {
-      ctx.font = `700 ${r.size}px ${DARK_FACE}`;
-      ctx.letterSpacing = `${Math.round(r.size * 0.03)}px`;
-      // Leaning forward, as the seam does.
-      ctx.setTransform(ctx.getTransform().multiply(new DOMMatrix([1, 0, -SLANT, 1, SLANT * y, 0])));
-      ctx.shadowColor = withAlpha(color, 0.8);
-      ctx.shadowBlur = r.size * 0.35;
-      ctx.fillStyle = C.text;
-      fill(ctx, r.text, x, y, room, side);
-    } else {
-      ctx.font = `700 ${r.size}px ${MONO}`;
-      ctx.letterSpacing = "0px";
-      ctx.textBaseline = "middle";
-      const key = `${r.key}  `;
-      if (!r.text) {
-        ctx.fillStyle = C.text;
-        fill(ctx, r.key, x, y, room, side);
-        return;
-      }
-      // What in the dim colour, how in the bright, the pair aligned as one.
-      const kw = ctx.measureText(key).width;
-      const vw = Math.min(ctx.measureText(r.text).width, room - kw);
-      const x0 = side < 0 ? x - vw - kw : x;
-      ctx.textAlign = "left";
-      ctx.fillStyle = C.dim;
-      ctx.fillText(key, x0, y);
-      ctx.fillStyle = C.text;
-      ctx.fillText(r.text, x0 + kw, y, Math.max(10, vw));
-    }
-  },
-
-  vs(ctx, { r, C, landed }) {
-    // A flash as it lands.
-    if (landed > 0 && landed < 220) {
-      const f = 1 - landed / 220;
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r * (2 + landed / 60));
-      g.addColorStop(0, `rgba(255, 255, 255, ${0.55 * f})`);
-      g.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(-r * 6, -r * 6, r * 12, r * 12);
-    }
-    // A slanted plate under it.
-    ctx.save();
-    ctx.transform(1, 0, -SLANT, 1, 0, 0);
-    ctx.fillStyle = "#0b0c0e";
-    ctx.shadowColor = C.accent;
-    ctx.shadowBlur = 24;
-    ctx.fillRect(-r * 0.95, -r * 0.78, r * 1.9, r * 1.56);
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = C.accent;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(-r * 0.95, -r * 0.78, r * 1.9, r * 1.56);
-    ctx.restore();
-    ctx.font = `700 ${r * 1.25}px ${DARK_FACE}`;
-    ctx.letterSpacing = "0px";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.save();
-    ctx.transform(1, 0, -SLANT * 1.4, 1, 0, 0);
-    ctx.shadowColor = C.accent;
-    for (const blur of [28, 10]) {
-      ctx.shadowBlur = blur;
-      ctx.fillStyle = C.accent;
-      ctx.fillText("VS", 0, -r * 0.08);
-    }
-    ctx.shadowBlur = 0;
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
-    ctx.strokeText("VS", 0, -r * 0.08);
-    ctx.restore();
-  },
-
-  count(ctx, { r, count, C }) {
-    // In a box of its own, slanted and lit as the one under VS is.
-    const bw = r * 1.3;
-    const bh = r * 1.3;
-    ctx.save();
-    ctx.transform(1, 0, -SLANT, 1, 0, 0);
-    ctx.fillStyle = "#0b0c0e";
-    ctx.shadowColor = C.accent;
-    ctx.shadowBlur = 18;
-    ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = C.accent;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
-    ctx.restore();
-    ctx.font = `700 ${r * 1.3}px ${DARK_FACE}`;
-    ctx.letterSpacing = "0px";
-    ctx.fillStyle = C.text;
-    ctx.shadowColor = C.accent;
-    ctx.shadowBlur = r * 0.3;
-    inkCentered(ctx, String(count));
-  },
-};
-
-const LIGHT_LOOK = {
-  plate(ctx, path, { x0, side, top, bot, w, mid, color, C }) {
-    const ink = side > 0;
-    // The hard shadow of print, offset down and right.
-    ctx.save();
-    ctx.translate(7, 7);
-    ctx.fillStyle = "#000";
-    ctx.fill(path);
-    ctx.restore();
-    ctx.save();
-    ctx.fillStyle = ink ? "#0a0a0a" : "#f4f3ee";
-    ctx.fill(path);
-    ctx.clip(path);
-    // Halftone, densest at the seam, fading outward: ink dots on paper, paper dots on ink.
-    const step = 9;
-    const from = side < 0 ? -40 + x0 : mid + x0;
-    const to = side < 0 ? mid + x0 + 40 : w + 40 + x0;
-    for (let y = top + step / 2; y < bot; y += step) {
-      for (let x = from + ((y / step) % 2 ? step / 2 : 0); x < to; x += step) {
-        const d = Math.abs(x - (mid + x0)) / (w / 2);
-        const rad = 2.4 * (1 - d) ** 1.4;
-        if (rad < 0.35) continue;
-        ctx.fillStyle = ink ? "rgba(244, 243, 238, 0.16)" : "rgba(0, 0, 0, 0.16)";
-        ctx.beginPath();
-        ctx.arc(x, y, rad, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    // A band of the side's colour along its top, like tape.
-    ctx.fillStyle = color;
-    ctx.fillRect(-60, top, w + 120, Math.max(6, (bot - top) * 0.045));
-    ctx.restore();
-    ctx.save();
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = 3.5;
-    ctx.lineJoin = "miter";
-    ctx.stroke(path);
-    ctx.restore();
-    void C;
-  },
-
-  row(ctx, r, { x, y, room, side, C, color }) {
-    const ink = side > 0;
-    const paper = "#f4f3ee";
-    if (r.kind === "label") {
-      // On a chip of the side's colour, as the light theme sets coloured words.
-      ctx.font = `700 ${r.size}px ${LIGHT_SANS}`;
-      ctx.letterSpacing = `${Math.round(r.size * 0.18)}px`;
-      const tw = Math.min(ctx.measureText(r.text).width, room);
-      const pad = r.size * 0.55;
-      const hgt = r.size * 1.6;
-      const x0 = side < 0 ? x - tw - pad : x - pad;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.roundRect(x0, y - hgt / 2, tw + pad * 2, hgt, hgt / 2);
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "#000";
-      ctx.stroke();
-      ctx.fillStyle = color === C.accent ? C.onAccent : "#000";
-      fill(ctx, r.text, side < 0 ? x : x, y + r.size * 0.05, tw, side);
-    } else if (r.kind === "name") {
-      ctx.font = `900 ${r.size}px ${LIGHT_FACE}`;
-      ctx.fontStretch = "expanded";
-      ctx.letterSpacing = "0px";
-      // Ink set twice, the second a little off, as a cheap press would.
-      ctx.fillStyle = color;
-      fill(ctx, r.text, x + 3, y + 3, room, side);
-      ctx.fillStyle = ink ? paper : "#000";
-      fill(ctx, r.text, x, y, room, side);
-      ctx.fontStretch = "normal";
-    } else {
-      ctx.font = `600 ${r.size}px ${LIGHT_SANS}`;
-      ctx.letterSpacing = `${Math.round(r.size * 0.06)}px`;
-      ctx.textBaseline = "middle";
-      if (!r.text) {
-        ctx.fillStyle = ink ? paper : "#000";
-        fill(ctx, r.key, x, y, room, side);
-        return;
-      }
-      ctx.font = `800 ${r.size}px ${LIGHT_SANS}`;
-      const key = `${r.key}  `;
-      const kw = ctx.measureText(key).width;
-      const vw = Math.min(ctx.measureText(r.text).width, room - kw);
-      const x0 = side < 0 ? x - vw - kw : x;
-      ctx.textAlign = "left";
-      ctx.fillStyle = ink ? "rgba(244, 243, 238, 0.55)" : "#4a4944";
-      ctx.fillText(key, x0, y);
-      ctx.fillStyle = ink ? paper : "#000";
-      ctx.fillText(r.text, x0 + kw, y, Math.max(10, vw));
-    }
-  },
-
-  vs(ctx, { r, C, landed }) {
-    // Ink thrown out as it lands.
-    if (landed > 0 && landed < 260) {
-      const f = landed / 260;
-      ctx.save();
-      ctx.strokeStyle = "#000";
-      ctx.lineCap = "butt";
-      for (let i = 0; i < 14; i++) {
-        const a = (i / 14) * Math.PI * 2 + 0.2;
-        const r0 = r * (1.15 + f * 0.6);
-        const r1 = r0 + r * (0.5 - f * 0.4) * (i % 2 ? 0.6 : 1);
-        ctx.lineWidth = (1 - f) * 5;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
-        ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-    ctx.rotate((-8 * Math.PI) / 180);
-    ctx.fillStyle = "#000";
-    ctx.beginPath();
-    ctx.arc(6, 6, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = C.accent;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = "#000";
-    ctx.stroke();
-    // The stamp's inner ring.
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.84, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.font = `900 ${r * 0.95}px ${LIGHT_FACE}`;
-    ctx.fontStretch = "expanded";
-    ctx.letterSpacing = "0px";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = C.onAccent;
-    ctx.fillText("VS", 0, r * 0.04, r * 1.5);
-    ctx.fontStretch = "normal";
-  },
-
-  count(ctx, { r, count, C }) {
-    // A smaller stamp, set straight.
-    const rad = r * 0.7;
-    ctx.fillStyle = C.accent;
-    ctx.beginPath();
-    ctx.arc(0, 0, rad, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = "#000";
-    ctx.stroke();
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, rad * 0.84, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.font = `900 ${r * 0.9}px ${LIGHT_FACE}`;
-    ctx.fontStretch = "expanded";
-    ctx.letterSpacing = "0px";
-    ctx.fillStyle = C.onAccent;
-    inkCentered(ctx, String(count));
-    ctx.fontStretch = "normal";
-  },
-};
+/** Draws the number counting down on its tile, `h` tall, in the middle of (x, y): on a board, and in the announcement. */
+export function drawCount(ctx, { x, y, h, count, C, light }) {
+  const w = (h * TILE[0]) / TILE[1];
+  slab(ctx, x - w / 2, y - h / 2, w, h, light ? 0 : LEAN * h, light && h * 0.2);
+  ctx.fillStyle = C.accent;
+  ctx.fill();
+  ctx.font = `700 ${h * 0.92}px ${DISPLAY}`;
+  ctx.letterSpacing = "0px";
+  ctx.fillStyle = C.onAccent;
+  inkCentered(ctx, String(count), x, y);
+}
 
 /** Sets `text` with the middle of its ink, not of its line, at (x, y): a digit's ink sits off its line's middle. */
 export function inkCentered(ctx, text, x = 0, y = 0) {
@@ -529,12 +146,4 @@ export function inkCentered(ctx, text, x = 0, y = 0) {
   const dx = (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2;
   const dy = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
   ctx.fillText(text, x + dx, y + dy);
-}
-
-/** `hex` (#rgb or #rrggbb) at opacity `a`. */
-function withAlpha(hex, a) {
-  let h = hex.replace("#", "");
-  if (h.length === 3) h = [...h].map((c) => c + c).join("");
-  const n = parseInt(h.slice(0, 6), 16);
-  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }

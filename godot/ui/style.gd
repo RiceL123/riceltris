@@ -575,9 +575,13 @@ static func tabbed_points(r: Rect2, tab: Vector2, foot: float, fillet: float, ra
 	var p := r.position
 	var e := r.end
 	var pts := arc_points(Vector2(p.x + fillet, p.y + tab.y + fillet), fillet, PI, PI * 1.5)
+	# Beside a tab nearly as wide as the well there is not the room for both corners whole: they would cross.
+	var fits := minf(1.0, maxf(0.0, r.size.x - tab.x) * 0.98 / maxf(fillet + radius, 0.01))
+	var near := fillet * fits
+	var far := radius * fits
 	pts.append_array(arc_points(p + tab - Vector2(foot, foot), foot, PI * 0.5, 0.0))
-	pts.append_array(arc_points(Vector2(p.x + tab.x + fillet, p.y + fillet), fillet, PI, PI * 1.5))
-	pts.append_array(arc_points(Vector2(e.x - radius, p.y + radius), radius, PI * 1.5, TAU))
+	pts.append_array(arc_points(Vector2(p.x + tab.x + near, p.y + near), near, PI, PI * 1.5))
+	pts.append_array(arc_points(Vector2(e.x - far, p.y + far), far, PI * 1.5, TAU))
 	pts.append_array(arc_points(e - Vector2(radius, radius), radius, 0.0, PI * 0.5))
 	pts.append_array(arc_points(Vector2(p.x + radius, e.y - radius), radius, PI * 0.5, PI))
 	return pts

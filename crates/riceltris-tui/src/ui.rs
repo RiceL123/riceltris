@@ -233,6 +233,7 @@ fn draw_boards(f: &mut Frame, app: &App, whole: Rect) {
         go_at: app.go_at,
         title: match &app.online {
             Some(o) if app.playing_online() => format!(" {} ", o.focus().map(|p| o.room.player_name(p)).unwrap_or_default()),
+            _ if opp.is_some() => format!(" {} ", app_name(app)),
             _ => format!(" {} ", app.game().config().mode.name()),
         },
         versus: opp.is_some(),

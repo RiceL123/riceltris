@@ -24,7 +24,8 @@ export class SessionFeed {
   history() { return this.s.history(); }
   inReplay() { return this.s.in_replay(); }
   replayInfo() { return JSON.parse(this.s.replay_info()); }
-  title(st) { return st.mode; }
+  // The name under your board: who is playing it where there is another to tell it from, and else the mode.
+  title(st) { return this.s.versus() ? this.app.settings.name.trim() || "You" : st.mode; }
 
   opponents() {
     if (!this.s.versus()) return [];
@@ -67,7 +68,7 @@ export class RoomFeed {
     const info = this.app.net.info;
     const w = this.watched();
     if (w >= 0) return `watching ${info?.players.find((p) => p.id === w)?.name ?? ""}`;
-    return info?.mode_name ?? "LAN";
+    return info?.players.find((p) => p.id === info.me)?.name ?? this.app.net.name();
   }
 
   opponents() {

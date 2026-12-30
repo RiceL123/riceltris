@@ -1749,28 +1749,20 @@ func versus_intro_info() -> Dictionary:
 	if net.get("active", false) or bot_stats.get("online", false):
 		var names: Array = [str(net.get("peer_name", bot_stats.get("name", "")))]
 		names = names.filter(func(n: String) -> bool: return n.strip_edges() != "")
-		if names.size() <= 1:
-			info.label = "OPPONENT"
-			info.name = names[0] if names.size() == 1 else "OPPONENT"
-		else:
-			info.label = "%d PLAYERS" % names.size()
-			var shown := names.slice(0, 4)
-			info.name = " · ".join(shown) + ("  +%d" % (names.size() - 4) if names.size() > 4 else "")
+		info.what = "OPPONENT"
+		info.name = names[0] if names.size() == 1 else "OPPONENT"
+		if names.size() > 1:
+			info.name = "%d PLAYERS" % names.size()
+			info.what = " · ".join(names.slice(0, 3)).to_upper() + (" +%d" % (names.size() - 3) if names.size() > 3 else "")
 		return info
-	info.label = "BOT"
 	info.name = "COLD CLEAR"
-	var pace := "TURN-BASED" if cfg.bot_turn_based else "REAL-TIME · %s PPS" % _short_num(float(cfg.bot_pps))
-	var p: Dictionary = game.get_bot_params()
-	var base: Dictionary = RiceltrisGame.default_bot_params()
-	var nodes: float = p.get("node_limit", 0.0)
-	var search := ("1M" if RiceltrisGame.bot_external() else "3M") if nodes <= 0.0 \
-		else ("%sM" % _short_num(nodes / 1e6) if nodes >= 1e6 else ("%dk" % int(nodes / 1000) if nodes >= 1000 else str(int(nodes))))
-	var changed := 0
-	for key in p:
-		if key != "node_limit" and absf(float(p[key]) - float(base.get(key, p[key]))) > 1e-4:
-			changed += 1
-	info.lines = [pace, "THINK %d MS" % int(cfg.bot_think), "SEARCH " + search,
-		"WEIGHTS DEFAULT" if changed == 0 else "WEIGHTS CUSTOM · %d CHANGED" % changed]
+	# How it is set up: its pace, and what is not as it comes.
+	var what := ["BOT", "TURN-BASED" if cfg.bot_turn_based else "%s PPS" % _short_num(float(cfg.bot_pps))]
+	if cfg.bot_think > 0:
+		what.append("THINKS %d MS" % int(cfg.bot_think))
+	if not bot_params.is_empty():
+		what.append("TUNED")
+	info.what = " · ".join(what)
 	return info
 
 
@@ -2344,9 +2336,9 @@ func _overlays(ci: CanvasItem, f: Dictionary, s: Dictionary, now: float, opponen
 	if not opponent and game_paused() and s.state in ["playing", "countdown"]:
 		_banner(ci, f, mid, "PAUSED", Style.YELLOW)
 	elif s.state == "countdown":
-		# While the versus intro is up it shows the count itself.
-		if not (_intro.running() and _intro.visible):
-			VersusIntro.count(ci, Vector2(f.x + f.cell * RiceltrisGame.BOARD_WIDTH / 2.0, f.y + f.cell * f.h / 2.0), f.cell * 3.8,
+		# Under the versus intro, and between it and GO, the boards are left clear.
+		if not _intro.running():
+			VersusIntro.count(ci, Vector2(f.x + f.cell * RiceltrisGame.BOARD_WIDTH / 2.0, f.y + f.cell * f.h / 2.0), f.cell * 5.0,
 				str(int(s.get("countdown", stats.countdown))))
 	elif s.state == "playing" and now - go_at < 0.5:
 		_banner(ci, f, mid, "GO", Style.YELLOW)
@@ -2462,7 +2454,12 @@ func _place_table(play: Rect2) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	flashes = flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
 	bot_flashes = bot_flashes.filter(func(f: Array) -> bool: return now - f[1] < FLASH_TIME)
-	var title: String = "LAN MATCH" if net.get("active", false) else stats.mode_name
+	# Under your board, who is playing it where there is another to tell it from, and else the mode.
+	var title: String = stats.mode_name
+	if versus or net.get("active", false):
+		title = str(cfg.name).strip_edges()
+		if title == "":
+			title = "You"
 	_bot_field = {}
 	if portrait:
 		var seat := _seats[0]

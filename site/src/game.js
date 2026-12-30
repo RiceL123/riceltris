@@ -6,7 +6,7 @@ import { BOMB, BlockSprites, GHOST, GridCache, PLAIN, drawBomb, drawPiece } from
 import { Layers } from "./layers.js";
 import { Density } from "./density.js";
 import { beside, buttonBlock, isSmall, upright } from "./phone.js";
-import { CLEAR_MS, drawCount, drawVersus, inkCentered, loadFaces, sidesFor } from "./versus.js";
+import { CLEAR_MS, drawCount, drawVersus, inkCentered, sidesFor } from "./versus.js";
 
 // The colours of the game, one set for each theme. `wellText` and `wellDim` are for words on a board, `onText` for
 // words on a tag in the colour of text, `dots` for the grid in a board, `key` for an unlit key of the input display.
@@ -369,14 +369,13 @@ export class GameScreen {
   /** Starts the announcement when a count begins against anyone, and ends it when the count does. */
   announce(now, opps) {
     const counting = this.stats.state === "countdown";
-    if (counting && !this.wasCounting) loadFaces(light);
     if (counting && !this.wasCounting && opps.length && !this.app.feed.inReplay() && this.app.settings.versus_intro !== false) {
       // The count is 700 ms a step, and this is its first step.
       this.vs = { at: now, total: Math.max(1, this.stats.countdown || 3) * 700, sides: sidesFor(this.app, opps) };
     }
     if (!counting) this.vs = null;
     this.wasCounting = counting;
-    // What lies over the canvas, such as the card on how to play by touch, waits until the plates have gone.
+    // What lies over the canvas, such as the card on how to play by touch, waits until the bar has gone.
     const on = !!this.vs && now - this.vs.at < this.vs.total - CLEAR_MS;
     if (on !== this.vsShown) this.canvas.parentElement.classList.toggle("vs-intro", (this.vsShown = on));
   }
@@ -736,7 +735,7 @@ export class GameScreen {
     if (replay) (L.phone ? this.phoneReplayBar(this.app.feed.replayInfo()) : this.replayBar(this.app.feed.replayInfo()));
     if (L.buttons) this.app.layoutTouch(L);
     if (this.vs) {
-      drawVersus(ctx, {
+      drawVersus(this, {
         w: L.cssW, h: L.cssH, t: now - this.vs.at, total: this.vs.total, count: s.countdown ?? "", sides: this.vs.sides, C, light, calm: reducedMotion(),
         top: this.insets.top, bottom: L.buttons ? L.buttons.height : this.insets.bottom,
       });
@@ -1375,9 +1374,9 @@ export class GameScreen {
     const mid = Math.floor(f.h / 2);
     const retry = this.app.touchOn ? "tap to retry" : this.app.lastReplay ? "R retry · W watch replay" : "R to retry";
     const net = this.app.net?.room;
-    // While the versus intro is up it shows the count itself.
+    // Under the versus intro, and between it and GO, the boards are left clear.
     if (s.state === "countdown") {
-      if (!this.vsShown) drawCount(this.ctx, { x: f.x + (f.cell * this.W) / 2, y: f.y + (f.cell * f.h) / 2, r: f.cell * 2.9, count: s.countdown, C, light });
+      if (!this.vs) drawCount(this.ctx, { x: f.x + (f.cell * this.W) / 2, y: f.y + (f.cell * f.h) / 2, h: f.cell * 5, count: s.countdown, C, light });
     } else if (s.state === "playing" && now - this.goAt < 500) this.banner(f, mid, "GO", C.accent, C.ink);
     else if (bot) {
       if (s.state === "top_out") this.banner(f, mid, "K.O.", C.bad, C.ink);
